@@ -439,6 +439,53 @@ window.__nswsAutoGhostNote = function(trackId) {
     const ghostFx = (car) => {
         if ((car.__ghostFx ?? false) !== ghostsHidden) car.effectsHidden = car.__ghostFx = ghostsHidden;
     };
+    // Every car on a Better Editor track builds its own copy of the track's collision mesh in its physics worker, and
+    // ghosts replay in a second worker. The physics takes about 13 times the mesh's corners: week 13's map 5 (1.5
+    // million triangles, 54 MB of corners) is 707 MB a worker, so with a ghost low end devices ran out of memory at the
+    // spawn and the browser reloaded the page. There the ghosts of such a track are left out.
+    // localStorage _nswsHeavyGhosts = "1" keeps them anyway.
+    const GHOST_HEAVY_BYTES = 12 * 1048576;
+    const collisionBytesByTrack = new WeakMap();
+    const collisionBytes = (track) => {
+        let bytes = collisionBytesByTrack.get(track);
+        if (void 0 !== bytes) return bytes;
+        bytes = 0;
+        try {
+            const TM = self.TM;
+            if (TM?.parts && track.hasExtendedParts?.()) {
+                const byId = TM.__nswsById ??= new Map(TM.parts.map((p) => [p.i, p]));
+                const skip = new Set(self.TM_DATA?.noPhysics ?? []);
+                track.forEachPart((x, y, z, id) => {
+                    const p = byId.get(id);
+                    if (!p) return;
+                    for (const m of p.ph ? [p.ph] : p.m) (p.ph || !skip.has(m[0])) && (bytes += 12 * m[4]);
+                });
+            }
+        } catch (e) {
+            bytes = 0;
+        }
+        collisionBytesByTrack.set(track, bytes);
+        return bytes;
+    };
+    const tightMemory = () => {
+        try {
+            if ("1" == localStorage.getItem("_nswsHeavyGhosts")) return false;
+        } catch (e) {}
+        const memory = navigator.deviceMemory;
+        return !!navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "")
+            || ("MacIntel" == navigator.platform && navigator.maxTouchPoints > 1) || ("number" == typeof memory && memory > 0 && memory <= 4);
+    };
+    const heavyGhostNoted = new WeakSet();
+    // wanted: the race has ghosts to show, so leaving them out is worth a line (once a track).
+    const ghostsTooHeavy = (track, wanted) => {
+        if (null == track || !tightMemory() || collisionBytes(track) < GHOST_HEAVY_BYTES) return false;
+        if (wanted && !heavyGhostNoted.has(track)) {
+            heavyGhostNoted.add(track);
+            showClipSavedNotification("Ghosts are off on this track: this device is low on memory");
+        }
+        return true;
+    };
+    window.__nswsCollisionBytes = collisionBytes;
     const CUP_CHAT_KEYBIND_STORAGE_KEY = "_cupChatKeyBind";
     const DEFAULT_CUP_CHAT_KEYBIND = "KeyY";
     function getCupChatKeyBind() {
@@ -46441,7 +46488,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button { display: block; }
         }
         ,
         Ya = function() {
-            if (C.get(this, Gr, "f").getSettingBoolean(R.A.GhostCarEnabled))
+            if (C.get(this, Gr, "f").getSettingBoolean(R.A.GhostCarEnabled) && !ghostsTooHeavy(C.get(this, Yr, "f"), C.get(this, xa, "f").length > 0))
                 for (const e of C.get(this, xa, "f")) {
                     null != e.car && (e.car.dispose(),
                     e.car = null);
