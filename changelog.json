@@ -1,5 +1,12 @@
 [
     {
+        "version": "v13.41",
+        "changes": [
+            "Drag the green timer to move it. It starts in the top right",
+            "The green timer stops while a run is paused"
+        ]
+    },
+    {
         "version": "v13.40",
         "changes": [
             "Green timer: a LiveSplit style session timer on screen, with a title and a split key for segments. Turn it on in Settings, under Gameplay"

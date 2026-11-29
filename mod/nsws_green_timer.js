@@ -13,14 +13,12 @@
 
     // Sizes are in --u, one pixel of the 157 px wide LiveSplit layout this copies.
     const CSS = `
-.nsws-green-timer{--k:1;--u:calc(var(--k) * .2vh);position:fixed;z-index:5;width:calc(157 * var(--u));background:#0f0f0f;color:#fff;font-family:"Segoe UI",Arial,sans-serif;font-weight:700;font-style:normal;line-height:1;white-space:nowrap;pointer-events:none;user-select:none;}
+.nsws-green-timer{--k:1;--u:calc(var(--k) * .2vh);position:fixed;z-index:5;width:calc(157 * var(--u));background:#0f0f0f;color:#fff;font-family:"Segoe UI",Arial,sans-serif;font-weight:700;font-style:normal;line-height:1;white-space:nowrap;cursor:grab;touch-action:none;user-select:none;}
+.nsws-green-timer.dragging{cursor:grabbing;}
 .nsws-green-timer *{font-family:inherit;font-weight:inherit;font-style:inherit;}
 .nsws-green-timer.hidden,.nsws-green-timer .hidden{display:none;}
 .nsws-green-timer[data-size="small"]{--k:.75;}
 .nsws-green-timer[data-size="large"]{--k:1.5;}
-.nsws-green-timer[data-position="right"]{right:1.5vw;top:50%;transform:translateY(-50%);}
-.nsws-green-timer[data-position="left"]{left:1.5vw;top:50%;transform:translateY(-50%);}
-.nsws-green-timer[data-position="top"]{top:1.5vh;left:50%;transform:translateX(-50%);}
 .nsws-green-timer>div{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 calc(3 * var(--u));}
 .nsws-green-timer>.title,.nsws-green-timer>.prev{height:calc(13 * var(--u));font-size:calc(9.5 * var(--u));text-shadow:calc(.6 * var(--u)) calc(.6 * var(--u)) calc(.5 * var(--u)) rgba(0,0,0,.7);}
 .nsws-green-timer>.title{background:linear-gradient(#3361d0,#1d4595 55%,#1b3870 82%,#172034 93%,#0a0d17);}
@@ -39,7 +37,8 @@
 
     // ms: the timer; base: what Reset goes back to; mark: the timer when the current segment began;
     // prev: how long the last segment took, or null before the first split.
-    let state = { ms: 0, base: 0, active: true, mark: 0, prev: null, title: DEFAULT_TITLE };
+    // x, y: where it was dragged to, as fractions of the room left on screen (1, 0 = top right).
+    let state = { ms: 0, base: 0, active: true, mark: 0, prev: null, title: DEFAULT_TITLE, x: 1, y: 0 };
     try {
         const saved = JSON.parse(localStorage.getItem(KEY));
         if (saved && Number.isFinite(saved.ms)) {
@@ -50,6 +49,8 @@
                 mark: Number.isFinite(saved.mark) ? saved.mark : saved.ms,
                 prev: Number.isFinite(saved.prev) ? saved.prev : null,
                 title: typeof saved.title === "string" ? saved.title : DEFAULT_TITLE,
+                x: Number.isFinite(saved.x) ? saved.x : 1,
+                y: Number.isFinite(saved.y) ? saved.y : 0,
             };
         }
     } catch (e) {}
@@ -108,7 +109,54 @@
     }
 
     function running() {
-        return state.active && (setting("GreenTimerPause", "true") !== "true" || inRace());
+        if (!state.active) return false;
+        const racing = inRace();
+        // A paused run (the Pause key, Space by default) stops the timer too: its "Paused" screen is up, or the
+        // race's menu is open.
+        if (racing && (document.querySelector(".pause-screen-ui") || window.__getPlayerState?.()?.isPaused === true)) return false;
+        return racing || setting("GreenTimerPause", "true") !== "true";
+    }
+
+    // The room around the timer, in pixels: a small margin kept from each screen edge.
+    function room() {
+        const margin = innerHeight * .015;
+        return { margin, w: Math.max(1, innerWidth - hud.offsetWidth - 2 * margin), h: Math.max(1, innerHeight - hud.offsetHeight - 2 * margin) };
+    }
+
+    function place() {
+        const { margin, w, h } = room();
+        const left = Math.round(margin + state.x * w) + "px", top = Math.round(margin + state.y * h) + "px";
+        if (hud.style.left !== left) hud.style.left = left;
+        if (hud.style.top !== top) hud.style.top = top;
+    }
+
+    function makeDraggable() {
+        let grab = null;
+        hud.addEventListener("pointerdown", (e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            e.stopPropagation();
+            const box = hud.getBoundingClientRect();
+            grab = { x: e.clientX - box.left, y: e.clientY - box.top };
+            hud.setPointerCapture(e.pointerId);
+            hud.classList.add("dragging");
+        });
+        hud.addEventListener("pointermove", (e) => {
+            if (!grab) return;
+            const { margin, w, h } = room();
+            state.x = Math.min(1, Math.max(0, (e.clientX - grab.x - margin) / w));
+            state.y = Math.min(1, Math.max(0, (e.clientY - grab.y - margin) / h));
+            place();
+        });
+        const drop = () => {
+            if (!grab) return;
+            grab = null;
+            hud.classList.remove("dragging");
+            save();
+        };
+        hud.addEventListener("pointerup", drop);
+        hud.addEventListener("pointercancel", drop);
+        hud.addEventListener("click", (e) => e.stopPropagation());
     }
 
     function div(className, ...children) {
@@ -140,6 +188,7 @@
         hud.append(hud.titleRow, div("clock", hud.digits), hud.prevRow);
         hud.digits.addEventListener("animationend", () => hud.classList.remove("done"));
         document.body.appendChild(hud);
+        makeDraggable();
     }
 
     function paint() {
@@ -150,12 +199,12 @@
             hud.classList.toggle("hidden", !on || !!window.__PolyFX?.photo?.active || !!controls?.isConnected);
             hud.classList.toggle("paused", paused);
             hud.dataset.size = setting("GreenTimerSize", "medium");
-            hud.dataset.position = setting("GreenTimerPosition", "right");
             hud.titleRow.classList.toggle("hidden", !enabled("GreenTimerTitle"));
             hud.prevRow.classList.toggle("hidden", !enabled("GreenTimerSegments"));
             setText(hud.name, state.title);
             setText(hud.digits, text);
             setText(hud.prev, state.prev == null ? "–" : format(state.prev));
+            if (!hud.classList.contains("hidden")) place();
         }
         if (controls?.isConnected) {
             setText(controls.value, text);
