@@ -43482,8 +43482,9 @@ window.__nswsAutoGhostNote = function(trackId) {
 .nsws-freecam-touch > .fast.active { background-color: var(--button-active-color); }
 .nsws-freecam-touch.watch > .pad, .nsws-freecam-touch.watch > .fast { bottom: calc(1.5cm + 90px); }
 .touch-controls-ui > .freecam { left: calc(1.5cm + var(--safe-area-horizontal) + 180px); }
-.time-bar-ui > .button.nsws-freecam-button { display: none; }
-body.nsws-touch .time-bar-ui > .button.nsws-freecam-button { display: block; }
+.touch-controls-ui > .clip { right: calc(1.5cm + var(--safe-area-horizontal) + 180px); }
+.time-bar-ui > .button.nsws-freecam-button, .time-bar-ui > .button.nsws-clip-button { display: none; }
+body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .time-bar-ui > .button.nsws-clip-button { display: block; }
 .time-bar-ui > .button.nsws-freecam-button.on { background-color: var(--button-hover-color); }
 .time-bar-ui > .button.nsws-freecam-button.on::after { width: 100%; }
 .time-bar-ui > .bar.nsws-replay-locked { cursor: progress; opacity: 0.6; }
@@ -43854,6 +43855,20 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button { display: block; }
                     )),
                     C.get(this, kt, "f").appendChild(f)
                 }
+                const clipButton = document.createElement("button");
+                clipButton.className = "clip",
+                clipButton.innerHTML = '<img src="images/clip.svg">',
+                clipButton.addEventListener("touchstart", ( () => {
+                    t.playUIClick(),
+                    clipButton.classList.add("active"),
+                    createClip(!0)
+                }
+                )),
+                clipButton.addEventListener("touchend", ( () => {
+                    clipButton.classList.remove("active")
+                }
+                )),
+                C.get(this, kt, "f").appendChild(clipButton);
                 const l = document.createElement("div");
                 l.className = "left-container",
                 C.get(this, kt, "f").appendChild(l);
@@ -64291,6 +64306,20 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button { display: block; }
                     )),
                     C.get(this, mf, "f").addToggleListener((e => button.classList.toggle("on", e))),
                     C.get(this, mf, "f").nswsTouch.root.classList.add("watch");
+                    const seek = freecamBar.querySelector(":scope > .bar");
+                    seek ? freecamBar.insertBefore(button, seek) : freecamBar.appendChild(button)
+                }
+                if (freecamBar) {
+                    const button = document.createElement("button");
+                    button.className = "button nsws-clip-button",
+                    button.title = "Clip this run",
+                    button.innerHTML = '<img src="images/clip.svg">',
+                    button.addEventListener("click", ( () => {
+                        l.playUIClick(),
+                        clipWatchedRun(),
+                        button.blur()
+                    }
+                    ));
                     const seek = freecamBar.querySelector(":scope > .bar");
                     seek ? freecamBar.insertBefore(button, seek) : freecamBar.appendChild(button)
                 }

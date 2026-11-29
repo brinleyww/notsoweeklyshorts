@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.37",
+        "changes": [
+            "Clip button for touch screens, top right in a race and on the Watch bar"
+        ]
+    },
+    {
         "version": "v13.36",
         "changes": [
             "Debug info no longer crashes the game on iPad and Safari"
