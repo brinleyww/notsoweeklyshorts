@@ -373,8 +373,7 @@
         g.textBaseline = "top";
         g.textAlign = "right";
         let x = W - 3;
-        for (const [label, color] of [[scale + " ms", "rgba(255,255,255,.6)"], timerExt ? ["GPU", GPU_COLOR] : null, ["CPU", CPU_COLOR], ["Frame", VIOLET]]) {
-            if (!label) continue;
+        for (const [label, color] of [[scale + " ms", "rgba(255,255,255,.6)"], timerExt ? ["GPU", GPU_COLOR] : null, ["CPU", CPU_COLOR], ["Frame", VIOLET]].filter(Boolean)) {
             g.fillStyle = color;
             g.fillText(label, x, 2);
             x -= g.measureText(label).width + 8;

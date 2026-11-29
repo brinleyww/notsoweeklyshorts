@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.36",
+        "changes": [
+            "Debug info no longer crashes the game on iPad and Safari"
+        ]
+    },
+    {
         "version": "v13.35",
         "changes": [
             "The Track Editor's Load menu shows each track's mode and when you added it, like My Tracks does"
