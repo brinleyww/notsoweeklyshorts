@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.40",
+        "changes": [
+            "Green timer: a LiveSplit style session timer on screen, with a title and a split key for segments. Turn it on in Settings, under Gameplay"
+        ]
+    },
+    {
         "version": "v13.39",
         "changes": [
             "Clips on Kodub's official and community tracks show the timer, speedometer and inputs too"

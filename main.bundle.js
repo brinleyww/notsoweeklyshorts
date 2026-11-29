@@ -310,7 +310,7 @@ window.__nswsAutoGhostNote = function(trackId) {
         return modifiers.map(m => KEY_MODIFIER_LABELS[m] ?? m).concat(formatKey(code)).join(" + ");
     }
     function isKeyBindingInUse(binding) {
-        const all = (keyBindSettings?.getAllKeyBindings() ?? []).concat(getClipKeyBind(), getVisualFxKeyBind(), getGhostsKeyBind(), getCupChatKeyBind(), CUP_KEYS.map(k => k.get()), POLYFX_KEYBINDS.map(([storageKey, defaultCode]) => getPolyFxKeyBind(storageKey, defaultCode)), window.__nswsRocket?.allKeys() ?? [], window.__nswsAto?.key(), window.__nswsDebug?.key());
+        const all = (keyBindSettings?.getAllKeyBindings() ?? []).concat(getClipKeyBind(), getVisualFxKeyBind(), getGhostsKeyBind(), getCupChatKeyBind(), CUP_KEYS.map(k => k.get()), POLYFX_KEYBINDS.map(([storageKey, defaultCode]) => getPolyFxKeyBind(storageKey, defaultCode)), window.__nswsRocket?.allKeys() ?? [], window.__nswsAto?.key(), window.__nswsDebug?.key(), window.__nswsGreenTimer?.key());
         return all.some(b => null != b && sameKeyBinding(b, binding));
     }
     // What each key last went down as, so its release matches the same bindings
@@ -10112,7 +10112,14 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.NoRespawnTime = 45] = "NoRespawnTime",
                 e[e.LiveDifference = 46] = "LiveDifference",
                 e[e.GrassTufts = 47] = "GrassTufts",
-                e[e.WaterQuality = 48] = "WaterQuality"
+                e[e.WaterQuality = 48] = "WaterQuality",
+                e[e.GreenTimer = 49] = "GreenTimer",
+                e[e.GreenTimerCount = 50] = "GreenTimerCount",
+                e[e.GreenTimerPause = 51] = "GreenTimerPause",
+                e[e.GreenTimerSize = 52] = "GreenTimerSize",
+                e[e.GreenTimerPosition = 53] = "GreenTimerPosition",
+                e[e.GreenTimerTitle = 54] = "GreenTimerTitle",
+                e[e.GreenTimerSegments = 55] = "GreenTimerSegments"
             }(i || (i = {}));
             const r = i
         }
@@ -54200,6 +54207,17 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
              ["Size", R.A.GrindSize, [["Small", "small"], ["Medium", "medium"], ["Large", "large"]]]
             ].forEach(([label, setting, options]) => C.get(this, ms, "m", Gs).call(this, label, options.map(([title, value]) => ({ title, value })), setting, () => window.__nswsGrind?.paintPreview())),
             window.__nswsGrind?.mountPreview(C.get(this, ks, "f")),
+            // mod/nsws_green_timer.js: a LiveSplit-style session timer on screen.
+            C.get(this, ms, "m", Bs).call(this, "Green timer"),
+            [["On screen", R.A.GreenTimer, [["Off", "false"], ["On", "true"]]],
+             ["Title", R.A.GreenTimerTitle, [["Off", "false"], ["On", "true"]]],
+             ["Segments", R.A.GreenTimerSegments, [["Off", "false"], ["On", "true"]]],
+             ["Count", R.A.GreenTimerCount, [["Up", "up"], ["Down", "down"]]],
+             ["Pause in menus", R.A.GreenTimerPause, [["Off", "false"], ["On", "true"]]],
+             ["Size", R.A.GreenTimerSize, [["Small", "small"], ["Medium", "medium"], ["Large", "large"]]],
+             ["Position", R.A.GreenTimerPosition, [["Left", "left"], ["Right", "right"], ["Top", "top"]]]
+            ].forEach(([label, setting, options]) => C.get(this, ms, "m", Gs).call(this, label, options.map(([title, value]) => ({ title, value })), setting)),
+            window.__nswsGreenTimer?.mountControls(C.get(this, ks, "f")),
             C.get(this, ms, "m", Bs).call(this, gs.getFromLanguage(C.get(this, Cs, "f"), "Mobile")),
             C.get(this, ms, "m", Gs).call(this, gs.getFromLanguage(C.get(this, Cs, "f"), "Vibration"), [{
                 title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
@@ -63165,7 +63183,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsWaterQuality = () => this.getSetting(R.A.WaterQuality);
             }
             defaultSettings() {
-                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"]])
+                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"]])
             }
             defaultKeyBindings() {
                 return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]]])
