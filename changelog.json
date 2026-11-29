@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.35",
+        "changes": [
+            "The Track Editor's Load menu shows each track's mode and when you added it, like My Tracks does"
+        ]
+    },
+    {
         "version": "v13.34",
         "changes": [
             "Race Control can write to you about a track you submitted: the message pops up when you open the site and you can reply",

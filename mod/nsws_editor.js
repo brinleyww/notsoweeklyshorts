@@ -900,7 +900,10 @@
         const items = [];
         for (const t of all) {
             if (typeof t.code !== "string" || !t.code) continue;
-            const item = { key: t.id, hash: t.hash || String(t.updated || 0), saveTime: t.updated || 0 };
+            const item = { key: t.id, hash: t.hash || String(t.updated || 0), saveTime: t.updated || 0, added: t.added || 0 };
+            // The Load list's rows show these like My Tracks' rows do.
+            const mode = T.modeLabel?.(t.mode);
+            if (mode && mode !== "Normal") item.mode = mode;
             if (libSent.get(t.id) !== item.hash) item.code = t.code;
             items.push(item);
         }
