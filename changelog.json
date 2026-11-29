@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.42",
+        "changes": [
+            "Drag a corner of the green timer to resize it"
+        ]
+    },
+    {
         "version": "v13.41",
         "changes": [
             "Drag the green timer to move it. It starts in the top right",

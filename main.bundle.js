@@ -54213,8 +54213,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
              ["Title", R.A.GreenTimerTitle, [["Off", "false"], ["On", "true"]]],
              ["Segments", R.A.GreenTimerSegments, [["Off", "false"], ["On", "true"]]],
              ["Count", R.A.GreenTimerCount, [["Up", "up"], ["Down", "down"]]],
-             ["Pause in menus", R.A.GreenTimerPause, [["Off", "false"], ["On", "true"]]],
-             ["Size", R.A.GreenTimerSize, [["Small", "small"], ["Medium", "medium"], ["Large", "large"]]]
+             ["Pause in menus", R.A.GreenTimerPause, [["Off", "false"], ["On", "true"]]]
             ].forEach(([label, setting, options]) => C.get(this, ms, "m", Gs).call(this, label, options.map(([title, value]) => ({ title, value })), setting)),
             window.__nswsGreenTimer?.mountControls(C.get(this, ks, "f")),
             C.get(this, ms, "m", Bs).call(this, gs.getFromLanguage(C.get(this, Cs, "f"), "Mobile")),

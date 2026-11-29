@@ -10,6 +10,9 @@
     const SAVE_MS = 5000;
     // A longer gap between ticks means the computer slept, not that time was played.
     const MAX_GAP_MS = 90000;
+    // The widget is 157 units wide and a unit is .2vh at scale 1, so its width is this share of the screen height.
+    const BASE_WIDTH = 157 * .002;
+    const MIN_SCALE = .5, MAX_SCALE = 4;
 
     // Sizes are in --u, one pixel of the 157 px wide LiveSplit layout this copies.
     const CSS = `
@@ -17,8 +20,6 @@
 .nsws-green-timer.dragging{cursor:grabbing;}
 .nsws-green-timer *{font-family:inherit;font-weight:inherit;font-style:inherit;}
 .nsws-green-timer.hidden,.nsws-green-timer .hidden{display:none;}
-.nsws-green-timer[data-size="small"]{--k:.75;}
-.nsws-green-timer[data-size="large"]{--k:1.5;}
 .nsws-green-timer>div{box-sizing:border-box;display:flex;align-items:center;justify-content:space-between;padding:0 calc(3 * var(--u));}
 .nsws-green-timer>.title,.nsws-green-timer>.prev{height:calc(13 * var(--u));font-size:calc(9.5 * var(--u));text-shadow:calc(.6 * var(--u)) calc(.6 * var(--u)) calc(.5 * var(--u)) rgba(0,0,0,.7);}
 .nsws-green-timer>.title{background:linear-gradient(#3361d0,#1d4595 55%,#1b3870 82%,#172034 93%,#0a0d17);}
@@ -38,7 +39,8 @@
     // ms: the timer; base: what Reset goes back to; mark: the timer when the current segment began;
     // prev: how long the last segment took, or null before the first split.
     // x, y: where it was dragged to, as fractions of the room left on screen (1, 0 = top right).
-    let state = { ms: 0, base: 0, active: true, mark: 0, prev: null, title: DEFAULT_TITLE, x: 1, y: 0 };
+    // k: the scale it was resized to; null until then, when the old Size setting still decides.
+    let state = { ms: 0, base: 0, active: true, mark: 0, prev: null, title: DEFAULT_TITLE, x: 1, y: 0, k: null };
     try {
         const saved = JSON.parse(localStorage.getItem(KEY));
         if (saved && Number.isFinite(saved.ms)) {
@@ -51,6 +53,7 @@
                 title: typeof saved.title === "string" ? saved.title : DEFAULT_TITLE,
                 x: Number.isFinite(saved.x) ? saved.x : 1,
                 y: Number.isFinite(saved.y) ? saved.y : 0,
+                k: Number.isFinite(saved.k) ? Math.min(MAX_SCALE, Math.max(MIN_SCALE, saved.k)) : null,
             };
         }
     } catch (e) {}
@@ -132,21 +135,41 @@
 
     function makeDraggable() {
         let grab = null;
+        // Which corner the pointer is on, as [right, bottom] booleans, or null away from the corners.
+        const cornerAt = (e, box) => {
+            const reach = Math.max(10, Math.min(box.width, box.height) * .22);
+            const right = e.clientX > box.right - reach, bottom = e.clientY > box.bottom - reach;
+            return (right || e.clientX < box.left + reach) && (bottom || e.clientY < box.top + reach) ? [right, bottom] : null;
+        };
+        const setLeftTop = (left, top) => {
+            const { margin, w, h } = room();
+            state.x = Math.min(1, Math.max(0, (left - margin) / w));
+            state.y = Math.min(1, Math.max(0, (top - margin) / h));
+            place();
+        };
         hud.addEventListener("pointerdown", (e) => {
             if (e.button !== 0) return;
             e.preventDefault();
             e.stopPropagation();
-            const box = hud.getBoundingClientRect();
+            const box = hud.getBoundingClientRect(), corner = cornerAt(e, box);
             grab = { x: e.clientX - box.left, y: e.clientY - box.top };
+            // Resizing keeps the opposite corner where it is.
+            if (corner) grab.resize = { right: corner[0], bottom: corner[1], x: corner[0] ? box.left : box.right, y: corner[1] ? box.top : box.bottom, slack: corner[0] ? box.right - e.clientX : e.clientX - box.left };
             hud.setPointerCapture(e.pointerId);
             hud.classList.add("dragging");
         });
         hud.addEventListener("pointermove", (e) => {
-            if (!grab) return;
-            const { margin, w, h } = room();
-            state.x = Math.min(1, Math.max(0, (e.clientX - grab.x - margin) / w));
-            state.y = Math.min(1, Math.max(0, (e.clientY - grab.y - margin) / h));
-            place();
+            if (!grab) {
+                const corner = cornerAt(e, hud.getBoundingClientRect());
+                hud.style.cursor = corner ? (corner[0] === corner[1] ? "nwse-resize" : "nesw-resize") : "";
+                return;
+            }
+            const r = grab.resize;
+            if (!r) return setLeftTop(e.clientX - grab.x, e.clientY - grab.y);
+            const width = (r.right ? e.clientX - r.x : r.x - e.clientX) + r.slack;
+            state.k = Math.min(MAX_SCALE, Math.max(MIN_SCALE, width / (BASE_WIDTH * innerHeight)));
+            hud.style.setProperty("--k", state.k);
+            setLeftTop(r.right ? r.x : r.x - hud.offsetWidth, r.bottom ? r.y : r.y - hud.offsetHeight);
         });
         const drop = () => {
             if (!grab) return;
@@ -198,7 +221,8 @@
         if (hud) {
             hud.classList.toggle("hidden", !on || !!window.__PolyFX?.photo?.active || !!controls?.isConnected);
             hud.classList.toggle("paused", paused);
-            hud.dataset.size = setting("GreenTimerSize", "medium");
+            const k = String(state.k ?? ({ small: .75, large: 1.5 })[setting("GreenTimerSize", "medium")] ?? 1);
+            if (hud.style.getPropertyValue("--k") !== k) hud.style.setProperty("--k", k);
             hud.titleRow.classList.toggle("hidden", !enabled("GreenTimerTitle"));
             hud.prevRow.classList.toggle("hidden", !enabled("GreenTimerSegments"));
             setText(hud.name, state.title);
