@@ -135,6 +135,8 @@
 #nsws-editor .nse-sub{padding:7px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:16px;}
 #nsws-editor .nse-sub>div{display:flex;justify-content:space-between;gap:12px;}
 #nsws-editor .nse-sub .dim,#nsws-editor .nse-dimtext{color:rgba(255,255,255,.55);font-size:14px;}
+#nsws-editor .nse-talk{margin:5px 0 0;padding:4px 10px;border:none;background:rgba(255,255,255,.12);color:#fff;font:inherit;font-size:14px;cursor:pointer;}
+#nsws-editor .nse-talk:hover{background:rgba(255,255,255,.2);}
 #nsws-editor .nse-sub .st-planned{color:#96ff96;}
 #nsws-editor .nse-sub .st-rejected{color:#ff9a9a;}
 #nsws-editor .nse-actions{flex-shrink:0;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:10px 18px;background:#212b58;}
@@ -1627,6 +1629,7 @@
             return;
         }
         box.textContent = "";
+        if (list.length) window.__nswsSubMsgs?.markSubmitter();
         if (!list.length) {
             box.appendChild(el("p", "nse-dimtext", "You haven't sent any tracks yet."));
             return;
@@ -1638,6 +1641,12 @@
             const sub = el("div", "dim");
             sub.append(el("span", null, s.created ? new Date(s.created).toLocaleDateString() : ""), el("span", null, s.ownerNote ? "Race Control: " + s.ownerNote : ""));
             item.append(top, sub);
+            if (s.messages?.length && window.__nswsSubMsgs) {
+                const talk = el("button", "nse-talk", "Messages with Race Control (" + s.messages.length + ")");
+                talk.type = "button";
+                talk.addEventListener("click", () => window.__nswsSubMsgs.open(s).then(() => box.isConnected && loadMine(box, token)));
+                item.appendChild(talk);
+            }
             box.appendChild(item);
         }
     }

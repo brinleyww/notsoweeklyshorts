@@ -930,6 +930,14 @@ An account is the userId (SHA-256 of the token); the token is never stored.
 - **Submissions.** `submit` (3 a day per address and per account, 10 waiting per account, 2 MB per
   code) and `submissions/mine`; Race Control reads and judges them through `admin/submissions`,
   `admin/submission/<id>`, `.../status` and `.../delete`.
+- **Submission messages.** Table `sub_msgs` (one row a message, `who` owner or player, `seen` once the
+  other side has read it). Race Control sends with `admin/submission/<id>/message` (also becomes the
+  submission's note) and reads a thread with `.../messages`, which marks the replies read; its list
+  carries `msgs` and `replies` (unread) per submission. The page (`mod/nsws_submsgs.js`) asks
+  `submissions/inbox` when it loads, shows each thread with an unread owner message, marks it with
+  `submissions/seen` and answers with `submissions/reply` (500 characters, 3 in a row until Race
+  Control answers, 20 a day, none while chat-banned). The inbox also says whether the account has
+  ever submitted (`submitter`); a browser told no doesn't ask again for that account.
 - **Storage.** SQLite refuses values over 2 MB, so pack and submission codes are split across
   `blobs` rows. Each address may store 30 MB of codes a day across packs, campaigns and
   submissions. Rate limits are daily counters in the `limits` table (yesterday's rows are dropped

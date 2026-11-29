@@ -2458,11 +2458,13 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
     if (admin) {
         if (!cfg.owner && !(await isOwner(body.token, cfg))) return json({ error: "Only the owner can do that." }, origin, 403);
         if (path === "admin/submissions") return reply(await hub.adminSubmissions(String(url.searchParams.get("status") ?? body.status ?? "all")));
-        const m = /^admin\/submission\/([0-9A-Za-z]{12})(?:\/(status|delete))?$/.exec(path);
+        const m = /^admin\/submission\/([0-9A-Za-z]{12})(?:\/(status|delete|message|messages))?$/.exec(path);
         if (!m) return reply(null);
         if (!m[2]) return reply(await hub.adminSubmission(m[1]));
         if (request.method !== "POST") return json({ error: "Method not allowed." }, origin, 405);
         if (m[2] === "delete") return reply(await hub.adminDelete(m[1]));
+        if (m[2] === "message") return reply(await hub.adminMessage(m[1], { text: body.text }));
+        if (m[2] === "messages") return reply(await hub.adminMessages(m[1]));
         return reply(await hub.adminSetStatus(m[1], { status: body.status, week: body.week, slot: body.slot, ownerNote: body.ownerNote }));
     }
 
@@ -2554,6 +2556,12 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
             trackId: body.trackId, env: body.env, note: body.note,
         }));
         case "submissions/mine": return reply(await hub.mySubmissions({ userId }));
+        case "submissions/inbox": return reply(await hub.subInbox({ userId }));
+        case "submissions/seen": return reply(await hub.subSeen({ userId, id: body.id }));
+        case "submissions/reply": {
+            if (await accountBanOf(userId, env)) return json({ error: "You can't reply while you're banned from the chat.", banned: true }, origin, 403);
+            return reply(await hub.subReply({ userId, id: body.id, text: body.text }));
+        }
         case "library/list": return reply(await hub.libraryList({ userId }));
         case "library/codes": return reply(await hub.libraryCodes({ userId, ids: body.ids }));
         case "library/put": return reply(await hub.libraryPut({ userId, ipKey, tracks: body.tracks }));

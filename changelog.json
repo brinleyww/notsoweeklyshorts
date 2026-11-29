@@ -1,5 +1,12 @@
 [
     {
+        "version": "v13.34",
+        "changes": [
+            "Race Control can write to you about a track you submitted: the message pops up when you open the site and you can reply",
+            "My submissions in the Custom Tracks Editor has a Messages button to read it again or reply later"
+        ]
+    },
+    {
         "version": "v13.33",
         "changes": [
             "Week 13's map 5 no longer reloads the page at the spawn on low-memory devices: ghosts are left out there on tracks that big"

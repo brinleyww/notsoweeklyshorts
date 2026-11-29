@@ -1194,6 +1194,7 @@
 
     // A track sent to Weekly Shorts can't be shared any more, so every copy of it in My Tracks gets marked.
     async function markSubmitted(code, sub) {
+        window.__nswsSubMsgs?.markSubmitter();
         const info = await parseAsync(code).catch(() => null);
         if (!info?.ok) return;
         const hash = await sha256(info.code);

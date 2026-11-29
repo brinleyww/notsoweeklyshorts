@@ -48,6 +48,9 @@ const MAX_NOTE = 500;
 const SUBMITS_PER_DAY = 3;
 const SUBMITS_WAITING = 10;
 const MY_SUBMISSIONS = 50;
+const SUB_THREAD = 60;
+const SUB_REPLIES_IN_A_ROW = 3;
+const SUB_REPLIES_PER_DAY = 20;
 const ADMIN_LIST = 1000;
 const MAX_SLOT = 99;
 const DAY_MS = 86_400_000;
@@ -173,6 +176,11 @@ export class TrackHub extends DurableObject {
         } catch {
             this.sql.exec("ALTER TABLE submissions ADD COLUMN slot INTEGER");
         }
+        // Messages between Race Control and a submission's player. seen: the other side has read it.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS sub_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, sub_id TEXT NOT NULL, user_id TEXT NOT NULL,
+            who TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)`);
+        this.sql.exec("CREATE INDEX IF NOT EXISTS sub_msgs_sub ON sub_msgs(sub_id, id)");
+        this.sql.exec("CREATE INDEX IF NOT EXISTS sub_msgs_unseen ON sub_msgs(user_id, who, seen)");
         // Daily counters for the rate limits, keyed like "pack:ip:<hash>". Day = UTC days since 1970.
         this.sql.exec("CREATE TABLE IF NOT EXISTS limits (day INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, key))");
         // Each account's My Tracks; the code is in blobs (kind "l", ref "<user_id>:<id>").
@@ -901,14 +909,79 @@ export class TrackHub extends DurableObject {
     mySubmissions({ userId }) {
         const rows = this.sql.exec("SELECT id, name, mode, status, week, slot, created, owner_note FROM submissions WHERE user_id = ? ORDER BY created DESC LIMIT ?",
             userId, MY_SUBMISSIONS).toArray();
-        return { submissions: rows.map((s) => ({ id: s.id, name: s.name, mode: s.mode, status: s.status, week: s.week, slot: s.slot ?? null, created: s.created, ownerNote: s.owner_note })) };
+        const talk = new Set(this.sql.exec("SELECT DISTINCT sub_id FROM sub_msgs WHERE user_id = ?", userId).toArray().map((m) => m.sub_id));
+        return { submissions: rows.map((s) => ({
+            id: s.id, name: s.name, mode: s.mode, status: s.status, week: s.week, slot: s.slot ?? null, created: s.created, ownerNote: s.owner_note,
+            messages: talk.has(s.id) ? this.subThread(s.id) : [],
+        })) };
+    }
+
+    // ---- messages on a submission ----
+
+    subThread(subId) {
+        const rows = this.sql.exec("SELECT who, text, at, seen FROM sub_msgs WHERE sub_id = ? ORDER BY id DESC LIMIT ?", subId, SUB_THREAD).toArray();
+        return rows.reverse().map((m) => ({ who: m.who, text: m.text, at: m.at, seen: !!m.seen }));
+    }
+
+    // Submissions with a Race Control message this player hasn't opened yet; the page asks when it loads.
+    subInbox({ userId }) {
+        const ids = this.sql.exec("SELECT DISTINCT sub_id FROM sub_msgs WHERE user_id = ? AND who = 'owner' AND seen = 0 LIMIT 5", userId).toArray();
+        const threads = [];
+        for (const { sub_id } of ids) {
+            const s = this.first("SELECT id, name, status, week, slot FROM submissions WHERE id = ? AND user_id = ?", sub_id, userId);
+            if (s) threads.push({ id: s.id, name: s.name, status: s.status, week: s.week, slot: s.slot ?? null, messages: this.subThread(s.id) });
+        }
+        return { threads, submitter: threads.length > 0 || !!this.first("SELECT 1 AS x FROM submissions WHERE user_id = ? LIMIT 1", userId) };
+    }
+
+    subSeen({ userId, id }) {
+        if (HUB_ID.test(id ?? "")) this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND user_id = ? AND who = 'owner' AND seen = 0", id, userId);
+        return { ok: true };
+    }
+
+    subReply({ userId, id, text }) {
+        const row = HUB_ID.test(id ?? "") ? this.first("SELECT id FROM submissions WHERE id = ? AND user_id = ?", id, userId) : null;
+        if (!row) return fail(404, "That submission isn't there any more.");
+        const body = cleanLines(text, MAX_NOTE);
+        if (!body) return fail(400, "Write a reply first.");
+        const last = this.sql.exec("SELECT who FROM sub_msgs WHERE sub_id = ? ORDER BY id DESC LIMIT ?", row.id, SUB_REPLIES_IN_A_ROW).toArray();
+        if (!last.some((m) => m.who === "owner")) {
+            return fail(429, last.length ? "Race Control hasn't answered your last replies yet. Wait for an answer." : "You can reply once Race Control has written to you.");
+        }
+        const keys = ["subreply:user:" + userId];
+        if (this.overLimit(keys, SUB_REPLIES_PER_DAY)) return fail(429, "That's enough replies for today. Try again tomorrow.");
+        this.countHit(keys);
+        this.sql.exec("INSERT INTO sub_msgs (sub_id, user_id, who, text, at) VALUES (?, ?, 'player', ?, ?)", row.id, userId, body, Date.now());
+        this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'owner' AND seen = 0", row.id);
+        return { messages: this.subThread(row.id) };
+    }
+
+    adminMessage(id, { text }) {
+        const row = HUB_ID.test(id ?? "") ? this.first("SELECT id, user_id FROM submissions WHERE id = ?", id) : null;
+        if (!row) return fail(404, "That submission was deleted.");
+        const body = cleanLines(String(text ?? ""), MAX_NOTE);
+        if (!body) return fail(400, "Write a message first.");
+        this.sql.exec("INSERT INTO sub_msgs (sub_id, user_id, who, text, at) VALUES (?, ?, 'owner', ?, ?)", row.id, row.user_id, body, Date.now());
+        this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'player' AND seen = 0", row.id);
+        this.sql.exec("UPDATE submissions SET owner_note = ? WHERE id = ?", body, row.id);
+        return { messages: this.subThread(row.id), ownerNote: body };
+    }
+
+    // Race Control opening a thread has read the player's replies.
+    adminMessages(id) {
+        const row = HUB_ID.test(id ?? "") ? this.first("SELECT id FROM submissions WHERE id = ?", id) : null;
+        if (!row) return fail(404, "That submission was deleted.");
+        this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'player' AND seen = 0", row.id);
+        return { messages: this.subThread(row.id) };
     }
 
     adminSubmissions(status) {
         const rows = STATUSES.has(status)
             ? this.sql.exec("SELECT * FROM submissions WHERE status = ? ORDER BY created DESC LIMIT ?", status, ADMIN_LIST).toArray()
             : this.sql.exec("SELECT * FROM submissions ORDER BY created DESC LIMIT ?", ADMIN_LIST).toArray();
-        return { submissions: rows.map(submissionView) };
+        const talk = new Map();
+        for (const m of this.sql.exec("SELECT sub_id, COUNT(*) AS n, SUM(who = 'player' AND seen = 0) AS unread FROM sub_msgs GROUP BY sub_id").toArray()) talk.set(m.sub_id, m);
+        return { submissions: rows.map((s) => ({ ...submissionView(s), msgs: talk.get(s.id)?.n ?? 0, replies: talk.get(s.id)?.unread ?? 0 })) };
     }
 
     adminSubmission(id) {
@@ -943,6 +1016,7 @@ export class TrackHub extends DurableObject {
         if (!HUB_ID.test(id ?? "")) return fail(404, "That submission was already deleted.");
         this.ctx.storage.transactionSync(() => {
             this.sql.exec("DELETE FROM submissions WHERE id = ?", id);
+            this.sql.exec("DELETE FROM sub_msgs WHERE sub_id = ?", id);
             this.dropBlob("s", id);
         });
         return { ok: true };

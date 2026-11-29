@@ -236,6 +236,12 @@
 .nrc-hit .chips{display:flex;gap:4px;margin-left:auto;flex-shrink:0;}
 .nrc-hit .nsws-tag{font-size:13px;}
 .nrc-subnote{margin:0 0 12px;padding:10px 14px;background:var(--surface-tertiary-color);font-size:16px;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;}
+.nrc-talk{margin:14px 0 0;max-height:260px;overflow-y:auto;display:flex;flex-direction:column;gap:6px;}
+.nrc-talk>div{max-width:80%;padding:8px 12px;background:var(--surface-tertiary-color);font-size:16px;line-height:1.35;white-space:pre-wrap;overflow-wrap:anywhere;}
+.nrc-talk>div.me{align-self:flex-end;box-shadow:inset -3px 0 0 ${ACCENT};}
+.nrc-talk>div.them{align-self:flex-start;box-shadow:inset 3px 0 0 ${GOLD};}
+.nrc-talk b{display:block;margin-bottom:3px;font-size:12px;font-weight:400;color:rgba(255,255,255,.55);}
+.nrc-reply{margin-left:8px;color:${GOLD};}
 .nrc-subnote b{display:block;margin-bottom:4px;font-size:13px;font-weight:400;color:rgba(255,255,255,.55);}
 .nrc-acts .button.armed{color:${BAD};box-shadow:inset 0 -3px 0 ${BAD};}
 .nrc-acts .button:disabled,.nrc-find .button:disabled{opacity:.5;pointer-events:none;}
@@ -627,6 +633,8 @@
         // Weeks the Planned list shows (0 = no week); empty shows every week. Kept until the page reloads.
         subsWeeks: new Set(),
         subsNew: null,
+        subsReplies: 0,
+        subsThreads: new Map(),
         subsTicket: 0,
         subsLoading: null,
         subsPick: null,
@@ -3164,7 +3172,9 @@
 
     function subsLabel() {
         const b = ui.overlay?.querySelector('[data-tab="subs"]');
-        if (b) b.textContent = ui.subsNew ? "Submissions (" + num(ui.subsNew) + ")" : "Submissions";
+        ui.subsReplies = (ui.subsAll || []).filter((s) => s.replies).length;
+        const bits = [ui.subsNew ? num(ui.subsNew) + (ui.subsReplies ? " new" : "") : "", ui.subsReplies ? num(ui.subsReplies) + (ui.subsReplies === 1 ? " reply" : " replies") : ""].filter(Boolean);
+        if (b) b.textContent = bits.length ? "Submissions (" + bits.join(", ") + ")" : "Submissions";
     }
 
     // Every submission comes in one list (no codes), so switching between New, Planned and Rejected needs no request.
@@ -3177,6 +3187,7 @@
             const list = Array.isArray(data?.submissions) ? data.submissions : [];
             list.sort((a, b) => (b.created || 0) - (a.created || 0));
             ui.subsAll = list;
+            ui.subsThreads.clear();
             ui.fetchedAt.subs = Date.now();
             ui.subsError = null;
             ui.subsNew = list.filter((s) => s.status === "new").length;
@@ -3362,8 +3373,10 @@
     }
 
     async function setSubStatus(s, status, week, slot) {
-        const ownerNote = (ui.subsDraft.note || "").trim().slice(0, 500);
+        // An empty box keeps the note the submission already has.
+        const ownerNote = (ui.subsDraft.note || "").trim().slice(0, 500) || undefined;
         const change = { status, week: status === "planned" ? week : null, slot: status === "planned" ? slot ?? null : null, ownerNote };
+        if (ownerNote === undefined) delete change.ownerNote;
         await post("tracks/admin/submission/" + encodeURIComponent(s.id) + "/status", change);
         // A list that was on its way may be older than this change.
         if (ui.subsLoading) {
@@ -3384,6 +3397,25 @@
         if (status === "planned") return name + " is planned for week " + week + (change.slot ? ", map " + change.slot : "") + ". The player sees that in My submissions." + hidden + then;
         if (status === "rejected") return name + " was rejected." + (ownerNote ? " The player sees your note." : "") + then;
         return name + " is back in New." + then;
+    }
+
+    // Opening a thread marks the player's replies as read.
+    async function loadThread(s) {
+        if (s.threadLoading) return;
+        s.threadLoading = true;
+        try {
+            const data = await post("tracks/admin/submission/" + encodeURIComponent(s.id) + "/messages", {});
+            ui.subsThreads.set(s.id, Array.isArray(data?.messages) ? data.messages : []);
+            for (const x of new Set([s, ui.subsAll?.find((y) => y.id === s.id)])) if (x) x.replies = 0;
+        } catch {
+            ui.subsThreads.set(s.id, []);
+        }
+        s.threadLoading = false;
+        subsLabel();
+        if (!ui.overlay || ui.tab !== "subs" || ui.subsPick !== s.id || ui.subsBusy) return;
+        const typing = ui.subsDetailBox?.contains(document.activeElement) && document.activeElement.tagName === "INPUT";
+        renderSubLists();
+        if (typing) ui.subsDetailBox?.querySelector(".nrc-find input:not(.small)")?.focus();
     }
 
     function subsInput(placeholder, value) {
@@ -3427,7 +3459,7 @@
 
     function buildSubs() {
         const root = el("div");
-        const head = card("Track submissions", "list", "Tracks players sent with Submit to Weekly Shorts in the track editor. Click a row to open it; ↑ and ↓ move through the list. Plan a track for a week and map number or reject it; the player sees the status and your note under My submissions.");
+        const head = card("Track submissions", "list", "Tracks players sent with Submit to Weekly Shorts in the track editor. Click a row to open it; ↑ and ↓ move through the list. Plan a track for a week and map number or reject it; the player sees the status and your note under My submissions. Send puts your note in front of them the next time they open the site, and their replies show up here.");
         ui.subsToggleBox = el("div");
         ui.subsToolsBox = el("div", "nrc-acts");
         head.append(ui.subsToggleBox, ui.subsToolsBox);
@@ -3518,7 +3550,7 @@
         box.textContent = "";
         if (ui.subsDraft.id !== s.id) {
             const d = planDefault(s);
-            ui.subsDraft = { id: s.id, week: String(d.week), slot: d.slot, note: s.ownerNote || "" };
+            ui.subsDraft = { id: s.id, week: String(d.week), slot: d.slot, note: s.msgs ? "" : s.ownerNote || "" };
         }
         const draft = ui.subsDraft;
         const sent = [s.author ? "by " + s.author : "", "sent by " + (s.nickname || "someone"), s.created ? fmt.dateTime(s.created) : ""].filter(Boolean).join(" · ");
@@ -3578,13 +3610,49 @@
         });
         c.appendChild(acts);
 
+        const thread = ui.subsThreads.get(s.id);
+        if (s.msgs && !thread) loadThread(s);
+        if (thread?.length) {
+            const talk = el("div", "nrc-talk");
+            for (const m of thread) {
+                const mine = m.who === "owner";
+                const line = el("div", mine ? "me" : "them");
+                line.append(el("b", null, (mine ? "You" : s.nickname || "Player") + " · " + fmt.dateTime(m.at) + (mine ? (m.seen ? " · seen" : " · not seen yet") : "")), document.createTextNode(m.text));
+                talk.appendChild(line);
+            }
+            c.appendChild(talk);
+            requestAnimationFrame(() => (talk.scrollTop = talk.scrollHeight));
+        } else if (s.msgs) {
+            c.appendChild(el("p", "nrc-sub", "Loading messages…"));
+        }
+
         const noteRow = el("div", "nrc-find");
         noteRow.style.marginTop = "14px";
-        const noteInput = subsInput("Note for the player (optional)", draft.note);
+        const noteInput = subsInput(s.msgs ? "Write back to " + (s.nickname || "the player") : "Note for the player (optional)", draft.note);
         noteInput.maxLength = 500;
         noteInput.spellcheck = true;
         noteInput.addEventListener("input", () => (draft.note = noteInput.value));
-        noteRow.appendChild(noteInput);
+        const send = el("button", "button", "Send");
+        send.title = "Sends this to the player now. It pops up the next time they open the site, and they can reply.";
+        send.disabled = ui.subsBusy;
+        const sendNow = () => {
+            const text = (draft.note || "").trim().slice(0, 500);
+            if (!text) return noteInput.focus();
+            subAction("Sending…", async () => {
+                const data = await post("tracks/admin/submission/" + encodeURIComponent(s.id) + "/message", { text });
+                const messages = Array.isArray(data?.messages) ? data.messages : [];
+                ui.subsThreads.set(s.id, messages);
+                for (const x of new Set([s, ui.subsAll?.find((y) => y.id === s.id)])) if (x) Object.assign(x, { msgs: messages.length, replies: 0, ownerNote: data?.ownerNote ?? text });
+                if (ui.subsDraft.id === s.id) ui.subsDraft.note = "";
+                subsLabel();
+                return "Sent. " + (s.nickname || "The player") + " sees it the next time they open the site.";
+            });
+        };
+        send.addEventListener("click", sendNow);
+        noteInput.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.isComposing) sendNow();
+        });
+        noteRow.append(noteInput, send);
         c.appendChild(noteRow);
 
         c.appendChild(planBox(s));
@@ -3762,6 +3830,8 @@
             const note = el("span", null, s.note || "");
             note.title = s.note || "";
             const status = el("span", null, subStatus(s));
+            if (s.replies) status.appendChild(el("span", "nrc-reply", s.replies === 1 ? "new reply" : s.replies + " new replies"));
+            else if (s.msgs) status.appendChild(el("span", "tabs", "messaged"));
             if (s.status === "planned") status.style.color = ACCENT;
             else if (s.status === "rejected") status.style.color = "rgba(255,255,255,.45)";
             return [s.name || "Untitled", s.author || "–", who, SUB_MODES[s.mode] || "Normal", s.env != null && s.env !== "" ? String(s.env) : "–", s.created ? fmt.dateTime(s.created) : "–", subSize(s.size), note, status];
