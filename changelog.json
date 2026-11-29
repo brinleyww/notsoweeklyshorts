@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.38",
+        "changes": [
+            "Watching runs and clips on custom tracks shows the timer, speedometer and inputs"
+        ]
+    },
+    {
         "version": "v13.37",
         "changes": [
             "Clip button for touch screens, top right in a race and on the Watch bar"

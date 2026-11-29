@@ -97,6 +97,8 @@ window.__nswsAutoGhostNote = function(trackId) {
     let watchClipFunction = () => {};
     let replayLoaderClass;
     let watchingClip;
+    // Custom tracks have no secret times, so their clips and watched runs keep the timer, speedometer and inputs.
+    let clipHudOpen = false;
     // Where a replay hands back to instead of the clips menu.
     let afterClipWatch = null;
     let openClipsMenuOnLoad = false;
@@ -137,7 +139,7 @@ window.__nswsAutoGhostNote = function(trackId) {
             if (!btn.__clipHooked) {
                 btn.__clipHooked = true;
                 btn.addEventListener("click", function(e) {
-                    if (!watchingClip) return;
+                    if (!watchingClip || clipHudOpen) return;
                     e.stopImmediatePropagation();
                     if (!clipOwner) return;
                     clipInputs = !clipInputs;
@@ -157,7 +159,7 @@ window.__nswsAutoGhostNote = function(trackId) {
             btn.__clipShown = !hide;
         }
         function applyHudState() {
-            var hide = !!watchingClip;
+            var hide = !!watchingClip && !clipHudOpen;
             if (hide && null == clipOwner) {
                 clipOwner = false;
                 window.__nswsOwner?.check().then(function(ok) {
@@ -1579,6 +1581,8 @@ window.__nswsAutoGhostNote = function(trackId) {
     function _playClipsNow(clips) {
         const runs = _clipRuns(clips);
         if (!runs) return;
+        const trackId = clips[0].trackId;
+        clipHudOpen = !!trackId && "custom" === window.__bw_trackCategory?.(trackId) && null == window.__nswsTrackWeek?.(trackId);
         watchingClip = true;
         watchClipFunction(runs);
         requestAnimationFrame(function() {
@@ -1720,6 +1724,7 @@ window.__nswsAutoGhostNote = function(trackId) {
             if (!window.__bw_selectTrackById?.(runs[0].trackId)) return false;
             if (!await _waitForWatchFunctionRebind(previous, 5000)) return false;
         }
+        clipHudOpen = false;
         watchingClip = true;
         afterClipWatch = done;
         watchClipFunction(clips);
@@ -65245,6 +65250,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     }
                 }
                 const sim = ownSim;
+                clipHudOpen = !0,
                 watchingClip = !0,
                 afterClipWatch = () => {
                     sim?.dispose(),
