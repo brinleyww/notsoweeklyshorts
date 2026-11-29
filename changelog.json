@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.39",
+        "changes": [
+            "Clips on Kodub's official and community tracks show the timer, speedometer and inputs too"
+        ]
+    },
+    {
         "version": "v13.38",
         "changes": [
             "Watching runs and clips on custom tracks shows the timer, speedometer and inputs"

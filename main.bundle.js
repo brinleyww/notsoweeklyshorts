@@ -97,7 +97,7 @@ window.__nswsAutoGhostNote = function(trackId) {
     let watchClipFunction = () => {};
     let replayLoaderClass;
     let watchingClip;
-    // Custom tracks have no secret times, so their clips and watched runs keep the timer, speedometer and inputs.
+    // Only NSWS week tracks have secret times, so on every other track clips and watched runs keep the timer, speedometer and inputs.
     let clipHudOpen = false;
     // Where a replay hands back to instead of the clips menu.
     let afterClipWatch = null;
@@ -1582,7 +1582,7 @@ window.__nswsAutoGhostNote = function(trackId) {
         const runs = _clipRuns(clips);
         if (!runs) return;
         const trackId = clips[0].trackId;
-        clipHudOpen = !!trackId && "custom" === window.__bw_trackCategory?.(trackId) && null == window.__nswsTrackWeek?.(trackId);
+        clipHudOpen = !!trackId && null ==window.__nswsTrackWeek?.(trackId);
         watchingClip = true;
         watchClipFunction(runs);
         requestAnimationFrame(function() {
