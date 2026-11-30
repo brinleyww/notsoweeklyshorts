@@ -64424,6 +64424,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             update(e, exportStep) {
                 if (this.cinematic?.exporting && !exportStep)
                     return;
+                // Replay cars have no sim of their own, so BE's effects banner (tm_hud.js) never got them: register the watched one.
+                const tmCar = C.get(this, uf, "f")[C.get(this, df, "f")]?.car;
+                tmCar && !tmCar.__nswsTMTracked && self.TM?.water && (tmCar.__nswsTMTracked = !0,
+                self.TM.water.track(tmCar, C.get(this, tf, "f")));
                 window.__getPlayerState = () => C.get(this, uf, "f")[C.get(this, df, "f")]?.car ?? null,
                 C.set(this, pf, C.get(this, vf, "f").isPaused, "f");
                 let t = 1 / 0;
