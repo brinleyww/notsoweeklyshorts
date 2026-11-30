@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.43",
+        "changes": [
+            "Effect banners (turbo, car gates and the rest) now show when watching a replay"
+        ]
+    },
+    {
         "version": "v13.42",
         "changes": [
             "Drag a corner of the green timer to resize it"
