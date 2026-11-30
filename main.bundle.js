@@ -65145,8 +65145,29 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             window.__bw_returnToMenu = () => M(!1, null);
             // Races a parsed track at once, with no track screen and local records only. onExit runs when the race is left
             // (the main menu is showing then).
-            window.__nswsRaceTrack = (meta, data, onExit, ghosts) => !!data?.hasStartingPoint?.() && (W(meta, data, "custom", Array.isArray(ghosts) ? ghosts : [], null, "function" == typeof onExit ? onExit : null),
-            !0);
+            // With no runs picked, your own best is the ghost, as on a listed track's screen.
+            window.__nswsRaceTrack = (meta, data, onExit, ghosts) => {
+                if (!data?.hasStartingPoint?.())
+                    return !1;
+                ghosts = Array.isArray(ghosts) ? ghosts : [];
+                if (0 == ghosts.length)
+                    try {
+                        const rec = S.getRecord(w.profileSlot, data.getId())
+                          , me = w.getCurrentUserProfile();
+                        null != rec?.recording && null != me && (ghosts = [{
+                            recording: rec.recording,
+                            carStyle: me.carStyle,
+                            nickname: me.nickname,
+                            time: rec.time,
+                            isSelf: !0
+                        }])
+                    } catch (e) {
+                        console.warn(e)
+                    }
+                W(meta, data, "custom", ghosts, null, "function" == typeof onExit ? onExit : null);
+                return !0
+            }
+            ;
             // A tutorial race: nothing is saved, uploaded or counted.
             window.__nswsPractice = (meta, data, onExit, ghosts) => !!data?.hasStartingPoint?.() && (W(meta, data, "practice", ghosts ?? [], null, onExit),
             !0);

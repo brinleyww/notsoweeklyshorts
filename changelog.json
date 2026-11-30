@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.44",
+        "changes": [
+            "Your best run is the ghost on custom tracks when you press Play without picking runs"
+        ]
+    },
+    {
         "version": "v13.43",
         "changes": [
             "Effect banners (turbo, car gates and the rest) now show when watching a replay"
