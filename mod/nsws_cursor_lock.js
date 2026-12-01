@@ -43,9 +43,15 @@
         setState("off");
         if (document.pointerLockElement === canvas()) document.exitPointerLock();
     }
+    // Races and Watch both run under the game UI. Menus can only switch the lock off.
+    function inMenu() {
+        const ui = document.getElementById("ui");
+        if (!ui?.querySelector(":scope > .game-ui")) return true;
+        return [...ui.querySelectorAll(":scope > .menu-ui, .settings-menu-ui")].some(el => el.getClientRects().length);
+    }
     function toggle() {
         if (state !== "off") return release();
-        if (!canvas()?.requestPointerLock) return;
+        if (!canvas()?.requestPointerLock || inMenu()) return;
         setState("pending");
         request();
     }
@@ -67,6 +73,7 @@
         }
         const modifier = MODIFIER.test(e.code), inText = typing();
         if (window.__nswsKeyBindings?.isCursorLock?.(e)) {
+            if (state === "off" && inMenu()) return;
             // A modifier counts on release, so Ctrl+Z, Ctrl+click and holding Ctrl don't toggle.
             if (modifier) {
                 if (!inText || state !== "off") tap = { code: e.code, at: e.timeStamp };
@@ -107,6 +114,11 @@
         tap = null;
         if (state === "pending") release();
     });
+
+    // Leaving a race for a menu (finishing a cup, the Exit button) lets the cursor go.
+    new MutationObserver(() => {
+        if (state !== "off" && inMenu()) release();
+    }).observe(document.getElementById("ui"), { childList: true });
 
     document.addEventListener("pointerlockerror", refused);
     document.addEventListener("pointerlockchange", () => {

@@ -1,5 +1,12 @@
 [
     {
+        "version": "v13.48",
+        "changes": [
+            "Lock cursor only works in races and Watch, not in menus",
+            "Going back to a menu unlocks the cursor"
+        ]
+    },
+    {
         "version": "v13.47",
         "changes": [
             "Clubs has a Discover tab with public clubs, sorted by Popular, Active or New",
