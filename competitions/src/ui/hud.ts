@@ -115,7 +115,7 @@ export class Hud {
       case 'draft':
         return s.draft?.stage === 'ban' ? 'Pick & ban: bans' : 'Pick & ban: picks';
       case 'build':
-        return s.build?.closing ? 'Build Off · collecting the tracks' : 'Build Off · build your track';
+        return s.build?.closing ? 'Build Off · collecting the tracks' : s.build?.wait ? 'Build Off · loading the editor' : 'Build Off · build your track';
       case 'lobby':
         return this.app.isHost ? `Lobby · ${isTouch() ? 'tap Cup' : 'press Tab'} to set up and start` : 'Lobby · free practice until the organizer starts';
       case 'loading':
@@ -205,7 +205,8 @@ export class Hud {
         if (s.draft) [label, value] = [s.draft.stage === 'ban' ? 'Bans close' : 'Picks close', fmtClock(s.draft.until - now)];
         break;
       case 'build':
-        if (s.build) [label, value, warn] = [s.build.closing ? 'Sending' : 'Build time', fmtClock(s.build.until - now), !s.build.closing && s.build.until - now < 60_000];
+        if (s.build?.wait) [label, value] = ['Starts after loading', fmtClock(this.app.build.left())];
+        else if (s.build) [label, value, warn] = [s.build.closing ? 'Sending' : 'Build time', fmtClock(s.build.until - now), !s.build.closing && s.build.until - now < 60_000];
         break;
       case 'loading':
       case 'checking':
@@ -407,12 +408,15 @@ export class Hud {
     const mine = desk.mine();
     const builders = s.players.filter((p) => !p.bot && !p.away && (p.role === 'racer' || (s.custom ?? []).some((t) => t.by === p.u)));
     const sent = new Set((s.custom ?? []).map((t) => t.by));
-    const key = JSON.stringify([b, builders.map((p) => [p.u, p.name]), [...sent], mine?.name, desk.canBuild()]);
+    const wait = desk.waitInfo();
+    const key = JSON.stringify([b, builders.map((p) => [p.u, p.name]), [...sent], mine?.name, desk.canBuild(), wait?.text]);
     if (!this.#changed('center', key)) return;
-    const title = b.closing ? "Time's up!" : desk.canBuild() ? (mine ? 'Your track is in' : 'Build your track') : 'The racers are building';
+    const title = b.closing ? "Time's up!" : wait ? 'Loading the editor' : desk.canBuild() ? (mine ? 'Your track is in' : 'Build your track') : 'The racers are building';
     const text = b.closing
       ? 'The last tracks are coming in. The racing starts in a moment.'
-      : desk.canBuild()
+      : wait
+        ? wait.text
+        : desk.canBuild()
         ? mine
           ? `The cup has "${mine.name}". You can keep building and send it again until time runs out.`
           : 'Build a track with a start and a finish in the editor. It goes to the cup by itself when time runs out.'
@@ -422,7 +426,8 @@ export class Hud {
       acts.push(btn([icon('hammer'), mine ? 'Back to the editor' : 'Open the editor'], () => desk.open(), 'primary'));
       if (desk.available) acts.push(btn('Send my track', () => desk.submit(false), 'ghost'));
     }
-    if (!b.closing && app.isHost) {
+    if (!b.closing && app.isHost && wait) acts.push(btn([icon('clock'), 'Start the clock now'], () => app.org!.buildStart(), 'small ghost'));
+    else if (!b.closing && app.isHost) {
       acts.push(btn([icon('clock'), '+2 min'], () => app.org!.buildMore(120), 'small ghost'));
       acts.push(btn('End building now', () => app.org!.buildNow(), 'small ghost'));
     }
@@ -431,8 +436,8 @@ export class Hud {
       h(
         'div',
         { class: 'card build' },
-        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, 'BUILD OFF'), h('h2', null, title)), this.#votePart(b.until)),
-        this.#voteBar(b.until, b.closing ? b.until - 12_000 : s.phaseAt),
+        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, 'BUILD OFF'), h('h2', null, title)), wait ? h('div', { class: 'vclock mono' }, fmtClock(wait.ms)) : this.#votePart(b.until)),
+        wait ? null : this.#voteBar(b.until, b.closing ? b.until - 12_000 : s.phaseAt),
         h('p', null, text),
         builders.length
           ? h(

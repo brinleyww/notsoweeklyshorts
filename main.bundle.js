@@ -64607,6 +64607,19 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             return real.apply(this, arguments);
                         if (hit)
                             return Promise.resolve(hit);
+                        // mod/nsws_be_blocks.js may have most of it already (downloaded while the menus were idle), and
+                        // downloads the rest; it saves the whole file under the same key.
+                        const B = window.__nswsBEBlocks;
+                        if (B && hash)
+                            return B.get({
+                                hash,
+                                bytes: self.TM_DATA.binBytes,
+                                base: self.TM_BASE,
+                                onProgress: blocksBar.progress
+                            }).then((buf => buf ? new Response(buf) : direct.apply(this, arguments)));
+                        return direct.apply(this, arguments)
+                    }
+                      , direct = function(input) {
                         const ctrl = new AbortController
                           , wait = setTimeout(( () => ctrl.abort()), STALL_MS);
                         return real.call(this, input, {

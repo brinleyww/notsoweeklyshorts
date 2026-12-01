@@ -2292,7 +2292,7 @@ const PACK_LINK = /^\/t\/([0-9A-Za-z]{10})$/;
 // The Better Editor's site through this Worker, for networks that block its github.io address. The site only
 // switches to it after github.io fails, so this sees little traffic.
 const BE_SITE = "https://brinleyww.github.io/Better-Editor-PT/";
-const BE_KEEP_HEADERS = ["content-type", "etag", "last-modified", "cache-control"];
+const BE_KEEP_HEADERS = ["content-type", "etag", "last-modified", "cache-control", "content-range", "accept-ranges"];
 
 // Old physics: the runtime files of a Better Editor commit, for replaying runs driven before a physics change.
 const BE_RAW = "https://raw.githubusercontent.com/brinleyww/Better-Editor-PT/";
@@ -2337,14 +2337,15 @@ async function bePhysics(fresh = false) {
 }
 
 async function handleBeMirror(request, url) {
-    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD", "Access-Control-Max-Age": "86400" } });
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, HEAD", "Access-Control-Allow-Headers": "Range", "Access-Control-Max-Age": "86400" } });
     if (request.method !== "GET" && request.method !== "HEAD") return plain(405, "Method not allowed", "*");
     if (url.pathname === "/be") return Response.redirect(url.origin + "/be/" + url.search, 301);
     const rest = url.pathname.slice(4);
     // An escaped slash could still climb out of Better-Editor-PT once GitHub decodes it.
     if (rest.split("/").some((p) => p === ".." || p === ".") || rest.includes("\\") || /%(2f|5c)/i.test(rest)) return plain(400, "Bad path", "*");
     const headers = {};
-    for (const h of ["if-none-match", "if-modified-since"]) if (request.headers.get(h)) headers[h] = request.headers.get(h);
+    // Range: the page's background download of the block file picks up where it stopped (mod/nsws_be_blocks.js).
+    for (const h of ["if-none-match", "if-modified-since", "range"]) if (request.headers.get(h)) headers[h] = request.headers.get(h);
     const upstream = await fetch(BE_SITE + rest + url.search, { method: request.method, headers, redirect: "follow" });
     const out = new Headers({ "Access-Control-Allow-Origin": "*" });
     for (const h of BE_KEEP_HEADERS) if (upstream.headers.get(h)) out.set(h, upstream.headers.get(h));

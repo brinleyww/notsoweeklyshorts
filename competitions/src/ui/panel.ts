@@ -232,19 +232,21 @@ export class Panel {
     const canWatch = !b.closing && desk.canWatch();
     // A builder still building is told why they can't watch yet.
     const watchLater = !b.closing && !canWatch && desk.canBuild() && !mine;
+    const wait = desk.waitInfo();
     const acts: (HTMLElement | null)[] = [];
     if (!b.closing && desk.canBuild()) {
       acts.push(btn([icon('hammer'), mine ? 'Back to the editor' : 'Open the editor'], () => (this.setOpen(false), desk.open()), 'primary'));
       acts.push(btn('Send my track', () => desk.submit(false), 'ghost'));
     }
-    if (!b.closing && app.org) {
+    if (!b.closing && app.org && wait) acts.push(btn([icon('clock'), 'Start the clock now'], () => app.org!.buildStart(), 'small ghost'));
+    else if (!b.closing && app.org) {
       acts.push(btn([icon('clock'), '+2 min'], () => app.org!.buildMore(120), 'small ghost'));
       acts.push(confirmBtn('End building now', () => app.org!.buildNow(), 'small'));
     }
     return h(
       'div',
       { class: 'sect' },
-      h('div', { class: 'hero' }, h('span', { class: 'mark' }, icon('hammer')), h('div', { class: 'grow' }, h('div', { class: 'big' }, b.closing ? "Time's up · collecting the tracks" : `Build time · ${fmtClock(b.until - app.now())} left`), h('p', null, mine ? `The cup has your track "${mine.name}". Send it again after more changes, or watch the others build meanwhile.` : desk.canBuild() ? 'Build a track with a start and a finish. Whatever is open in your editor goes to the cup when time runs out.' : canWatch ? 'The racers are building. Watch any of them below, or practice on the lobby track meanwhile.' : 'The racers are building. You can practice on the lobby track meanwhile.')), h('div', { class: 'share' }, acts)),
+      h('div', { class: 'hero' }, h('span', { class: 'mark' }, icon('hammer')), h('div', { class: 'grow' }, h('div', { class: 'big' }, b.closing ? "Time's up · collecting the tracks" : wait ? `Loading the editor · ${wait.ready} of ${wait.total} ready` : `Build time · ${fmtClock(b.until - app.now())} left`), h('p', null, wait ? wait.text : mine ? `The cup has your track "${mine.name}". Send it again after more changes, or watch the others build meanwhile.` : desk.canBuild() ? 'Build a track with a start and a finish. Whatever is open in your editor goes to the cup when time runs out.' : canWatch ? 'The racers are building. Watch any of them below, or practice on the lobby track meanwhile.' : 'The racers are building. You can practice on the lobby track meanwhile.')), h('div', { class: 'share' }, acts)),
       h(
         'div',
         { class: 'list' },

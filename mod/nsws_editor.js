@@ -122,6 +122,10 @@
 #nsws-editor .nse-load.busy .nse-lbar>div{width:35%;transition:none;animation:nseLoad 1.1s linear infinite;}
 @keyframes nseLoad{from{transform:translateX(-100%);}to{transform:translateX(320%);}}
 #nsws-editor .nse-load p{margin:0;font-size:16px;font-style:italic;color:rgba(255,255,255,.65);}
+#nsws-editor .nse-wait{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:rgba(25,32,66,.88);text-align:center;}
+#nsws-editor .nse-wait.hidden{display:none;}
+#nsws-editor .nse-wait h2{margin:0;font-size:32px;font-weight:normal;font-style:italic;}
+#nsws-editor .nse-wait p{margin:0;max-width:560px;font-size:17px;line-height:1.4;color:rgba(255,255,255,.75);}
 #nsws-editor .nse-dim{position:absolute;inset:0;z-index:3;display:flex;align-items:center;justify-content:center;padding:12px;background:rgba(0,0,0,.7);}
 #nsws-editor .nse-box{display:flex;flex-direction:column;width:min(640px,100%);max-height:100%;background:#28346a;clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%);outline:none;}
 #nsws-editor .nse-box>h1{flex-shrink:0;margin:0;padding:10px 18px;font-size:26px;font-weight:normal;background:#212b58;}
@@ -199,6 +203,8 @@
         }
         if (url === DEFAULT_URL && window.__nswsApiBase && (useMirror ?? mirrorOn())) url = window.__nswsApiBase + "be/";
         if (!/[?&]nsws=1/.test(url)) url += (url.includes("?") ? "&" : "?") + "nsws=1";
+        // The editor asks this page for its block file first (mod/nsws_be_blocks.js keeps it).
+        if (window.__nswsBEBlocks && !/[?&]blk=1/.test(url)) url += "&blk=1";
         // The frame's own page can't be re-fetched from out here, so each editor update gets a new address for it.
         if (window.__nswsBEStamp) url += "&u=" + window.__nswsBEStamp;
         return url + prefsHash();
@@ -414,7 +420,7 @@
     }
 
     function focusFrame() {
-        if (!frame || !host || host.classList.contains("hidden") || dialogClose) return;
+        if (!frame || !host || host.classList.contains("hidden") || dialogClose || cupBar?.waiting) return;
         try {
             frame.focus();
         } catch {}
@@ -532,9 +538,11 @@
         };
         const cupMore = button("+2 min", () => cupBar?.more?.(), "images/timer.svg");
         const cupEnd = twice("End building now", () => cupBar?.endNow?.());
+        const cupStart = button("Start the clock now", () => cupBar?.waiting?.onStart?.(), "images/timer.svg");
+        cupStart.title = "Start building without waiting for everyone's editor to load";
         const cupLeave = twice("Leave cup", () => cupBar?.onLeave?.());
         cupLeave.prepend(Object.assign(el("img"), { src: "images/quit.svg", alt: "" }));
-        cupRow.append(cupStatus, cupWho, cupMore, cupEnd, cupLeave);
+        cupRow.append(cupStatus, cupWho, cupStart, cupMore, cupEnd, cupLeave);
         // Watching another builder: who, the next and previous builder, their camera, and back to your own track.
         const cupWatch = el("div", "watch hidden");
         const cupWatchName = el("b");
@@ -578,9 +586,15 @@
         const loaderTitle = el("h2", null, "Better Editor");
         loader.append(loaderTitle, loaderBar, loaderText);
         frameBox.appendChild(loader);
+        // A Build Off's clock waits until everyone's editor has loaded; this covers the editor until then.
+        const wait = el("div", "nse-wait hidden");
+        const waitText = el("p");
+        const waitStart = button("Start the clock now", () => cupBar?.waiting?.onStart?.(), "images/timer.svg", true);
+        wait.append(el("h2", null, "Waiting for everyone"), waitText, waitStart);
+        frameBox.appendChild(wait);
         host.append(bar, cup, info, fallback, frameBox);
         document.body.appendChild(host);
-        ui = { host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop };
+        ui = { host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop };
         renderCup();
         renderPicker();
         renderMode();
@@ -655,6 +669,10 @@
             bridgeVersion = Number(m.version) || 0;
             bridgeStore = typeof m.store === "string" && m.store ? m.store : null;
             if (!ready) onReady();
+            return;
+        }
+        if (m.type === "blocks-want" && typeof m.id === "string") {
+            serveBlocks(m);
             return;
         }
         if (m.type === "progress" && !m.reqId) {
@@ -747,7 +765,111 @@
         }
     }
 
+    // The editor's frame wants its block file (BE tm_runtime.js fromParent): this page's copy, downloaded now if the
+    // background download hasn't finished it. blocks-wait keeps the frame waiting; no buffer and it downloads it itself.
+    async function serveBlocks(m) {
+        const asked = frame;
+        const reply = (msg, transfer) => {
+            if (frame !== asked) return;
+            try {
+                asked.contentWindow.postMessage(Object.assign({ nsws: "be", id: m.id }, msg), frameOrigin, transfer || []);
+            } catch {}
+        };
+        const B = window.__nswsBEBlocks;
+        if (!B) return reply({ type: "blocks" });
+        reply({ type: "blocks-wait" });
+        const keep = setInterval(() => reply({ type: "blocks-wait" }), 10000);
+        let buffer = null;
+        try {
+            buffer = await B.get({
+                hash: m.hash,
+                bytes: m.bytes,
+                onProgress(got, total) {
+                    if (frame === asked && !editorOpen && ui && !ui.loader.classList.contains("hidden")) loading(got >= total ? "Starting the editor..." : "Downloading blocks: " + mb(got) + " of " + mb(total) + " MB", total ? got / total : null);
+                },
+            });
+        } catch (e) {
+            console.warn("[Editor blocks]", e);
+        } finally {
+            clearInterval(keep);
+        }
+        if (buffer && !editorOpen && ui && !ui.loader.classList.contains("hidden")) loading("Starting the editor...", 1);
+        reply(buffer ? { type: "blocks", buffer } : { type: "blocks" }, buffer ? [buffer] : null);
+    }
+
+    // The editor's own files, fetched ahead into its frame's copy of the browser cache by a small hidden page on the
+    // editor's site (BE prefetch.html), while mod/nsws_be_blocks.js sees the menus idle. go false pauses it. True once
+    // there is nothing left to do (done, the real editor already loaded, or neither address answered).
+    let warmFrame = null;
+    let warmOrigin = null;
+    let warmDone = false;
+    let warmTimer = null;
+    let warmTried = 0;
+    let warmProbing = false;
+    function warm(go) {
+        if (warmDone || frame) {
+            dropWarm();
+            return (warmDone = true);
+        }
+        if (warmProbing) return false;
+        if (!warmFrame) {
+            if (!go) return false;
+            const url = new URL("prefetch.html", editorUrl());
+            warmOrigin = url.origin;
+            warmFrame = el("iframe");
+            warmFrame.setAttribute("aria-hidden", "true");
+            warmFrame.tabIndex = -1;
+            warmFrame.style.cssText = "display:none";
+            warmFrame.src = url.href;
+            warmFrame.addEventListener("load", () => postWarm());
+            // No word from it: this address is blocked here, so the other one (github.io or the Worker's mirror) is
+            // tried, and the editor itself will use whichever answered.
+            warmTimer = setTimeout(async () => {
+                const wasMirror = !!window.__nswsApiBase && url.href.startsWith(window.__nswsApiBase);
+                dropWarm();
+                // A site that answers (an editor without prefetch.html) isn't blocked: then nothing switches.
+                warmProbing = true;
+                let answers = false;
+                try {
+                    answers = !wasMirror && (await fetch(new URL("physics.json", url).href, { cache: "no-store", signal: AbortSignal.timeout?.(15000) })).ok;
+                } catch {}
+                warmProbing = false;
+                if (answers || ++warmTried >= 2 || !window.__nswsApiBase || frame) return (warmDone = true);
+                useMirror = !wasMirror;
+                try {
+                    useMirror ? localStorage.setItem(MIRROR_KEY, String(Date.now())) : localStorage.removeItem(MIRROR_KEY);
+                } catch {}
+            }, 20000);
+            document.body.appendChild(warmFrame);
+        }
+        lastGo = go;
+        postWarm(go);
+        return false;
+    }
+    let lastGo = false;
+    function postWarm(go) {
+        try {
+            warmFrame?.contentWindow?.postMessage({ nsws: "be-prefetch", go: go ?? lastGo }, warmOrigin);
+        } catch {}
+    }
+    function dropWarm() {
+        clearTimeout(warmTimer);
+        warmTimer = null;
+        warmFrame?.remove();
+        warmFrame = null;
+    }
+    window.addEventListener("message", (e) => {
+        if (!warmFrame || e.source !== warmFrame.contentWindow || e.origin !== warmOrigin || e.data?.nsws !== "be-prefetch") return;
+        clearTimeout(warmTimer);
+        warmTimer = null;
+        if (e.data.done) {
+            warmDone = true;
+            dropWarm();
+        }
+    });
+
     function createFrame() {
+        dropWarm();
         build();
         const url = editorUrl();
         frameOrigin = new URL(url).origin;
@@ -787,6 +909,7 @@
         frame?.remove();
         frame = null;
         ready = false;
+        editorOpen = false;
         tracks = [];
         newestSave = 0;
         libMode = false;
@@ -1360,6 +1483,7 @@
         }
         editorOpen = true;
         loaded();
+        renderWait();
         try {
             if (opts.key) localStorage.setItem(LAST_ID_KEY, opts.key);
             else if (libMode) localStorage.removeItem(LAST_ID_KEY);
@@ -1732,6 +1856,7 @@
         else if (!c && ui.seg.parentNode !== ui.bar) ui.bar.insertBefore(ui.seg, ui.auto);
         clearInterval(cupTimer);
         cupTimer = null;
+        renderWait();
         if (!c) return;
         ui.cupTitle.textContent = c.title;
         ui.cupTitle.title = c.title;
@@ -1766,6 +1891,9 @@
             ui.cupNext.style.display = w.onNext ? "" : "none";
             ui.cupFollow.style.display = w.follow ? "none" : "";
         }
+        ui.cupSend.disabled = !!c.closed || !!c.waiting;
+        ui.cupStart.style.display = c.waiting?.onStart ? "" : "none";
+        renderWait();
         ui.cupMore.style.display = c.more ? "" : "none";
         ui.cupEnd.style.display = c.endNow ? "" : "none";
         ui.cupLeave.style.display = c.onLeave ? "" : "none";
@@ -1779,6 +1907,21 @@
         };
         tick();
         cupTimer = setInterval(tick, 250);
+    }
+
+    // Over the editor once it has loaded, while the cup waits for the others' (the loading screen shows before that).
+    function renderWait() {
+        if (!ui) return;
+        const w = cupBar?.waiting;
+        ui.wait.classList.toggle("hidden", !w || !editorOpen);
+        if (!w) return;
+        ui.waitText.textContent = w.text;
+        ui.waitStart.style.display = w.onStart ? "" : "none";
+        if (editorOpen && host.contains(document.activeElement) && document.activeElement === frame)
+            try {
+                frame.blur();
+                host.focus();
+            } catch {}
     }
 
     function renderCupStatus() {
@@ -1866,5 +2009,9 @@
         canWatch: () => (ready ? bridgeVersion >= 8 : null),
         note,
         isOpen: () => !!host && !host.classList.contains("hidden"),
+        // Done loading as far as it will: the editor has a track open, or it couldn't load and offers the paste box.
+        loaded: () => !!frame && (editorOpen || (!!ui && !ui.fallback.classList.contains("hidden"))),
+        warm,
+        usesMirror: () => !!window.__nswsApiBase && (useMirror ?? mirrorOn()),
     };
 })();

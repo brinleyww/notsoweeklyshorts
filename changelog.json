@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.54",
+        "changes": [
+            "Better Editor downloads in the background while you are in the menus, so the editor and Build Offs open much faster",
+            "The background download pauses during races and replays and uses about half your connection",
+            "Build Off: the build clock starts once everyone has the editor loaded",
+            "Build Off: the organizer can press Start the clock now to stop waiting"
+        ]
+    },
+    {
         "version": "v13.53",
         "changes": [
             "Ray tracing: surfaces reflect by what they are. Water most, then ice, tarmac and plastic. Grass, sand, dirt and wood barely reflect"

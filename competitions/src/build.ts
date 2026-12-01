@@ -5,6 +5,7 @@
 // track waits untouched; it comes back when they stop watching. A builder's page only sends its track and camera
 // while someone watches it (the organizer passes them on).
 import type { App } from './app.ts';
+import { buildWaiters } from './engine.ts';
 import { beReady, ensureBE, isBE, site } from './game.ts';
 import { player, type TrackMode } from './state.ts';
 import { isTouch } from './ui/touch.ts';
@@ -29,6 +30,8 @@ interface BarBuilder {
 }
 interface CupBar {
   title: string;
+  // The clock waits for everyone's editor to load: what to say, and the organizer's way to start it anyway.
+  waiting: { text: string; onStart?: () => void } | null;
   phase: string;
   status: string;
   sent: boolean;
@@ -70,6 +73,8 @@ interface Editor {
   watch?(op: 'show' | 'stop' | 'cam' | 'view' | 'status', extra?: Record<string, unknown>, ms?: number): Promise<WatchReply | null>;
   // Whether the loaded editor can watch builders; null while it is still loading.
   canWatch?(): boolean | null;
+  // Loaded as far as it will (a track open, or the paste box after it couldn't load).
+  loaded?(): boolean;
 }
 interface GuardReply {
   ok?: boolean;
@@ -123,6 +128,8 @@ export class BuildDesk {
   #handSent = '';
   #camBusy = false;
   #statusBusy = false;
+  // When this page last told the organizer its editor has loaded.
+  #loadedSent = 0;
 
   constructor(private app: App) {
     window.setInterval(() => {
@@ -169,6 +176,31 @@ export class BuildDesk {
     return this.app.state?.players.filter((p) => p.watch === u && p.u !== u && !p.away).length ?? 0;
   }
 
+  // While the build clock waits for everyone's editor to load: who has it and who is still loading; null once it runs.
+  waitInfo() {
+    const s = this.app.state,
+      b = s?.build;
+    if (!s || s.phase !== 'build' || !b?.wait) return null;
+    const ld = new Set(b.ld ?? []);
+    const need = buildWaiters(s);
+    const loading = need.filter((p) => !ld.has(p.u));
+    const ready = need.length - loading.length;
+    const names = loading.map((p) => p.name);
+    const shown = names.length > 6 ? names.slice(0, 5).join(', ') + ` and ${names.length - 5} more` : names.join(', ');
+    const text = loading.length
+      ? `The clock starts when everyone's editor has loaded: ${ready} of ${need.length} ready. Still loading: ${shown}.`
+      : 'Everyone has the editor. Starting the clock…';
+    return { ready, total: need.length, loading, text, ms: b.ms ?? s.rules.build * 60_000 };
+  }
+
+  // Time left to build; the whole build time while the clock waits.
+  left() {
+    const s = this.app.state,
+      b = s?.build;
+    if (!b) return 0;
+    return b.wait ? (b.ms ?? (s?.rules.build ?? 0) * 60_000) : b.until - this.app.now();
+  }
+
   // The track this page's player has in the cup, if any.
   mine() {
     const s = this.app.state;
@@ -206,6 +238,7 @@ export class BuildDesk {
       this.#closedFor = key;
       void this.#timeUp();
     }
+    this.#reportLoaded();
     this.#pushBar();
   }
 
@@ -217,6 +250,17 @@ export class BuildDesk {
     this.#opened = true;
     this.#barKey = '';
     this.#pushBar();
+  }
+
+  // The organizer starts the build clock once every builder's page says its editor has loaded (resent until it shows).
+  #reportLoaded() {
+    const s = this.app.state,
+      me = this.app.me;
+    if (!s?.build?.wait || me == null || (s.build.ld ?? []).includes(me) || !this.editor?.loaded?.()) return;
+    const now = Date.now();
+    if (now - this.#loadedSent < 3000) return;
+    this.#loadedSent = now;
+    this.app.report({ k: 'act', a: 'edr', v: s.phaseAt }, true);
   }
 
   // ---- Watching ----
@@ -322,6 +366,10 @@ export class BuildDesk {
     const s = this.app.state,
       ed = this.editor;
     if (!ed) return;
+    if (s?.phase === 'build' && this.canBuild()) {
+      this.#reportLoaded();
+      if (s.build?.wait || this.#barKey.startsWith('w')) this.#pushBar();
+    }
     if (this.watching != null) {
       const target = s ? player(s, this.watching) : undefined;
       if (!this.canWatch() || !target || target.away) void this.stopWatching();
@@ -440,8 +488,10 @@ export class BuildDesk {
       };
     });
     const watchers = app.me != null ? this.watchersOf(app.me) : 0;
+    const wait = this.waitInfo();
     let status: string;
-    if (target) status = this.#shown ? `Watching ${target.name} build. Your own track is kept and comes back when you stop.` : `Waiting for ${target.name}'s track…`;
+    if (wait) status = canSend ? 'Your track starts empty. Building begins when the clock starts.' : 'The racers are loading the editor.';
+    else if (target) status = this.#shown ? `Watching ${target.name} build. Your own track is kept and comes back when you stop.` : `Waiting for ${target.name}'s track…`;
     else if (!canSend) status = closing ? "Time's up. Collecting the tracks…" : `${isTouch() ? 'Tap' : 'Click'} a builder above to watch them build.`;
     else if (closing) status = mine ? `Time's up. The cup has "${mine.name}".` : "Time's up. Sending your track…";
     else if (mine) status = `The cup has "${mine.name}". Send again after more changes, or ${isTouch() ? 'tap' : 'click'} a builder to watch them.`;
@@ -450,11 +500,12 @@ export class BuildDesk {
     const phase = closing ? 'Collecting the tracks' : `Build Off · then ${per} round${per === 1 ? '' : 's'} on every track`;
     const org = !!app.org;
     const follow = this.#follow;
-    const key = JSON.stringify([status, !!mine, closing, canSend, phase, s.name, builders.map((b) => [b.name, b.done, b.me, b.watched, b.watchers, !!b.onWatch]), watchers, this.watching, follow]);
+    const key = (wait ? 'w' : '') + JSON.stringify([wait?.text, !!wait && !!org, status, !!mine, closing, canSend, phase, s.name, builders.map((b) => [b.name, b.done, b.me, b.watched, b.watchers, !!b.onWatch]), watchers, this.watching, follow]);
     if (key === this.#barKey) return;
     this.#barKey = key;
     ed.cup({
       title: s.name || 'Cup',
+      waiting: wait ? { text: wait.text, onStart: org ? () => this.app.org?.buildStart() : undefined } : null,
       phase,
       status,
       sent: !!mine,
@@ -472,7 +523,7 @@ export class BuildDesk {
             onStop: () => void this.stopWatching(),
           }
         : null,
-      left: () => (this.app.state?.build?.until ?? 0) - this.app.now(),
+      left: () => this.left(),
       onSubmit: () => void this.submit(false),
       onBack: () => {
         void this.stopWatching();
@@ -486,7 +537,7 @@ export class BuildDesk {
       },
       leaveLabel: org ? 'Close the cup' : 'Leave cup',
       more: org && !closing ? () => this.app.org?.buildMore(120) : undefined,
-      endNow: org && !closing ? () => this.app.org?.buildNow() : undefined,
+      endNow: org && !closing && !wait ? () => this.app.org?.buildNow() : undefined,
     });
   }
 
@@ -582,7 +633,7 @@ export class BuildDesk {
 
   #left() {
     const b = this.app.state?.build;
-    return b && !b.closing && this.app.state?.phase === 'build' ? b.until - this.app.now() : null;
+    return b && !b.closing && !b.wait && this.app.state?.phase === 'build' ? b.until - this.app.now() : null;
   }
 
   async #guardTick() {

@@ -146,7 +146,9 @@ export interface CupState {
   // Missing in the state of an organizer page from before uploads.
   custom?: CustomTrack[];
   // The build phase: when building ends (organizer's clock); closing = time is up, the last tracks are coming in.
-  build?: { until: number; closing?: 1 };
+  // wait: the clock hasn't started; it starts once everyone building has the editor loaded (ld: who has), or when the
+  // organizer starts it. ms: the build time it will start with.
+  build?: { until: number; closing?: 1; wait?: 1; ms?: number; ld?: number[] };
   // A Build Off's tracks are built: starting again races them instead of building new ones.
   built?: 1;
   // Uploaded tracks raced so far, for saving them to My Tracks.

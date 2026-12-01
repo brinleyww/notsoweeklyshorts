@@ -14,7 +14,9 @@ export type Action =
   | { a: 'skip' }
   | { a: 'watch'; v: number | null }
   | { a: 'untrack'; v: string }
-  | { a: 'code'; v: string };
+  | { a: 'code'; v: string }
+  // A Build Off: this page's editor has loaded (v: the build phase's phaseAt).
+  | { a: 'edr'; v: number };
 
 export type Msg =
   // Racer or spectator page to the organizer.

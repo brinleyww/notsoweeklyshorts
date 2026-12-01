@@ -43,6 +43,8 @@ export const racers = (s: CupState) => s.players.filter((p) => p.role === 'racer
 export const activeRacers = (s: CupState) => racers(s).filter((p) => !p.away);
 export const humans = (s: CupState) => s.players.filter((p) => !p.bot);
 export const humanRacers = (s: CupState) => racers(s).filter((p) => !p.bot);
+// Who a Build Off's clock waits for (their editor to load): everyone building, the organizer included.
+export const buildWaiters = (s: CupState) => s.players.filter((p) => !p.bot && !p.away && !p.out && (p.role === 'racer' || p.u === s.host));
 
 // A human can always take a bot's grid slot (the organizer then benches a bot).
 export function canRace(s: CupState, u?: number) {

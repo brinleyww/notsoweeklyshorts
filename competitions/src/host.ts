@@ -38,6 +38,8 @@ const UPLOAD_STALE_MS = 60_000;
 // After a build's time is up: pages send what is open in their editor, and a big track may still be on its way.
 const BUILD_GRACE_MS = 12_000;
 const BUILD_UPLOAD_WAIT_MS = 20_000;
+// The build clock waits for everyone's editor to load at most this long.
+const BUILD_LOAD_WAIT_MS = 300_000;
 const CODE_ASK_MS = 1_500;
 
 export interface PoolTrack extends TrackRef {
@@ -616,6 +618,7 @@ export class Organizer {
         else if (m.a === 'watch') this.#watching(p.u, m.v);
         else if (m.a === 'untrack' && typeof m.v === 'string') this.removeTrack(p.u, m.v);
         else if (m.a === 'code' && typeof m.v === 'string') this.#sendCode(pid, p, m.v);
+        else if (m.a === 'edr') this.#editorLoaded(p.u, m.v);
         else if ((m.a === 'ban' || m.a === 'pick') && typeof m.v === 'string') {
           if (E.draftChoose(s, p.u, m.a, m.v)) this.touch();
         }
@@ -1263,11 +1266,41 @@ export class Organizer {
     this.#reportStatus(now);
   }
 
+  #editorLoaded(u: number, at: unknown) {
+    const s = this.state,
+      b = s.build;
+    if (s.phase !== 'build' || !b?.wait || at !== s.phaseAt) return;
+    b.ld ??= [];
+    if (b.ld.includes(u)) return;
+    b.ld.push(u);
+    this.touch();
+  }
+
+  // The build time starts now (everyone's editor loaded, the wait ran out, or the organizer said so).
+  buildStart() {
+    const s = this.state,
+      b = s.build;
+    if (s.phase !== 'build' || !b?.wait) return;
+    const now = Date.now();
+    const ms = b.ms ?? s.rules.build * 60_000;
+    s.build = { until: now + ms };
+    s.nextAt = s.build.until;
+    const min = Math.round(ms / 60_000);
+    this.notifyAll(`Build time! You have ${min} minute${min === 1 ? '' : 's'}.`, 'good');
+    this.touch(true);
+  }
+
   // Time up (or everyone sent a track): a short grace for the last uploads, then the cup races what came in.
   #tickBuild(now: number) {
     const s = this.state,
       b = s.build;
     if (!b || this.#pending) return;
+    if (b.wait) {
+      const ld = new Set(b.ld ?? []);
+      const need = E.buildWaiters(s);
+      if (need.every((p) => ld.has(p.u)) || now - s.phaseAt >= BUILD_LOAD_WAIT_MS) this.buildStart();
+      return;
+    }
     const builders = E.humanRacers(s).filter((p) => !p.away);
     const all = builders.length > 0 && builders.every((p) => (s.custom ?? []).some((t) => t.by === p.u));
     if (!b.closing) {
@@ -1515,9 +1548,11 @@ export class Organizer {
       s.played = [];
       this.#codes.clear();
       this.#poolAt = 0;
-      s.build = { until: now + s.rules.build * 60_000 };
+      // The clock starts once everyone's editor has loaded (buildStart).
+      const ms = s.rules.build * 60_000;
+      s.build = { until: now + ms, wait: 1, ms, ld: [] };
       E.setPhase(s, 'build', now, s.build.until);
-      this.notifyAll(`Build time! You have ${s.rules.build} minute${s.rules.build === 1 ? '' : 's'}.`, 'good');
+      this.notifyAll(`Build Off! The ${s.rules.build} minute${s.rules.build === 1 ? '' : 's'} start once everyone's editor has loaded.`, 'good');
       this.touch(true);
       return;
     }
@@ -1679,7 +1714,7 @@ export class Organizer {
   // Ends the build time now (the grace for the last uploads still runs), or gives everyone more of it.
   buildNow() {
     const b = this.state.build;
-    if (this.state.phase !== 'build' || !b || b.closing) return;
+    if (this.state.phase !== 'build' || !b || b.closing || b.wait) return;
     b.until = Date.now();
     this.touch(true);
   }
@@ -1688,6 +1723,12 @@ export class Organizer {
     const s = this.state,
       b = s.build;
     if (s.phase !== 'build' || !b || b.closing) return;
+    if (b.wait) {
+      b.ms = (b.ms ?? s.rules.build * 60_000) + seconds * 1000;
+      b.until += seconds * 1000;
+      this.touch(true);
+      return;
+    }
     b.until += seconds * 1000;
     s.nextAt = b.until;
     this.notifyAll(`+${Math.round(seconds / 60)} minute${seconds === 60 ? '' : 's'} of build time`, 'info');
