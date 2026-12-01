@@ -1,5 +1,12 @@
 [
     {
+        "version": "v13.52",
+        "changes": [
+            "Ray tracing is a light sheen now, not a mirror. Only roads, water and other flat ground reflect",
+            "Ray tracing doesn't smear streaks across the road and water anymore"
+        ]
+    },
+    {
         "version": "v13.51",
         "changes": [
             "The cinematic side camera sits lower and closer, and the car now drives past it instead of falling behind",

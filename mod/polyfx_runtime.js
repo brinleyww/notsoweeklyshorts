@@ -19353,13 +19353,14 @@ uniform float polyfxGlowIntensity;`
       tDepth: { value: null },
       proj: { value: new Matrix4() },
       projInv: { value: new Matrix4() },
+      camWorld: { value: new Matrix4() },
       texel: { value: new Vector2(1 / 1920, 1 / 1080) },
-      strength: { value: 0.6 },
+      strength: { value: 0.5 },
       time: { value: 0 }
     },
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
     fragmentShader: `
-    varying vec2 vUv; uniform sampler2D tDiffuse, tDepth; uniform mat4 proj, projInv; uniform vec2 texel; uniform float strength, time;
+    varying vec2 vUv; uniform sampler2D tDiffuse, tDepth; uniform mat4 proj, projInv, camWorld; uniform vec2 texel; uniform float strength, time;
     float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
     vec3 viewAt(vec2 uv){
       float d = texture2D(tDepth, uv).x;
@@ -19377,18 +19378,23 @@ uniform float polyfxGlowIntensity;`
       vec3 n = normalize(cross(abs(r1.z) < abs(l1.z) ? r1 : l1, abs(u1.z) < abs(d1.z) ? u1 : d1));
       vec3 v = normalize(p);
       if (dot(n, v) > 0.0) n = -n;
-      float fres = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
-      float amount = mix(0.03, 1.0, fres) * strength;
-      if (amount < 0.01) return;
+      // Only ground-like surfaces reflect (roads, water, a roof), and only as a sheen: a full mirror
+      // at grazing angles turned every road and the sea into chrome.
+      float up = smoothstep(0.55, 0.9, (mat3(camWorld) * n).y);
+      float fres = pow(1.0 - max(dot(-v, n), 0.0), 5.0);
+      float amount = (0.02 + 0.43 * fres) * up * strength;
+      if (amount < 0.004) return;
       vec3 dir = reflect(v, n);
       float dist = -p.z;
       float stepLen = max(0.12, dist * 0.02);
       vec3 q = p + n * (0.02 + dist * 0.004) + dir * stepLen * hash(gl_FragCoord.xy + fract(time) * 61.0);
       vec2 hitUv = vec2(-1.0);
       vec3 prev = q;
+      float gone = 0.0;
       for (int i = 0; i < 28; i++) {
         prev = q;
         q += dir * stepLen;
+        gone += stepLen;
         stepLen *= 1.13;
         if (q.z > -0.05) break;
         vec4 c = proj * vec4(q, 1.0);
@@ -19396,7 +19402,7 @@ uniform float polyfxGlowIntensity;`
         if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
         float behind = viewAt(uv).z - q.z;
         if (behind > 0.0) {
-          if (behind < 0.6 + stepLen * 1.5) {
+          if (behind < 0.2 + stepLen * 0.7) {
             // Narrow the crossing down between the last two steps.
             vec3 a = prev, b = q;
             for (int j = 0; j < 5; j++) {
@@ -19406,14 +19412,25 @@ uniform float polyfxGlowIntensity;`
               if (viewAt(muv).z - m.z > 0.0) b = m; else a = m;
               hitUv = muv;
             }
+            // A ray that only slipped behind something (not onto it) would smear that thing
+            // across the surface in long streaks.
+            vec3 h = viewAt(hitUv);
+            if (abs(h.z - (a.z + b.z) * 0.5) > 0.15 + stepLen * 0.4) hitUv = vec2(-1.0);
+            // A hit that lies in the surface's own plane is the surface itself (its rebuilt normal
+            // is a little off where two faces overlap, as stacked water does): it drew stripes.
+            if (dot(h - p, n) < 0.04 + gone * 0.04) hitUv = vec2(-1.0);
           }
           break;
         }
       }
       if (hitUv.x < 0.0) return;
       vec2 e = smoothstep(vec2(0.0), vec2(0.08), hitUv) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), hitUv));
-      float fade = e.x * e.y * (1.0 - smoothstep(60.0, 220.0, dist));
-      gl_FragColor = vec4(mix(base.rgb, texture2D(tDiffuse, hitUv).rgb, clamp(amount * fade, 0.0, 0.9)), base.a);
+      // Things reflect where they are near the surface, and soften with distance.
+      float fade = e.x * e.y * (1.0 - smoothstep(60.0, 220.0, dist)) * (1.0 - smoothstep(6.0, 45.0, gone));
+      vec2 soft = texel * (1.0 + gone * 0.4);
+      vec3 refl = (texture2D(tDiffuse, hitUv).rgb * 2.0 + texture2D(tDiffuse, hitUv + soft).rgb + texture2D(tDiffuse, hitUv - soft).rgb
+        + texture2D(tDiffuse, hitUv + soft * vec2(1.0, -1.0)).rgb + texture2D(tDiffuse, hitUv + soft * vec2(-1.0, 1.0)).rgb) / 6.0;
+      gl_FragColor = vec4(mix(base.rgb, refl, clamp(amount * fade, 0.0, 0.5)), base.a);
     }`
   };
   // Player effects (once the separate "Visual FX" popup): lens, colour, film and style effects on the
@@ -20003,7 +20020,7 @@ uniform float polyfxGlowIntensity;`
       this.userFx = new UserFx();
       this.userFxPass = null;
       this.rayTracing = false;
-      this.rayStrength = 0.6;
+      this.rayStrength = 0.5;
       this.composerOn = false;
     }
     // While watching a run in cinematic mode: at least the Semi-real preset with AO, plus the lens pass
@@ -20125,6 +20142,7 @@ uniform float polyfxGlowIntensity;`
       u.tDepth.value = depth;
       u.proj.value.copy(camera.projectionMatrix);
       u.projInv.value.copy(camera.projectionMatrixInverse);
+      u.camWorld.value.copy(camera.matrixWorld);
       u.texel.value.set(1 / Math.max(1, this.size.x), 1 / Math.max(1, this.size.y));
       u.strength.value = this.rayStrength;
       u.time.value = performance.now() / 1e3 % 1e3;
