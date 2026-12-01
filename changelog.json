@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.49",
+        "changes": [
+            "Less lag on tracks with a lot of scenery, most of all on slow devices"
+        ]
+    },
+    {
         "version": "v13.48",
         "changes": [
             "Lock cursor only works in races and Watch, not in menus",

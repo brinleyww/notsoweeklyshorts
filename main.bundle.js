@@ -33274,6 +33274,119 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 return coplanarMerges.set(track, {key, result}), result
             }
+            // Small part meshes are drawn from a few baked meshes instead of one instanced draw per part type and colour:
+            // a track with a lot of different scenery was 150+ draws a frame, and a type with under 24k triangles was one
+            // chunk as wide as the track, drawn whenever any of it was in view. Parts are grouped by where they are, so
+            // the camera skips what it can't see. A type and colour with over BAKE_DRAW_TRIS triangles on the track stays instanced.
+            const partBakes = new WeakMap
+              , partBaked = new WeakSet
+              , BAKE_DRAW_TRIS = 8e3
+              , BAKE_TOTAL_TRIS = 3e5
+              , BAKE_CHUNK_TRIS = 16e3
+              , BAKE_CHUNK_TILES = 48
+              , BAKE_MIN_SAVED = 4
+              , BAKE_EDIT_WAIT_MS = 1200;
+            function bakeable(mesh) {
+                const g = mesh.geometry
+                  , a = g?.attributes;
+                return !Array.isArray(mesh.material) && !mesh.material.transparent && null != g?.index && 3 == a.position?.itemSize && a.position.array instanceof Float32Array && a.normal?.array instanceof Float32Array && a.color?.array instanceof Float32Array && 3 == a.color.itemSize && a.normal.count == a.position.count && a.color.count == a.position.count && !(mesh.userData?.tufts?.geometry?.attributes?.position?.count > 0)
+            }
+            // draws: [mesh, parts][]. Returns { chunks: [{material, pos, nor, col, index}], rest: draws left instanced }, or null.
+            function bakePartsOf(draws, span) {
+                const sized = draws.map(d => ({ d, tris: d[0].geometry.index.count / 3 * d[1].length })).sort((a, b) => a.tris - b.tris)
+                  , rest = []
+                  , byMaterial = new Map;
+                let total = 0
+                  , taken = 0;
+                for (const {d, tris} of sized) {
+                    if (tris > BAKE_DRAW_TRIS || total + tris > BAKE_TOTAL_TRIS || d[1].some(p => p.matrix.determinant() < 0)) {
+                        rest.push(d);
+                        continue
+                    }
+                    total += tris,
+                    taken++;
+                    let list = byMaterial.get(d[0].material);
+                    null == list && byMaterial.set(d[0].material, list = []);
+                    for (const p of d[1])
+                        list.push({ p, g: d[0].geometry })
+                }
+                const maxSpan = Math.min(span, BAKE_CHUNK_TILES)
+                  , leaves = [];
+                for (const [material, all] of byMaterial) {
+                    const stack = [all];
+                    for (; stack.length > 0; ) {
+                        const items = stack.pop();
+                        let tris = 0
+                          , x0 = 1 / 0, y0 = 1 / 0, z0 = 1 / 0, x1 = -1 / 0, y1 = -1 / 0, z1 = -1 / 0;
+                        for (const {p, g} of items)
+                            tris += g.index.count / 3,
+                            x0 = Math.min(x0, p.x), y0 = Math.min(y0, p.y), z0 = Math.min(z0, p.z),
+                            x1 = Math.max(x1, p.x), y1 = Math.max(y1, p.y), z1 = Math.max(z1, p.z);
+                        const wide = Math.max(x1 - x0, y1 - y0, z1 - z0);
+                        if (items.length < 2 || tris <= BAKE_CHUNK_TRIS && (wide <= maxSpan || tris <= BAKE_CHUNK_TRIS / 8)) {
+                            leaves.push({ material, items });
+                            continue
+                        }
+                        const axis = x1 - x0 >= z1 - z0 && x1 - x0 >= y1 - y0 ? "x" : z1 - z0 >= y1 - y0 ? "z" : "y";
+                        items.sort((a, b) => a.p[axis] - b.p[axis]);
+                        const half = items.length >> 1;
+                        stack.push(items.slice(0, half), items.slice(half))
+                    }
+                }
+                if (taken - leaves.length < BAKE_MIN_SAVED)
+                    return null;
+                const chunks = [];
+                for (const {material, items} of leaves) {
+                    let verts = 0
+                      , indices = 0;
+                    for (const {g} of items)
+                        verts += g.attributes.position.count,
+                        indices += g.index.count;
+                    const pos = new Float32Array(3 * verts)
+                      , nor = new Float32Array(3 * verts)
+                      , col = new Float32Array(3 * verts)
+                      , index = verts > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
+                    let v = 0
+                      , o = 0;
+                    for (const {p, g} of items) {
+                        const m = p.matrix.elements
+                          , P = g.attributes.position.array
+                          , N = g.attributes.normal.array
+                          , I = g.index.array
+                          , n = g.attributes.position.count;
+                        for (let i = 0, k = 3 * v; i < 3 * n; i += 3, k += 3) {
+                            const x = P[i], y = P[i + 1], z = P[i + 2]
+                              , a = N[i], b = N[i + 1], c = N[i + 2];
+                            pos[k] = m[0] * x + m[4] * y + m[8] * z + m[12],
+                            pos[k + 1] = m[1] * x + m[5] * y + m[9] * z + m[13],
+                            pos[k + 2] = m[2] * x + m[6] * y + m[10] * z + m[14],
+                            nor[k] = m[0] * a + m[4] * b + m[8] * c,
+                            nor[k + 1] = m[1] * a + m[5] * b + m[9] * c,
+                            nor[k + 2] = m[2] * a + m[6] * b + m[10] * c
+                        }
+                        col.set(g.attributes.color.array, 3 * v);
+                        for (let i = 0; i < I.length; i++)
+                            index[o + i] = I[i] + v;
+                        v += n,
+                        o += I.length
+                    }
+                    chunks.push({ material, pos, nor, col, index })
+                }
+                return { chunks, rest }
+            }
+            function bakeParts(track, draws, span, color) {
+                const key = span + "|" + color + "|" + draws.map(d => d[0].geometry.id + ":" + d[1].length).join();
+                let c = partBakes.get(track);
+                if (null != c && c.key == key)
+                    return c.result;
+                let result = null;
+                try {
+                    result = bakePartsOf(draws, span)
+                } catch (e) {
+                    console.error(e)
+                }
+                return partBakes.set(track, c = {key, result}), partBaked.add(track), result
+            }
             // Chunk width in 5 m tiles (5/3 of the cull distance), so far chunks drop out instead of staying drawn for one close part.
             function trackChunkSpan(e) {
                 return (e.getTrackCullDistance?.() ?? 1 / 0) / 3
@@ -33295,6 +33408,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     blockMeshes: [],
                     blockSwap: null,
                     coplanarSwap: null,
+                    bakeTimer: null,
                     flatMaterial: null,
                     cull: null,
                     distanceCulled: !1,
@@ -33410,7 +33524,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     m.set(this, o, e.clone(), "f")
                 }
                 clear() {
-                    blockMerges.delete(this), coplanarMerges.delete(this),
+                    blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this),
                     m.get(this, l, "f").length = 0,
                     m.get(this, c, "f").clear(),
                     m.get(this, h, "f").clear(),
@@ -33458,7 +33572,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , g = new THREE.Vector3(e * M.partSize,t * M.partSize,n * M.partSize)
                       , v = (new THREE.Matrix4).compose(g, f, new THREE.Vector3(1,1,1))
                       , y = new T(e,t,n,r,a,o,p,v,d,u);
-                    if (blockMerges.delete(this), coplanarMerges.delete(this),
+                    if (blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this),
                     m.get(this, l, "f").push(y),
                     t + lowestTileY(p.configuration.tiles, r, a) < 0)
                         throw new Error("Track part below ground");
@@ -33692,6 +33806,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         v.coplanarSwap = null,
                         list.length > 0 && this.generateMeshes()
                     } : null;
+                    const small = [];
                     for (const e of m.get(this, s, "f").getAllParts())
                         for (const t of e.colors.keys()) {
                             let i = y.get(e)?.get(t);
@@ -33707,7 +33822,43 @@ window.__nswsAutoGhostNote = function(trackId) {
                                 if (0 == i.length)
                                     continue
                             }
-                            addInstanced(n, i, e == blockType ? v.blockMeshes : null)
+                            e != blockType && bakeable(n) ? small.push([n, i]) : addInstanced(n, i, e == blockType ? v.blockMeshes : null)
+                        }
+                    // An edited track (the editor rebuilds its meshes on every edit) is baked once the edits pause.
+                    let baked = null;
+                    if (small.length > BAKE_MIN_SAVED) {
+                        const cached = partBakes.get(this);
+                        clearTimeout(v.bakeTimer),
+                        v.bakeTimer = null,
+                        null != cached || !partBaked.has(this) || v.bakeNow ? baked = bakeParts(this, small, A ? span : 1 / 0, n) : v.bakeTimer = setTimeout(( () => {
+                            v.bakeTimer = null;
+                            if (list.length > 0 && !partBakes.has(this)) {
+                                v.bakeNow = !0;
+                                try {
+                                    this.generateMeshes()
+                                } finally {
+                                    v.bakeNow = !1
+                                }
+                            }
+                        }
+                        ), BAKE_EDIT_WAIT_MS)
+                    }
+                    for (const [e,t] of null != baked ? baked.rest : small)
+                        addInstanced(e, t, null);
+                    if (null != baked)
+                        for (const e of baked.chunks) {
+                            const a = new THREE.BufferGeometry;
+                            a.setAttribute("position", new THREE.BufferAttribute(e.pos,3)),
+                            a.setAttribute("normal", new THREE.BufferAttribute(e.nor,3)),
+                            a.setAttribute("color", new THREE.BufferAttribute(e.col,3)),
+                            a.setIndex(new THREE.BufferAttribute(e.index,1)),
+                            a.name = "baked",
+                            a.computeBoundingBox(),
+                            a.computeBoundingSphere(),
+                            v.ownGeometries.push(a);
+                            const t = new THREE.InstancedMesh(a,e.material,1);
+                            t.setMatrixAt(0, identity[0]),
+                            addMesh(a, t, identity, null)
                         }
                     if (null != coplanar)
                         for (const e of coplanar.buckets) {
@@ -33871,6 +34022,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         this.setPart(e, t, n, i, r, a, s, o, l)
                     }
                     )),
+                    partBaked.delete(this),
                     !0
                 }
             }
@@ -33899,6 +34051,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e.blockMeshes = [],
                 e.blockSwap = null,
                 e.coplanarSwap = null,
+                clearTimeout(e.bakeTimer),
+                e.bakeTimer = null,
                 e.meshes = [],
                 e.distanceCulled = !1,
                 m.get(this, r, "f").trackCullers?.delete(e.cull))
@@ -33909,7 +34063,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e < 0 || e >= m.get(this, l, "f").length)
                     throw new Error("Track part index out of bounds");
                 const t = m.get(this, l, "f")[e];
-                blockMerges.delete(this), coplanarMerges.delete(this),
+                blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this),
                 m.get(this, l, "f").splice(e, 1);
                 t.type.configuration.tiles.rotated(t.rotation, t.rotationAxis).forEach(( (e, n, i) => {
                     const r = (t.x + e).toString() + "|" + (t.y + n).toString() + "|" + (t.z + i).toString()
