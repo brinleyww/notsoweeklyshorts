@@ -23,7 +23,16 @@
         token: undefined,
         registered: false,
         pending: null,
-        drawId: 0
+        drawId: 0,
+        homeTab: "mine",
+        discover: null,
+        discoverError: null,
+        discoverAt: 0,
+        discoverLoading: false,
+        discoverV: 0,
+        find: "",
+        sort: "popular",
+        shown: 30
     };
 
     const T = () => window.__nswsTracks || null;
@@ -412,10 +421,340 @@
         return fetchClubByCode(code);
     }
 
+    // ---- Discover and search ----
+
+    const PAGE = 30;
+    const DISCOVER_STALE_MS = 120000;
+    const SORTS = [["popular", "Popular"], ["active", "Active"], ["new", "New"]];
+
+    // The list is cacheable for two minutes, so after the player changes a club a new ?v= skips the browser's copy.
+    function discoverChanged() {
+        S.discoverAt = 0;
+        S.discoverV = Date.now();
+    }
+
+    async function fetchDiscover() {
+        try {
+            const j = await api("nsws/tracks/club/discover" + (S.discoverV ? "?v=" + S.discoverV : ""));
+            S.discover = Array.isArray(j.clubs) ? j.clubs : [];
+            S.discoverError = null;
+        } catch (err) {
+            S.discover = S.discover || [];
+            S.discoverError = err?.message || String(err);
+        }
+        S.discoverAt = Date.now();
+    }
+
+    function fold(s) {
+        return String(s ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+    }
+
+    function wordsOf(s) {
+        return fold(s).split(/[^a-z0-9]+/).filter(Boolean);
+    }
+
+    // Edits from a to b, a swap of two letters counting as one; anything over max comes back as max + 1.
+    function edits(a, b, max) {
+        if (Math.abs(a.length - b.length) > max) return max + 1;
+        let prev2 = null;
+        let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+        for (let i = 1; i <= a.length; i++) {
+            const cur = [i];
+            let low = i;
+            for (let j = 1; j <= b.length; j++) {
+                let d = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+                if (prev2 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, prev2[j - 2] + 1);
+                cur[j] = d;
+                if (d < low) low = d;
+            }
+            if (low > max) return max + 1;
+            prev2 = prev;
+            prev = cur;
+        }
+        return prev[b.length];
+    }
+
+    const FIELDS = [["tag", 10], ["name", 8], ["owner", 5], ["campaign", 4], ["track", 3], ["desc", 2]];
+    const searchIndexes = new WeakMap();
+
+    function searchIndex(c) {
+        let ix = searchIndexes.get(c);
+        if (ix) return ix;
+        const texts = {
+            tag: c.tag ? [c.tag] : [],
+            name: [c.name || ""],
+            owner: c.ownerName ? [c.ownerName] : [],
+            campaign: c.campaigns || [],
+            track: String(c.words || "").split("\n").filter(Boolean),
+            desc: c.description ? [c.description] : []
+        };
+        ix = {
+            fields: FIELDS.map(([key, weight]) => ({ key, weight, items: texts[key].map((text) => ({ text, fold: fold(text), words: wordsOf(text) })) })),
+            name: wordsOf(c.name).join(" "),
+            tag: fold(c.tag),
+            initials: wordsOf(c.name).map((w) => w[0]).join("")
+        };
+        searchIndexes.set(c, ix);
+        return ix;
+    }
+
+    // 1 for a whole word, less for the start of a word, a piece of one, or a word with a typo or two.
+    function termHit(term, item) {
+        let best = 0;
+        for (const w of item.words) {
+            if (w === term) return 1;
+            if (term.length >= 2 && w.startsWith(term)) {
+                best = Math.max(best, 0.8);
+                continue;
+            }
+            if (term.length < 4) continue;
+            const max = term.length >= 7 ? 2 : 1;
+            const d = Math.min(edits(term, w, max), w.length > term.length ? edits(term, w.slice(0, term.length), max) : max + 1);
+            if (d <= max) best = Math.max(best, d === 1 ? 0.5 : 0.35);
+        }
+        if (best < 0.6 && term.length >= 3 && item.fold.includes(term)) best = 0.6;
+        return best;
+    }
+
+    // tag:ABC, [ABC], owner:name (or by:name) and "exact phrases"; everything else is loose words.
+    function parseQuery(q) {
+        const terms = [];
+        let text = String(q || "");
+        text = text.replace(/(?:^|\s)(tag|owner|by):\s*(?:"([^"]*)"|(\S+))/gi, (_, f, quoted, plain) => {
+            for (const w of wordsOf(quoted ?? plain)) terms.push({ w, only: f.toLowerCase() === "tag" ? "tag" : "owner" });
+            return " ";
+        });
+        text = text.replace(/\[([A-Za-z0-9]{1,5})\]/g, (_, t) => {
+            terms.push({ w: t.toLowerCase(), only: "tag" });
+            return " ";
+        });
+        text = text.replace(/"([^"]+)"/g, (_, p) => {
+            const f = wordsOf(p).join(" ");
+            if (f) terms.push({ phrase: f });
+            return " ";
+        });
+        for (const w of wordsOf(text)) terms.push({ w });
+        return terms;
+    }
+
+    function scoreClub(c, terms, whole) {
+        const ix = searchIndex(c);
+        let total = 0;
+        let hits = 0;
+        let why = null;
+        for (const t of terms) {
+            let best = 0;
+            let at = null;
+            for (const f of ix.fields) {
+                if (t.only && f.key !== t.only) continue;
+                for (const item of f.items) {
+                    const s = (t.phrase ? (item.words.join(" ").includes(t.phrase) ? 1 : 0) : termHit(t.w, item)) * f.weight;
+                    if (s > best) {
+                        best = s;
+                        at = { key: f.key, text: item.text };
+                    }
+                }
+            }
+            if (t.w && !t.only && t.w.length >= 2 && ix.initials.length >= 2 && ix.initials.startsWith(t.w)) {
+                const s = t.w === ix.initials ? 7 : 5;
+                if (s > best) {
+                    best = s;
+                    at = { key: "name" };
+                }
+            }
+            if (!best) continue;
+            hits++;
+            total += best;
+            if (at.key !== "tag" && at.key !== "name" && (!why || best > why.score)) why = { key: at.key, text: at.text, score: best };
+        }
+        if (!hits) return null;
+        if (whole) {
+            if (ix.name === whole || ix.tag === whole) total += 20;
+            else if (ix.name.startsWith(whole)) total += 10;
+            else if (whole.length >= 3 && ix.name.includes(whole)) total += 5;
+        }
+        total += Math.log2(1 + (c.memberCount || 0)) * 0.4;
+        return { club: c, score: total, all: hits === terms.length, why };
+    }
+
+    // Clubs with every word first; when none has them all, the closest ones with some.
+    function searchClubs(list, q) {
+        const terms = parseQuery(q);
+        if (!terms.length) return null;
+        const whole = wordsOf(q).join(" ");
+        const scored = list.map((c) => scoreClub(c, terms, whole)).filter(Boolean);
+        const all = scored.filter((r) => r.all);
+        const out = (all.length ? all : scored).sort((a, b) => b.score - a.score);
+        return { results: out, loose: !all.length && out.length > 0 };
+    }
+
+    function sortClubs(list, by) {
+        const key = {
+            popular: (c) => [c.memberCount || 0, c.active || 0],
+            active: (c) => [c.active || 0, c.memberCount || 0],
+            new: (c) => [c.created || 0, c.memberCount || 0]
+        }[by] || ((c) => [c.memberCount || 0, 0]);
+        return list.slice().sort((a, b) => {
+            const x = key(a);
+            const y = key(b);
+            return y[0] - x[0] || y[1] - x[1];
+        });
+    }
+
+    // Public clubs, plus the player's own clubs that aren't listed, so a search finds those too.
+    function discoverPool() {
+        const pool = (S.discover || []).slice();
+        const seen = new Set(pool.map((c) => c.id));
+        for (const c of S.mine || []) if (!seen.has(c.id)) pool.push(Object.assign({ unlisted: true }, c));
+        return pool;
+    }
+
+    function ago(t) {
+        t = Number(t);
+        if (!t) return "";
+        const days = Math.floor((Date.now() - t) / 86400000);
+        if (days <= 0) return "today";
+        if (days === 1) return "yesterday";
+        if (days < 14) return days + " days ago";
+        if (days < 60) return Math.floor(days / 7) + " weeks ago";
+        return "on " + when(t);
+    }
+
+    function whyText(why) {
+        const text = String(why.text || "").split("\n")[0].slice(0, 60);
+        if (why.key === "owner") return "Owner: " + text;
+        if (why.key === "campaign") return "Campaign: " + text;
+        if (why.key === "track") return "Has a track named or made by " + text;
+        if (why.key === "desc") return "Matches the description";
+        return "";
+    }
+
+    function seg(options, value, onPick) {
+        const box = h("div", "nc-seg");
+        for (const [id, label] of options) {
+            const b = h("button", "nc-tab" + (value === id ? " on" : ""), label);
+            b.type = "button";
+            b.addEventListener("click", (e) => {
+                e.stopPropagation();
+                if (id !== value) onPick(id);
+            });
+            box.appendChild(b);
+        }
+        return box;
+    }
+
+    function discoverRow(c, why) {
+        const mine = mineOf(c.id);
+        const open = () => (mine ? openClub(mine) : go({ type: "join", code: c.code, fetched: false }));
+        const meta = [plural(c.memberCount || 0, "member"), plural(c.campaignCount || 0, "campaign")];
+        if (c.ownerName) meta.push("Owner: " + c.ownerName);
+        if (c.active) meta.push("Active " + ago(c.active));
+        const ctl = [];
+        if (mine) ctl.push(chip(c.unlisted ? "Yours, not listed" : "Joined", "nc-chip-strong"));
+        ctl.push(btn(mine ? "Open" : "View", open, { small: true }));
+        const r = row("", ctl, meta.join("  /  "));
+        const label = r.querySelector(".nc-label");
+        label.textContent = c.name || "Club";
+        if (c.tag) label.appendChild(h("span", "nc-tag", " [" + c.tag + "]"));
+        const main = r.querySelector(".nc-main");
+        if (c.description) main.appendChild(h("div", "nc-meta nc-blurb", c.description.split("\n")[0]));
+        const reason = why && whyText(why);
+        if (reason) main.appendChild(h("div", "nc-meta nc-why", reason));
+        r.classList.add("click");
+        r.addEventListener("click", open);
+        return r;
+    }
+
+    function drawDiscover(root, v, alive) {
+        const find = input(S.find, 80, "Search clubs, tags, owners, tracks");
+        find.dataset.nc = "find";
+        find.classList.add("nc-find");
+        root.appendChild(find);
+        const tools = h("div", "nc-tools");
+        root.appendChild(tools);
+        const list = h("div", "nc-list");
+        root.appendChild(list);
+
+        if (S.discover === null) {
+            const jobs = [fetchDiscover()];
+            if (S.mine === null) jobs.push(fetchMine());
+            loading(list, alive, () => Promise.all(jobs), "Finding clubs...");
+            return;
+        }
+        if (Date.now() - S.discoverAt > DISCOVER_STALE_MS && !S.discoverLoading) {
+            S.discoverLoading = true;
+            fetchDiscover().finally(() => {
+                S.discoverLoading = false;
+                if (alive()) fill();
+            });
+        }
+
+        function fill() {
+            const q = S.find.trim();
+            tools.textContent = "";
+            list.textContent = "";
+            if (S.discoverError) list.appendChild(h("div", "nc-err nc-pad", S.discoverError));
+            const code = normCode(q);
+            if (code) {
+                list.appendChild(row("Club code " + code, btn("Look up", () => go({ type: "join", code, fetched: false }), { small: true, primary: true }), "Open the club with this invite code."));
+            }
+            const found = q ? searchClubs(discoverPool(), q) : null;
+            const items = found ? found.results.map((r) => [r.club, r.why]) : sortClubs(S.discover || [], S.sort).map((c) => [c, null]);
+            if (found) {
+                tools.appendChild(h("div", "nc-count", !items.length ? "" : found.loose ? "Nothing has all of those words. Closest clubs:" : plural(items.length, "club")));
+            } else {
+                tools.appendChild(seg(SORTS, S.sort, (id) => {
+                    S.sort = id;
+                    S.shown = PAGE;
+                    fill();
+                }));
+                if (items.length) tools.appendChild(h("div", "nc-count", plural(items.length, "club")));
+            }
+            if (!items.length && !code) {
+                list.appendChild(h("div", "nc-empty", q
+                    ? "No clubs match \"" + q + "\". Try fewer words, or tag:ABC and owner:name."
+                    : "No clubs are in Discover yet. Owners can add theirs in the club's Settings."));
+            }
+            for (const [c, why] of items.slice(0, S.shown)) list.appendChild(discoverRow(c, why));
+            if (items.length > S.shown) {
+                const more = h("div", "nc-actions");
+                more.appendChild(btn("Show more", () => {
+                    S.shown += PAGE;
+                    fill();
+                }, { small: true }));
+                list.appendChild(more);
+            }
+        }
+
+        find.addEventListener("input", () => {
+            S.find = find.value;
+            S.shown = PAGE;
+            fill();
+        });
+        fill();
+    }
+
     function drawHome(root, v, alive) {
         top(root, "Clubs");
-        root.appendChild(h("div", "nc-sub", "Clubs share campaigns of tracks. Join one with a code or link, or start your own."));
+        root.appendChild(h("div", "nc-sub", "Clubs share campaigns of tracks. Find one in Discover, join with a code or link, or start your own."));
+        const bar = h("div", "nc-tabs");
+        for (const [id, label] of [["mine", "My clubs"], ["discover", "Discover"]]) {
+            const t = h("button", "nc-tab" + (S.homeTab === id ? " on" : ""), label);
+            t.type = "button";
+            t.addEventListener("click", () => {
+                S.homeTab = id;
+                draw();
+            });
+            bar.appendChild(t);
+        }
+        root.appendChild(bar);
+        const body = h("div", "nc-tabbody");
+        root.appendChild(body);
+        if (S.homeTab === "discover") drawDiscover(body, v, alive);
+        else drawMine(body, v, alive);
+    }
 
+    function drawMine(root, v, alive) {
         root.appendChild(sec("Join a club"));
         const code = input(v.typed || "", 200, "Club code or link");
         code.dataset.nc = "join";
@@ -469,6 +808,17 @@
         body.appendChild(row("Tag", tag, "Up to 5 letters or numbers"));
         body.appendChild(h("div", "nc-label nc-pad", "Description"));
         body.appendChild(desc);
+        let listed = true;
+        const listRow = h("div");
+        const drawListed = () => {
+            listRow.textContent = "";
+            listRow.appendChild(row("Show in Discover", seg([["off", "Off"], ["on", "On"]], listed ? "on" : "off", (id) => {
+                listed = id === "on";
+                drawListed();
+            }), listed ? "Anyone can find the club and join." : "Only players with the code can join."));
+        };
+        drawListed();
+        body.appendChild(listRow);
         modal("Create a club", body, [
             { label: "Cancel" },
             {
@@ -480,8 +830,9 @@
                     const t = tag.value.trim();
                     if (!n) throw new Error("Give the club a name.");
                     if (t && !/^[A-Za-z0-9]{1,5}$/.test(t)) throw new Error("The tag can only use letters and numbers (up to 5).");
-                    const j = await api("nsws/tracks/club/create", { token: u.token, nickname: u.nickname, name: n, tag: t, description: desc.value.trim() });
+                    const j = await api("nsws/tracks/club/create", { token: u.token, nickname: u.nickname, name: n, tag: t, description: desc.value.trim(), listed });
                     const club = keepClub(j.club);
+                    discoverChanged();
                     await fetchMine();
                     if (club) go({ type: "club", clubId: club.id, code: club.code, tab: "campaigns", fetched: true });
                     else draw();
@@ -515,6 +866,7 @@
             root.appendChild(row("Join " + (club.name || "this club"), btn("Join club", async () => {
                 const u = needUser();
                 const j = await api("nsws/tracks/club/join", { token: u.token, nickname: u.nickname, code: v.code });
+                discoverChanged();
                 const joined = keepClub(j.club) || club;
                 await fetchMine();
                 go({ type: "club", clubId: joined.id, code: joined.code, tab: "campaigns", fetched: true });
@@ -660,6 +1012,7 @@
                 if (!(await confirmBox("Leave club", "Leave " + (club.name || "this club") + "? You can join again with the code.", "Leave"))) return;
                 const u = needUser();
                 await api("nsws/tracks/club/leave", { token: u.token, clubId: club.id });
+                discoverChanged();
                 if (S.wearing === club.id) {
                     S.wearing = null;
                     window.__nswsClubTag?.setMine(null, u.nickname);
@@ -712,6 +1065,18 @@
         sr.appendChild(save);
         root.appendChild(sr);
 
+        root.appendChild(sec("Discover"));
+        root.appendChild(row("Show in Discover", seg([["off", "Off"], ["on", "On"]], club.listed ? "on" : "off", async (id) => {
+            try {
+                await updateClub(club, { listed: id === "on" });
+                toast(id === "on" ? "Club is in Discover" : "Club is hidden from Discover");
+            } catch (err) {
+                say(err?.message || String(err));
+            }
+        }), club.listed
+            ? "Anyone can find this club and join. Hiding it keeps the code, so make a new code too if it should be invite only."
+            : "Lets anyone find the club in Discover, see its code and join."));
+
         root.appendChild(sec("Invite code"));
         root.appendChild(row("New invite code", btn("New code", async () => {
             if (!(await confirmBox("New invite code", "Make a new code? The old code and every old club link stop working. Members stay in the club.", "New code"))) return;
@@ -724,6 +1089,7 @@
             if (!(await confirmBox("Delete club", "Delete " + (club.name || "this club") + " with all its campaigns and members? This can't be undone. Tracks saved in My Tracks stay.", "Delete"))) return;
             const u = needUser();
             await api("nsws/tracks/club/delete", { token: u.token, clubId: club.id });
+            discoverChanged();
             if (S.wearing === club.id) {
                 S.wearing = null;
                 window.__nswsClubTag?.setMine(null, u.nickname);
@@ -739,6 +1105,7 @@
     async function updateClub(club, fields) {
         const u = needUser();
         const j = await api("nsws/tracks/club/update", Object.assign({ token: u.token, clubId: club.id }, fields));
+        discoverChanged();
         await fetchMine();
         let fresh = keepClub(j.club);
         if (!fresh) {
@@ -1095,6 +1462,13 @@
 .nc-tab:hover{opacity:.9;}
 .nc-tab.on{opacity:1;border-bottom-color:#7272c2;}
 .nc-tabbody{padding-top:4px;}
+.nc-seg{display:flex;flex-wrap:wrap;}
+.nc-seg .nc-tab{font-size:16px;padding:5px 12px 3px;}
+.nc input.nc-in.nc-find{display:block;width:100%;margin:12px 0 4px;}
+.nc-tools{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-height:34px;}
+.nc-count{opacity:.6;font-size:15px;}
+.nc-blurb{opacity:.75;}
+.nc-why{color:#b4b4f2;opacity:1;}
 .nc-empty{opacity:.6;padding:14px 4px;}
 .nc-empty .button{margin-top:8px;}
 .nc-note{opacity:.6;font-size:15px;padding:10px 4px 0;}

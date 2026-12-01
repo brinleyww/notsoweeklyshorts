@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.47",
+        "changes": [
+            "Clubs has a Discover tab with public clubs, sorted by Popular, Active or New",
+            "Club search finds clubs by name, tag, owner, campaign or track name, even with typos",
+            "Search with tag:ABC, owner:name or \"exact words\", or paste a club code to look it up",
+            "Club owners can show their club in Discover from Settings. Clubs made before this stay invite only"
+        ]
+    },
+    {
         "version": "v13.46",
         "changes": [
             "Better Editor water is no longer burnt out to white with streaks: it was lit by the sun once per shadow level, five times over on the Ultra preset"

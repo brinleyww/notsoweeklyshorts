@@ -2386,6 +2386,26 @@ function keepPack(key, value) {
 
 const CLUB_TAGS_CACHE_S = 120;
 const clubTagsKey = (version) => new Request("https://nsws-club-tags.invalid/v1" + (version ? "/" + version : ""));
+// Cached by this data centre only, so elsewhere a club's change shows within CLUB_DISCOVER_CACHE_S.
+const CLUB_DISCOVER_CACHE_S = 120;
+const clubDiscoverKey = () => new Request("https://nsws-club-discover.invalid/v1");
+
+// Listed clubs for the Discover tab; one read serves everyone, and the page searches and sorts it itself.
+async function clubDiscover(env, cfg, hub, ctx, origin, ip) {
+    const hit = await cacheMatch(clubDiscoverKey());
+    if (hit) return withCors(hit, origin);
+    if (trackReadFlood(ip)) return json({ error: "Too many requests. Wait a minute and try again." }, origin, 429);
+    const { clubs, at } = await hub.discoverClubs();
+    const shown = clubs.filter((c) => !cfg.bannedUsers.has(c.ownerUser) && !cfg.banned.has(normalizeNickname(c.ownerName)))
+        .map(({ ownerUser, ...club }) => club);
+    const response = cachedJson({ clubs: shown, at }, CLUB_DISCOVER_CACHE_S);
+    ctx.waitUntil(caches.default.put(clubDiscoverKey(), response.clone()).catch(() => {}));
+    return withCors(response, origin);
+}
+
+function forgetClubDiscover(ctx) {
+    ctx.waitUntil(caches.default.delete(clubDiscoverKey()).catch(() => {}));
+}
 
 // Called once a change is stored, so a list read for the new version can't be from before it.
 async function clubTagsChanged(env) {
@@ -2471,6 +2491,7 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
     const ip = request.headers.get("CF-Connecting-IP") || "";
     if (request.method === "GET" && (path === "assets" || path.startsWith("asset/"))) return assetRead(path, url, hub, ip, ctx, origin);
     if (request.method === "GET") {
+        if (path === "club/discover") return clubDiscover(env, cfg, hub, ctx, origin, ip);
         if (trackReadFlood(ip)) return json({ error: "Too many requests. Wait a minute and try again." }, origin, 429);
         let m;
         if ((m = /^pack\/([0-9A-Za-z]{10})$/.exec(path))) {
@@ -2518,6 +2539,7 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
     if (!userId) return json({ error: "Your profile couldn't be read. Reload the page and try again." }, origin, 400);
     const nickname = body.nickname;
     const clubId = body.clubId;
+    if (/^(club\/(create|update|delete|role|join|leave)|campaign\/(save|delete))$/.test(path)) forgetClubDiscover(ctx);
     switch (path) {
         case "board/submit": {
             const ban = await uploadBanOf(userId, env, cfg);
@@ -2535,7 +2557,7 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
         case "favourite": return reply(await hub.favourite({ userId, ipKey, trackId: body.trackId, on: body.on === true }));
         case "stats": return reply(await hub.trackStats({ userId, trackId: body.trackId }));
         case "clip-track/put": return reply(await hub.clipTrackPut({ userId, ipKey, trackId: body.trackId, code: body.code, mode: body.mode }));
-        case "club/create": return reply(await hub.createClub({ userId, ipKey, nickname, name: body.name, tag: body.tag, description: body.description }));
+        case "club/create": return reply(await hub.createClub({ userId, ipKey, nickname, name: body.name, tag: body.tag, description: body.description, listed: body.listed === true }));
         case "club/get": {
             if (trackReadFlood(ip)) return json({ error: "Too many requests. Wait a minute and try again." }, origin, 429);
             const club = await hub.getClub(body.code ?? clubId, userId);
@@ -2546,7 +2568,7 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
         case "club/wear": return replyTags(await hub.wearTag({ userId, clubId: body.clubId ?? null }));
         case "club/mine": return reply(await hub.myClubs({ userId }));
         case "club/members": return reply(await hub.members({ userId, clubId }));
-        case "club/update": return replyTags(await hub.updateClub({ userId, clubId, name: body.name, tag: body.tag, description: body.description, newCode: body.newCode === true }));
+        case "club/update": return replyTags(await hub.updateClub({ userId, clubId, name: body.name, tag: body.tag, description: body.description, newCode: body.newCode === true, listed: typeof body.listed === "boolean" ? body.listed : undefined }));
         case "club/role": return replyTags(await hub.setRole({ userId, clubId, member: body.member, role: body.role }));
         case "club/delete": return replyTags(await hub.deleteClub({ userId, clubId }));
         case "campaign/save": return reply(await hub.saveCampaign({ userId, ipKey, clubId, campaignId: body.campaignId ?? null, name: body.name, tracks: body.tracks }));

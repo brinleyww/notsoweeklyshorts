@@ -39,6 +39,9 @@ const CAMPAIGN_TRACKS = 25;
 const MAX_CAMPAIGN_CODE = 1_000_000;
 const MAX_CAMPAIGN_TOTAL = 4_000_000;
 const MEMBERS_LIST = 500;
+// Clubs in the Discover list, and the characters of track names and authors kept per club for search.
+const DISCOVER_MAX = 1000;
+const DISCOVER_WORDS = 600;
 const CLUBS_PER_DAY = 5;
 const WEARS_PER_DAY = 60;
 const JOINS_PER_DAY = 60;
@@ -156,6 +159,13 @@ export class TrackHub extends DurableObject {
         this.sql.exec(`CREATE TABLE IF NOT EXISTS members (club_id TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL,
             joined INTEGER NOT NULL, PRIMARY KEY (club_id, user_id))`);
         this.sql.exec("CREATE INDEX IF NOT EXISTS members_user ON members(user_id)");
+        // listed: the owner shows the club in Discover, where anyone can see its code and join.
+        try {
+            this.sql.exec("SELECT listed FROM clubs LIMIT 0");
+        } catch {
+            this.sql.exec("ALTER TABLE clubs ADD COLUMN listed INTEGER NOT NULL DEFAULT 0");
+        }
+        this.sql.exec("CREATE INDEX IF NOT EXISTS clubs_listed ON clubs(listed, member_count)");
         // The one club whose tag each player shows before their name and on their car.
         this.sql.exec("CREATE TABLE IF NOT EXISTS worn_tags (user_id TEXT PRIMARY KEY, club_id TEXT NOT NULL, at INTEGER NOT NULL)");
         // summary: the tracks' [{name, author, mode, trackId}] as JSON, so a club page never reads the codes.
@@ -344,7 +354,7 @@ export class TrackHub extends DurableObject {
         const view = {
             id: club.id, code: club.code, name: club.name, tag: club.tag, description: club.description,
             ownerId: club.owner_id.slice(0, 12), ownerName: club.owner_name, created: club.created,
-            memberCount: club.member_count, campaignCount: club.campaign_count, campaigns,
+            memberCount: club.member_count, campaignCount: club.campaign_count, listed: !!club.listed, campaigns,
         };
         if (role !== undefined) view.role = role;
         return view;
@@ -373,7 +383,7 @@ export class TrackHub extends DurableObject {
         return this.clubView(club, userId ? (this.member(club.id, userId)?.role ?? null) : undefined);
     }
 
-    createClub({ userId, ipKey, nickname, name, tag, description }) {
+    createClub({ userId, ipKey, nickname, name, tag, description, listed }) {
         const clubName = moderate(name, MAX_CLUB_NAME);
         if (!clubName) return fail(400, "Give the club a name.");
         const cleanedTag = cleanTag(tag);
@@ -388,11 +398,11 @@ export class TrackHub extends DurableObject {
         const club = {
             id: this.freshId("clubs", "id", 12, ID_ALPHABET), code: this.freshId("clubs", "code", 6, CODE_ALPHABET),
             name: clubName, tag: cleanedTag.tag, description: cleanLines(description, MAX_DESCRIPTION),
-            owner_id: userId, owner_name: owner, created: now, member_count: 1, campaign_count: 0,
+            owner_id: userId, owner_name: owner, created: now, member_count: 1, campaign_count: 0, listed: listed === true ? 1 : 0,
         };
         this.ctx.storage.transactionSync(() => {
-            this.sql.exec(`INSERT INTO clubs (id, code, name, tag, description, owner_id, owner_name, created, member_count, campaign_count)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0)`, club.id, club.code, club.name, club.tag, club.description, userId, owner, now);
+            this.sql.exec(`INSERT INTO clubs (id, code, name, tag, description, owner_id, owner_name, created, member_count, campaign_count, listed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)`, club.id, club.code, club.name, club.tag, club.description, userId, owner, now, club.listed);
             this.sql.exec("INSERT INTO members (club_id, user_id, name, role, joined) VALUES (?, ?, ?, 'owner', ?)", club.id, userId, owner, now);
             this.countHit(keys);
         });
@@ -477,7 +487,39 @@ export class TrackHub extends DurableObject {
         return { members: rows.map((m) => ({ userId: m.user_id.slice(0, 12), name: m.name, role: m.role, joined: m.joined })) };
     }
 
-    updateClub({ userId, clubId, name, tag, description, newCode }) {
+    // Every listed club, the same for everyone (the Worker caches it). ownerUser is for the Worker's ban check only.
+    discoverClubs() {
+        const rows = this.sql.exec(`SELECT id, code, name, tag, description, owner_id, owner_name, created, member_count, campaign_count
+            FROM clubs WHERE listed = 1 ORDER BY member_count DESC LIMIT ?`, DISCOVER_MAX).toArray();
+        const byId = new Map();
+        for (const c of rows) {
+            byId.set(c.id, {
+                id: c.id, code: c.code, name: c.name, tag: c.tag, description: c.description, ownerName: c.owner_name,
+                ownerUser: c.owner_id, created: c.created, active: c.created, memberCount: c.member_count,
+                campaignCount: c.campaign_count, campaigns: [], words: new Set(),
+            });
+        }
+        if (byId.size) {
+            const camps = this.sql.exec(`SELECT club_id, name, updated, summary FROM campaigns
+                WHERE club_id IN (SELECT id FROM clubs WHERE listed = 1) ORDER BY created`).toArray();
+            for (const camp of camps) {
+                const club = byId.get(camp.club_id);
+                if (!club) continue;
+                club.campaigns.push(camp.name);
+                club.active = Math.max(club.active, camp.updated);
+                let tracks = [];
+                try { tracks = JSON.parse(camp.summary); } catch {}
+                for (const t of Array.isArray(tracks) ? tracks : []) {
+                    if (t?.name) club.words.add(t.name);
+                    if (t?.author) club.words.add(t.author);
+                }
+            }
+        }
+        const clubs = [...byId.values()].map(({ words, ...club }) => ({ ...club, words: [...words].join("\n").slice(0, DISCOVER_WORDS) }));
+        return { clubs, at: Date.now() };
+    }
+
+    updateClub({ userId, clubId, name, tag, description, newCode, listed }) {
         const { club, error } = this.clubFor(userId, clubId, ["owner"], "Only the club's owner can change it.");
         if (error) return error;
         if (name !== undefined) {
@@ -493,7 +535,9 @@ export class TrackHub extends DurableObject {
         }
         if (description !== undefined) club.description = cleanLines(description, MAX_DESCRIPTION);
         if (newCode === true) club.code = this.freshId("clubs", "code", 6, CODE_ALPHABET);
-        this.sql.exec("UPDATE clubs SET name = ?, tag = ?, description = ?, code = ? WHERE id = ?", club.name, club.tag, club.description, club.code, club.id);
+        if (typeof listed === "boolean") club.listed = listed ? 1 : 0;
+        this.sql.exec("UPDATE clubs SET name = ?, tag = ?, description = ?, code = ?, listed = ? WHERE id = ?",
+            club.name, club.tag, club.description, club.code, club.listed ? 1 : 0, club.id);
         return { club: this.clubView(club, "owner"), tagsChanged };
     }
 
