@@ -1027,8 +1027,9 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 return { dist: 6.2 + R() * 2, h: 1.2 + R() * 1.2, theta: side * (0.5 + R() * 1.4), omega: -side * (0.25 + R() * 0.2), fov: 52 + R() * 8 };
             case "heli":
                 return { back: 10 + R() * 5, up: 5 + R() * 3, s: side * R() * 5 };
+            // Low and close, starting a little ahead so the car overtakes the camera.
             case "side":
-                return { side: v === 0 ? -1 : 1, dist: 6.5 + R() * 2.5, h: 1.5 + R() * 1, lead0: -3 + R() * 2, lead1: 1 + R() * 3 };
+                return { side: v === 0 ? -1 : 1, dist: 4.6 + R() * 1.4, h: 0.7 + R() * 0.5, lead0: 1.5 + R() * 2, lead1: -1 - R() * 2 };
             case "front":
                 return { dist: 7 + R() * 3, h: 1.3 + R() * 0.8, s: side * (0.6 + R() * 1.6) };
             case "pack":
@@ -1038,7 +1039,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             case "dfpv":
                 return { d: 4.6 + R() * 1.4, h: 1.6 + R() * 0.8, s: (R() - 0.5) * 1.2 };
             case "dside":
-                return { side: v === 0 ? -1 : 1, dist: 8 + R() * 3, h: 3.5 + R() * 2.5, lead0: -4 + R() * 2, lead1: R() * 3 };
+                return { side: v === 0 ? -1 : 1, dist: 7 + R() * 2.5, h: 3 + R() * 2, lead0: 1 + R() * 2.5, lead1: -2 - R() * 2 };
             case "dtop":
                 return { up: 9 + R() * 4 };
             case "dorbit":
@@ -1419,6 +1420,9 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             const fwd = this.cf ??= new T.Vector3(), right = this.cr ??= new T.Vector3(), cu = this.cu ??= new T.Vector3();
             const dir = this.cd ??= new T.Vector3(), to = this.ct ??= new T.Vector3(), from = this.cfrom ??= new T.Vector3();
             const span = (isFinite(shot.t1) ? shot.t1 : shot.t0 + 3) - shot.t0;
+            // The low side camera runs close to walls and scenery: something right at the lens
+            // fills half the frame, so it counts against the shot, not for it.
+            const clutter = shot.type === "side" ? 3.5 : 0;
             let sum = 0, n = 0;
             for (const k of [0.3, 0.8]) {
                 const t = shot.t0 + span * k;
@@ -1436,6 +1440,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                         dir.copy(fwd).addScaledVector(right, u * th).addScaledVector(cu, v * tv).normalize();
                         const hit = c.hitDistance(from, to.copy(from).addScaledVector(dir, 300), 0);
                         if (null == hit) sum += v > 0.5 ? 0.7 : 0.45;
+                        else if (hit < clutter) sum -= 0.5;
                         else if (!(c.hitNormal.y > 0.85 && Math.abs(from.y + dir.y * hit - P.y) < 2.5)) sum += 1;
                         n++;
                     }
@@ -1867,7 +1872,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             this.oUp = new T.Vector3();
             this.oA = new T.Vector3();
             this.oB = new T.Vector3();
-            this.e = [0, 1, 2, 3, 4, 5].map(() => new T.Vector3());
+            this.e = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(() => new T.Vector3());
             this.paths = new Map();
             this.planners = new Map();
             this.viewer = new Viewer(this);
@@ -3976,12 +3981,17 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 out.fov = 50;
                 out.lens = 0.2;
                 break;
-            case "side":
-                pos.copy(P).addScaledVector(right, shot.side * shot.dist).addScaledVector(up, shot.h).addScaledVector(Hs, shot.lead0 + (shot.lead1 - shot.lead0) * k);
-                look.copy(P).addScaledVector(Hs, 1.2).addScaledVector(up, 0.4);
-                out.fov = 50;
-                out.lens = 0.65;
+            case "side": {
+                // The camera can't quite keep up: it drops back as the car accelerates, and the
+                // frame leaves room ahead of the car for the road it is about to cover.
+                const acc = (speed - path.speed(t - 0.3)) / 0.3;
+                const lead = shot.lead0 + (shot.lead1 - shot.lead0) * k - clamp(acc * 0.01, -0.8, 1.6);
+                pos.copy(P).addScaledVector(right, shot.side * shot.dist).addScaledVector(up, shot.h).addScaledVector(Hs, lead);
+                look.copy(P).addScaledVector(Hs, 1 + Math.min(speed, 500) * 0.004).addScaledVector(up, 0.35);
+                out.fov = 56 + Math.min(speed, 500) * 0.025;
+                out.lens = 0.5;
                 break;
+            }
             case "front":
                 pos.copy(P).addScaledVector(Hs, shot.dist).addScaledVector(up, shot.h).addScaledVector(right, shot.s);
                 look.copy(P).addScaledVector(up, 0.5);
@@ -4051,8 +4061,8 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             }
             case "dside":
                 pos.copy(P).addScaledVector(right, shot.side * shot.dist).addScaledVector(up, shot.h).addScaledVector(Hs, shot.lead0 + (shot.lead1 - shot.lead0) * smootherstep(k));
-                look.copy(P).addScaledVector(Hs, 2.5).addScaledVector(up, 0.3);
-                out.fov = 52;
+                look.copy(P).addScaledVector(Hs, 2 + Math.min(speed, 500) * 0.004).addScaledVector(up, 0.3);
+                out.fov = 52 + Math.min(speed, 500) * 0.02;
                 out.lens = 0.45;
                 break;
             case "dtop": {
@@ -4257,6 +4267,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             const focusUv = this.project(viewCam, this.e[5].copy(P).addScaledVector(this.up, 0.4));
             window.__PolyFX?.setCinematic?.({
                 focus: focusUv ? [focusUv.u, focusUv.v] : [0.5, 0.5],
+                pan: focusUv && !o.isSpectator() ? this.panOf(viewCam, P, planner.path, t) : null,
                 strength: o.isSpectator() ? 0.25 : view.lens,
                 speed: clamp(speed / 450, 0, 1),
                 exposure: this.exposure,
@@ -4369,6 +4380,25 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             const v = this.v[7].copy(p).project(cam);
             if (v.z > 1 || v.z < -1) return null;
             return { u: v.x * 0.5 + 0.5, v: v.y * 0.5 + 0.5 };
+        }
+
+        // For the lens pass's panning streak: the car's direction of travel on screen (in pixel
+        // proportions), how side-on the view is (0 head-on or from behind, 1 square on), and the
+        // car's half length on screen, so the car itself stays sharp.
+        panOf(cam, P, path, t) {
+            const H = path.heading(t, 4.5, this.e[6]);
+            const toCar = this.e[7];
+            toCar.copy(P).sub(cam.getWorldPosition(this.e[8]));
+            const l = toCar.length();
+            if (l < 1e-3) return null;
+            const side = Math.sqrt(Math.max(0, 1 - (toCar.dot(H) / l) ** 2));
+            const a = this.project(cam, this.e[8].copy(P).addScaledVector(this.up, 0.4).addScaledVector(H, -2.2));
+            const b = this.project(cam, this.e[8].copy(P).addScaledVector(this.up, 0.4).addScaledVector(H, 2.2));
+            if (!a || !b) return null;
+            const aspect = cam.aspect || 16 / 9;
+            const dx = (b.u - a.u) * aspect, dy = b.v - a.v, d = Math.hypot(dx, dy);
+            if (d < 1e-4) return null;
+            return [dx / d, dy / d, clamp((side - 0.45) / 0.4, 0, 1), d / 2];
         }
 
         // Where each nametag goes on a W x H view (sizes times px), the followed car's first and

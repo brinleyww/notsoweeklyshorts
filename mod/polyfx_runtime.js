@@ -19058,6 +19058,7 @@ uniform float polyfxGlowIntensity;`
       aspect: { value: 16 / 9 },
       strength: { value: 0 },
       speed: { value: 0 },
+      pan: { value: new Vector4(1, 0, 0, 0.2) },
       exposure: { value: 1 },
       time: { value: 0 },
       fringe: { value: 1 },
@@ -19068,6 +19069,8 @@ uniform float polyfxGlowIntensity;`
     fragmentShader: `
     varying vec2 vUv; uniform sampler2D tDiffuse;
     uniform vec2 focus, texel; uniform float aspect, strength, speed, exposure, time, fringe, grain, warmth;
+    // pan: the car's direction on screen (xy), how side-on the view is (z), its half length (w).
+    uniform vec4 pan;
     float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
       vec4 base = texture2D(tDiffuse, vUv);
@@ -19075,15 +19078,24 @@ uniform float polyfxGlowIntensity;`
       float dist = length(fromFocus * vec2(aspect, 1.0));
       float amt = smoothstep(0.12, 0.62, dist) * strength;
       vec2 radial = dist > 1e-4 ? normalize(fromFocus) : vec2(0.0);
+      // Seen side-on, the world streaks past along the car's direction of travel, like a panning
+      // photo, outside a car-shaped area around the focus.
+      vec2 pd = fromFocus * vec2(aspect, 1.0);
+      float along = dot(pd, pan.xy), across = dot(pd, vec2(-pan.y, pan.x));
+      float car = length(vec2(along / max(pan.w * 1.15, 0.03), across / max(pan.w * 0.5, 0.02)));
+      float panAmt = pan.z * speed * smoothstep(1.0, 1.8, car);
+      vec2 streakDir = mix(radial, pan.xy * sign(dot(radial, pan.xy) + 1e-4), pan.z);
       vec3 sum = base.rgb;
       float n = 1.0;
-      if (amt > 0.02) {
-        float r = amt * 7.0;
+      if (amt > 0.02 || panAmt > 0.02) {
+        float r = amt * 7.0 * (1.0 - 0.6 * pan.z);
+        float len = speed * amt * 16.0 * (1.0 - pan.z) + panAmt * 0.045 / texel.y;
+        vec2 dir = streakDir / vec2(aspect, 1.0) / texel * texel.y;
         for (int i = 0; i < 16; i++) {
           float fi = float(i);
           float a = fi * 2.39996;
           vec2 off = vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 16.0) * r;
-          off += radial * (fi / 15.0 - 0.5) * speed * amt * 16.0;
+          off += dir * (fi / 15.0 - 0.5) * len;
           sum += texture2D(tDiffuse, vUv + off * texel).rgb;
           n += 1.0;
         }
@@ -20345,6 +20357,9 @@ uniform float polyfxGlowIntensity;`
           const lk = !!this._appliedLook;
           u.strength.value = this.cinematic.strength * (lk ? 0.15 : 1);
           u.speed.value = lk ? 0 : this.cinematic.speed;
+          const pan = this.cinematic.pan;
+          if (pan) u.pan.value.set(pan[0], pan[1], pan[2], pan[3]);
+          else u.pan.value.set(1, 0, 0, 0.2);
           u.exposure.value = this.cinematic.exposure ?? 1;
           u.time.value = performance.now() / 1e3 % 1e3;
           u.fringe.value = lk ? 0.25 : 1;
