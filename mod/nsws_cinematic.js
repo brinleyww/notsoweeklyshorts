@@ -1756,7 +1756,19 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
         return { ...st, cast: true, detail: 0, culled: false };
     }
 
+    // The cars on screen this frame, for PolyFX's Always cinematic look (they stay sharp in its motion blur).
+    const lookCars = window.__nswsLookCars = { cars: [], more: [], at: 0 };
+
     function ghostLod(cars, focusCar, cam, now = performance.now() / 1000, detailOnly = false) {
+        if (detailOnly) lookCars.more.push(...cars);
+        else {
+            lookCars.cars.length = 0;
+            if (focusCar) lookCars.cars.push(focusCar);
+            for (const c of cars) if (c && c !== focusCar) lookCars.cars.push(c);
+            for (const c of lookCars.more) if (c) lookCars.cars.push(c);
+            lookCars.more.length = 0;
+            lookCars.at = performance.now();
+        }
         if (!cam || !cars.length) return;
         const camPos = lodScratch ??= cam.position.clone();
         cam.getWorldPosition(camPos);

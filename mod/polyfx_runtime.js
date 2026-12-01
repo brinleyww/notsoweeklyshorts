@@ -19529,10 +19529,21 @@ uniform float polyfxGlowIntensity;`
     // While watching a run in cinematic mode: at least the Semi-real preset with AO, plus the lens pass
     // with its own brightness (exposure) and, with `correct`, colour correction.
     setCinematic(state) {
-      this.cinematic = state || null;
+      this.watchCinematic = state || null;
+    }
+    // Always cinematic (setting): the Watch look on the Ultra preset wherever the game draws, with
+    // the cars of the race or replay kept sharp.
+    _alwaysCinematic(preset) {
+      if (preset !== PRESET.PHOTO_REAL || this.photo?.active || window.__nswsSettingBoolean?.("AlwaysCinematic") !== true) return null;
+      const s = this._alwaysState ??= { focus: [0.5, 0.5], strength: 0.45, speed: 0, exposure: 1, correct: true, cars: [], clock: 0, shot: 0 };
+      const live = window.__nswsLookCars;
+      s.cars = live && performance.now() - live.at < 500 ? live.cars : [];
+      s.clock = performance.now() / 1e3;
+      return s;
     }
     render(renderer, scene, camera, settings, sunDir) {
       this._trackFrameTime();
+      this.cinematic = this.watchCinematic ?? null;
       if (this.caps === null) {
         try {
           this.caps = detectCapabilities(renderer);
@@ -19567,6 +19578,7 @@ uniform float polyfxGlowIntensity;`
       if (this.cinematic && !window.__nswsUltraBlocked?.()) preset = cinematicPreset(preset);
       if (typeof window !== "undefined" && window.__polyfxInGarage) preset = PRESET.OFF;
       if (renderer && renderer.domElement && !renderer.domElement.isConnected) preset = PRESET.OFF;
+      if (!this.cinematic) this.cinematic = this._alwaysCinematic(preset);
       let cfg = cfgFor(preset);
       if (this.photo && this.photo.active) cfg = cfgFor(PRESET.PHOTO_REAL);
       const guardLevel = this.perfGuard.enabled ? this.perfGuard.level : 0;

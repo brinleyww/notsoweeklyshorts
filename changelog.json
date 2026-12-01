@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.45",
+        "changes": [
+            "Always cinematic setting: the cinematic Watch look while you drive, on the Ultra preset. Off by default, under PolyFX in Settings"
+        ]
+    },
+    {
         "version": "v13.44",
         "changes": [
             "Your best run is the ghost on custom tracks when you press Play without picking runs"
