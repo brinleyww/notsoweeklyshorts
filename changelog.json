@@ -1,5 +1,19 @@
 [
     {
+        "version": "v13.50",
+        "changes": [
+            "PolyFX is now called Prism. Its settings are at the bottom of Settings",
+            "The Visual FX menu (V) is part of the Prism panel. L or V opens it, and your old effect settings carry over",
+            "New effects: tilt-shift, zoom blur, fisheye, brightness, contrast, warmth, hue shift, fade, sepia, glow, scanlines, letterbox, pixelate, posterize and outlines",
+            "Looks: Film, Cinema, Dream, Noir, Vintage, Retro, VHS, Toon, Miniature and Warp. F8 goes to the next one",
+            "F4 turns your effects on and off",
+            "F9 saves a screenshot any time in a race, not only in photo mode",
+            "The panel and photo mode work with the graphics preset Off, and effects do too",
+            "Dragging a slider in the panel doesn't stop the panel key or steer the slider with your driving keys anymore",
+            "Ray tracing setting under Prism: reflections on the road and cars. Needs Balanced or higher"
+        ]
+    },
+    {
         "version": "v13.49",
         "changes": [
             "Less lag on tracks with a lot of scenery, most of all on slow devices"

@@ -17632,7 +17632,7 @@ void main() {
         this.envTexture = this._envRT.texture;
         if (old) old.dispose();
       } catch (e) {
-        console.warn("[PolyFX] env rebuild failed:", e);
+        console.warn("[Prism] env rebuild failed:", e);
       }
     }
     _retractVisuals(scene) {
@@ -17756,7 +17756,7 @@ void main() {
         throw new Error("degenerate bounding box (len=" + len + ")");
       }
     } catch (e) {
-      console.warn("[PolyFX] car anchor derivation failed, using fallback offsets:", e);
+      console.warn("[Prism] car anchor derivation failed, using fallback offsets:", e);
       anchor = { ...FALLBACK_ANCHOR };
     }
     return { brakeMesh, brakeMaterialIndex, anchor };
@@ -17843,7 +17843,7 @@ void main() {
         try {
           this._fit(root);
         } catch (e) {
-          console.warn("[PolyFX] car light setup failed, skipping this car:", e);
+          console.warn("[Prism] car light setup failed, skipping this car:", e);
           this._failed.add(root);
         }
       }
@@ -18758,7 +18758,7 @@ uniform float polyfxGlowIntensity;`
       rendererString = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
       maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     } catch (e) {
-      console.warn("[PolyFX] capability probe failed:", e);
+      console.warn("[Prism] capability probe failed:", e);
     }
     const lower = String(rendererString || "").toLowerCase();
     const isSoftware = /swiftshader|llvmpipe|software|basic render driver|microsoft basic/.test(lower);
@@ -18814,13 +18814,13 @@ uniform float polyfxGlowIntensity;`
       if (this._badSinceT && now - this._badSinceT > _PerfGuard.SUSTAIN_MS && this.level < _PerfGuard.MAX_LEVEL) {
         this.level++;
         this._badSinceT = 0;
-        console.warn(`[PolyFX] perf guard: degrading to "${this.stepName}" (frame ${frameMs.toFixed(1)}ms vs ${this.baselineMs.toFixed(1)}ms baseline)`);
+        console.warn(`[Prism] perf guard: degrading to "${this.stepName}" (frame ${frameMs.toFixed(1)}ms vs ${this.baselineMs.toFixed(1)}ms baseline)`);
         return true;
       }
       if (this._goodSinceT && now - this._goodSinceT > _PerfGuard.SUSTAIN_MS && this.level > 0) {
         this.level--;
         this._goodSinceT = 0;
-        console.info(`[PolyFX] perf guard: recovering to "${this.stepName}"`);
+        console.info(`[Prism] perf guard: recovering to "${this.stepName}"`);
         return true;
       }
       return false;
@@ -19332,6 +19332,467 @@ uniform float polyfxGlowIntensity;`
       gl_FragColor=vec4(col,1.0);
     }`
   };
+  // Ray tracing (setting): reflections traced in screen space. Each pixel's view ray is bounced off
+  // the surface (its normal rebuilt from depth) and marched through the depth buffer; what it hits
+  // is mirrored back, strongest at grazing angles. Rays that leave the screen or reach the sky add nothing.
+  var RayTraceShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      proj: { value: new Matrix4() },
+      projInv: { value: new Matrix4() },
+      texel: { value: new Vector2(1 / 1920, 1 / 1080) },
+      strength: { value: 0.6 },
+      time: { value: 0 }
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+    varying vec2 vUv; uniform sampler2D tDiffuse, tDepth; uniform mat4 proj, projInv; uniform vec2 texel; uniform float strength, time;
+    float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    vec3 viewAt(vec2 uv){
+      float d = texture2D(tDepth, uv).x;
+      vec4 v = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+      return v.xyz / v.w;
+    }
+    void main(){
+      vec4 base = texture2D(tDiffuse, vUv);
+      gl_FragColor = base;
+      if (strength <= 0.0 || texture2D(tDepth, vUv).x >= 0.99999) return;
+      vec3 p = viewAt(vUv);
+      // Of the two neighbours on each axis, the one nearer in depth is on the same surface.
+      vec3 r1 = viewAt(vUv + vec2(texel.x, 0.0)) - p, l1 = p - viewAt(vUv - vec2(texel.x, 0.0));
+      vec3 u1 = viewAt(vUv + vec2(0.0, texel.y)) - p, d1 = p - viewAt(vUv - vec2(0.0, texel.y));
+      vec3 n = normalize(cross(abs(r1.z) < abs(l1.z) ? r1 : l1, abs(u1.z) < abs(d1.z) ? u1 : d1));
+      vec3 v = normalize(p);
+      if (dot(n, v) > 0.0) n = -n;
+      float fres = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
+      float amount = mix(0.03, 1.0, fres) * strength;
+      if (amount < 0.01) return;
+      vec3 dir = reflect(v, n);
+      float dist = -p.z;
+      float stepLen = max(0.12, dist * 0.02);
+      vec3 q = p + n * (0.02 + dist * 0.004) + dir * stepLen * hash(gl_FragCoord.xy + fract(time) * 61.0);
+      vec2 hitUv = vec2(-1.0);
+      vec3 prev = q;
+      for (int i = 0; i < 28; i++) {
+        prev = q;
+        q += dir * stepLen;
+        stepLen *= 1.13;
+        if (q.z > -0.05) break;
+        vec4 c = proj * vec4(q, 1.0);
+        vec2 uv = c.xy / c.w * 0.5 + 0.5;
+        if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+        float behind = viewAt(uv).z - q.z;
+        if (behind > 0.0) {
+          if (behind < 0.6 + stepLen * 1.5) {
+            // Narrow the crossing down between the last two steps.
+            vec3 a = prev, b = q;
+            for (int j = 0; j < 5; j++) {
+              vec3 m = (a + b) * 0.5;
+              vec4 mc = proj * vec4(m, 1.0);
+              vec2 muv = mc.xy / mc.w * 0.5 + 0.5;
+              if (viewAt(muv).z - m.z > 0.0) b = m; else a = m;
+              hitUv = muv;
+            }
+          }
+          break;
+        }
+      }
+      if (hitUv.x < 0.0) return;
+      vec2 e = smoothstep(vec2(0.0), vec2(0.08), hitUv) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), hitUv));
+      float fade = e.x * e.y * (1.0 - smoothstep(60.0, 220.0, dist));
+      gl_FragColor = vec4(mix(base.rgb, texture2D(tDiffuse, hitUv).rgb, clamp(amount * fade, 0.0, 0.9)), base.a);
+    }`
+  };
+  // Player effects (once the separate "Visual FX" popup): lens, colour, film and style effects on the
+  // finished frame. Saved under the popup's old storage key, so earlier settings carry over.
+  // Each entry: [key, label, min, max, default].
+  var USER_FX_KEY = "_visualFxSettings";
+  var USER_FX_CUSTOM_KEY = "_prismCustomLook";
+  var USER_FX_GROUPS = [
+    ["Lens", [
+      ["dof", "Depth of field", 0, 100, 0],
+      ["tiltShift", "Tilt-shift", 0, 100, 0],
+      ["motionBlur", "Motion blur", 0, 100, 0],
+      ["zoomBlur", "Zoom blur", 0, 100, 0],
+      ["chromaticAberration", "Chromatic aberration", 0, 100, 0],
+      ["fisheye", "Fisheye", -100, 100, 0]
+    ]],
+    ["Colour", [
+      ["brightness", "Brightness", 50, 150, 100],
+      ["contrast", "Contrast", 50, 150, 100],
+      ["saturation", "Saturation", 0, 200, 100],
+      ["warmth", "Warmth", -100, 100, 0],
+      ["hue", "Hue shift", 0, 360, 0],
+      ["fade", "Fade", 0, 100, 0],
+      ["sepia", "Sepia", 0, 100, 0]
+    ]],
+    ["Film", [
+      ["glow", "Glow", 0, 100, 0],
+      ["filmGrain", "Film grain", 0, 100, 0],
+      ["vignette", "Vignette", 0, 100, 0],
+      ["scanlines", "Scanlines", 0, 100, 0],
+      ["letterbox", "Letterbox", 0, 100, 0]
+    ]],
+    ["Style", [
+      ["pixelate", "Pixelate", 0, 100, 0],
+      ["posterize", "Posterize", 0, 100, 0],
+      ["outline", "Outlines", 0, 100, 0]
+    ]]
+  ];
+  // One-click looks: every effect not listed goes back to its default.
+  var USER_FX_LOOKS = [
+    ["None", {}],
+    ["Film", { filmGrain: 22, vignette: 30, contrast: 108, saturation: 92, warmth: 12, fade: 12, chromaticAberration: 8 }],
+    ["Cinema", { letterbox: 100, dof: 25, vignette: 35, contrast: 110, warmth: -8, filmGrain: 10, glow: 15 }],
+    ["Dream", { glow: 60, saturation: 115, brightness: 104, dof: 20, warmth: 15, fade: 10 }],
+    ["Noir", { saturation: 0, contrast: 128, vignette: 55, filmGrain: 35 }],
+    ["Vintage", { sepia: 55, fade: 25, vignette: 45, filmGrain: 30, saturation: 85 }],
+    ["Retro", { pixelate: 35, posterize: 45, scanlines: 40, saturation: 120 }],
+    ["VHS", { chromaticAberration: 45, scanlines: 55, filmGrain: 30, saturation: 80, fade: 18, glow: 20 }],
+    ["Toon", { outline: 70, posterize: 30, saturation: 135, contrast: 106 }],
+    ["Miniature", { tiltShift: 70, saturation: 135, contrast: 110 }],
+    ["Warp", { zoomBlur: 45, fisheye: 35, chromaticAberration: 35, vignette: 25 }]
+  ];
+  var UserFx = class {
+    constructor() {
+      this.defs = USER_FX_GROUPS.flatMap((g) => g[1]);
+      this.values = this.defaults();
+      this.on = true;
+      this.any = false;
+      this.custom = null;
+      this.load();
+    }
+    defaults() {
+      return Object.fromEntries(this.defs.map((d) => [d[0], d[4]]));
+    }
+    _clean(parsed) {
+      const v = this.defaults();
+      if (parsed && typeof parsed === "object") {
+        for (const [key, , min, max] of this.defs) {
+          const n = parsed[key];
+          if (typeof n === "number" && Number.isFinite(n)) v[key] = Math.min(max, Math.max(min, n));
+        }
+      }
+      return v;
+    }
+    load() {
+      let parsed = null, custom = null;
+      try {
+        parsed = JSON.parse(localStorage.getItem(USER_FX_KEY) || "null");
+        custom = JSON.parse(localStorage.getItem(USER_FX_CUSTOM_KEY) || "null");
+      } catch (_) {
+      }
+      this.values = this._clean(parsed);
+      this.on = !(parsed && parsed.on === 0);
+      this.custom = custom && typeof custom === "object" ? this._clean(custom) : null;
+      this._changed();
+    }
+    _changed() {
+      this.any = this.defs.some((d) => this.values[d[0]] !== d[4]);
+    }
+    _commit() {
+      this._changed();
+      try {
+        localStorage.setItem(USER_FX_KEY, JSON.stringify({ ...this.values, on: this.on ? 1 : 0 }));
+      } catch (_) {
+      }
+    }
+    active() {
+      return this.on && this.any;
+    }
+    set(key, value) {
+      this.values[key] = value;
+      this._commit();
+    }
+    setOn(on) {
+      this.on = !!on;
+      this._commit();
+    }
+    reset() {
+      this.values = this.defaults();
+      this.on = true;
+      this._commit();
+    }
+    // The look whose values are set right now, or -1 for the player's own mix.
+    lookIndex() {
+      return USER_FX_LOOKS.findIndex(([, look]) => this.defs.every((d) => this.values[d[0]] === (look[d[0]] ?? d[4])));
+    }
+    // A look replaces every value, so the player's own mix is kept as "Custom" to come back to.
+    _keepCustom() {
+      if (this.lookIndex() >= 0) return;
+      this.custom = { ...this.values };
+      try {
+        localStorage.setItem(USER_FX_CUSTOM_KEY, JSON.stringify(this.custom));
+      } catch (_) {
+      }
+    }
+    applyLook(index) {
+      const look = USER_FX_LOOKS[index];
+      if (!look) return;
+      this._keepCustom();
+      this.values = { ...this.defaults(), ...look[1] };
+      this.on = true;
+      this._commit();
+    }
+    applyCustom() {
+      if (!this.custom) return;
+      this.values = { ...this.custom };
+      this.on = true;
+      this._commit();
+    }
+    // Steps through the looks, then the player's own mix if there is one. Returns the new name.
+    next() {
+      const i = this.lookIndex();
+      if (i < 0) {
+        this.applyLook(0);
+        return USER_FX_LOOKS[0][0];
+      }
+      if (i === USER_FX_LOOKS.length - 1 && this.custom) {
+        this.applyCustom();
+        return "Custom";
+      }
+      const n = (i + 1) % USER_FX_LOOKS.length;
+      this.applyLook(n);
+      return USER_FX_LOOKS[n][0];
+    }
+  };
+  var UserFxShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      tHistory: { value: null },
+      texel: { value: new Vector2(1 / 1920, 1 / 1080) },
+      aspect: { value: 16 / 9 },
+      px: { value: 1 },
+      time: { value: 0 },
+      linearIn: { value: 0 },
+      stage: { value: 0 },
+      history: { value: 0 },
+      dof: { value: 0 },
+      tilt: { value: 0 },
+      zoom: { value: 0 },
+      chroma: { value: 0 },
+      fisheye: { value: 0 },
+      brightness: { value: 1 },
+      contrast: { value: 1 },
+      saturation: { value: 1 },
+      warmth: { value: 0 },
+      hue: { value: 0 },
+      fade: { value: 0 },
+      sepia: { value: 0 },
+      glow: { value: 0 },
+      grain: { value: 0 },
+      vignette: { value: 0 },
+      scan: { value: 0 },
+      bars: { value: 0 },
+      pixel: { value: 0 },
+      poster: { value: 0 },
+      outline: { value: 0 }
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    // stage 0 does everything; with motion blur on, stage 1 (lens + last frame) is kept as the next
+    // frame's history and stage 2 (colour + film) goes on top, so grain and vignette don't pile up.
+    // px is the frame height / 1080, so pixel sizes look the same at any resolution.
+    fragmentShader: `
+    varying vec2 vUv; uniform sampler2D tDiffuse, tHistory; uniform vec2 texel;
+    uniform float aspect, px, time, linearIn, stage, history;
+    uniform float dof, tilt, zoom, chroma, fisheye, brightness, contrast, saturation, warmth, hue, fade, sepia;
+    uniform float glow, grain, vignette, scan, bars, pixel, poster, outline;
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    vec3 toDisplay(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c)); }
+    vec3 tap(vec2 uv){
+      if (pixel > 0.0) { vec2 cell = texel * pixel; uv = (floor(uv / cell) + 0.5) * cell; }
+      vec3 c = clamp(texture2D(tDiffuse, uv).rgb, 0.0, 1.0);
+      return linearIn > 0.5 ? toDisplay(c) : c;
+    }
+    float lumAt(vec2 uv){ return dot(tap(uv), LUMA); }
+    vec3 lens(vec2 uv){
+      vec2 c = uv - 0.5;
+      if (fisheye != 0.0) {
+        vec2 p = c * vec2(aspect, 1.0);
+        float r2 = dot(p, p) / (0.25 * (aspect * aspect + 1.0));
+        float k = fisheye * 0.4;
+        c *= k > 0.0 ? 1.0 - k * (1.0 - r2) : 1.0 + k * r2;
+        uv = 0.5 + c;
+      }
+      vec3 col = tap(uv);
+      if (chroma > 0.0) {
+        vec2 o = c * length(c) * chroma * 0.05;
+        col.r = tap(uv - o).r;
+        col.b = tap(uv + o).b;
+      }
+      float rad = 0.0;
+      if (dof > 0.0) rad += smoothstep(0.22, 0.75, distance(uv, vec2(0.5, 0.42))) * dof * 16.0;
+      if (tilt > 0.0) rad += smoothstep(0.07, 0.48, abs(uv.y - 0.45)) * tilt * 16.0;
+      if (rad > 0.3) {
+        vec3 sum = col;
+        for (int i = 0; i < 16; i++) {
+          float fi = float(i), a = fi * 2.39996;
+          sum += tap(uv + vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 16.0) * rad * px * texel);
+        }
+        col = sum / 17.0;
+      }
+      if (zoom > 0.0) {
+        vec3 sum = col;
+        for (int i = 1; i <= 10; i++) sum += tap(0.5 + c * (1.0 - float(i) * 0.014 * zoom));
+        col = sum / 11.0;
+      }
+      if (glow > 0.0) {
+        vec3 g = vec3(0.0);
+        float a0 = hash(gl_FragCoord.xy) * 6.2832;
+        for (int i = 0; i < 12; i++) {
+          float fi = float(i), a = a0 + fi * 2.39996;
+          vec3 s = tap(uv + vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 12.0) * 26.0 * px * texel);
+          g += s * smoothstep(0.5, 1.0, dot(s, LUMA));
+        }
+        col = 1.0 - (1.0 - col) * (1.0 - clamp(g / 12.0 * glow * 1.3, 0.0, 1.0));
+      }
+      if (outline > 0.0) {
+        vec2 t = texel * max(1.0, px);
+        float l00 = lumAt(uv + t * vec2(-1.0, -1.0)), l10 = lumAt(uv + t * vec2(0.0, -1.0)), l20 = lumAt(uv + t * vec2(1.0, -1.0));
+        float l01 = lumAt(uv + t * vec2(-1.0, 0.0)), l21 = lumAt(uv + t * vec2(1.0, 0.0));
+        float l02 = lumAt(uv + t * vec2(-1.0, 1.0)), l12 = lumAt(uv + t * vec2(0.0, 1.0)), l22 = lumAt(uv + t * vec2(1.0, 1.0));
+        float gx = l20 + 2.0 * l21 + l22 - l00 - 2.0 * l01 - l02;
+        float gy = l02 + 2.0 * l12 + l22 - l00 - 2.0 * l10 - l20;
+        col *= 1.0 - smoothstep(0.12, 0.5, length(vec2(gx, gy))) * outline;
+      }
+      return col;
+    }
+    vec3 film(vec3 col, vec2 uv){
+      col = clamp((col * brightness - 0.5) * contrast + 0.5, 0.0, 1.0);
+      if (warmth != 0.0) col *= vec3(1.0 + 0.12 * warmth, 1.0, 1.0 - 0.14 * warmth);
+      if (hue != 0.0) {
+        const vec3 k = vec3(0.57735);
+        float cs = cos(hue), sn = sin(hue);
+        col = col * cs + cross(k, col) * sn + k * dot(k, col) * (1.0 - cs);
+      }
+      col = mix(vec3(dot(col, LUMA)), col, saturation);
+      if (sepia > 0.0) col = mix(col, vec3(dot(col, vec3(0.393, 0.769, 0.189)), dot(col, vec3(0.349, 0.686, 0.168)), dot(col, vec3(0.272, 0.534, 0.131))), sepia);
+      if (fade > 0.0) col = col * (1.0 - 0.24 * fade) + vec3(0.13, 0.135, 0.15) * fade;
+      col = clamp(col, 0.0, 1.0);
+      if (poster > 0.0) { float n = mix(20.0, 3.0, poster); col = floor(col * n + 0.5) / n; }
+      if (scan > 0.0) {
+        float line = 0.5 + 0.5 * sin(gl_FragCoord.y * 3.14159 / max(1.0, floor(px * 1.5 + 0.5)));
+        col *= (1.0 - scan * 0.45 * line) * (1.0 + scan * 0.14);
+      }
+      if (grain > 0.0) col += (hash(gl_FragCoord.xy + fract(time) * 91.7) - 0.5) * grain * 0.35;
+      if (vignette > 0.0) col *= mix(1.0, smoothstep(0.85, 0.3, distance(uv, vec2(0.5))), vignette);
+      if (bars > 0.0) {
+        float bar = max((1.0 - aspect / 2.39) * 0.5, 0.06) * bars;
+        col *= step(bar, uv.y) * step(uv.y, 1.0 - bar);
+      }
+      return clamp(col, 0.0, 1.0);
+    }
+    void main(){
+      vec3 col;
+      if (stage < 1.5) {
+        col = lens(vUv);
+        if (history > 0.0) col = mix(col, texture2D(tHistory, vUv).rgb, history);
+      } else {
+        col = texture2D(tDiffuse, vUv).rgb;
+      }
+      if (stage < 0.5 || stage > 1.5) col = film(col, vUv);
+      gl_FragColor = vec4(col, 1.0);
+    }`
+  };
+  var UserFxPass = class extends Pass {
+    constructor(state) {
+      super();
+      this.state = state;
+      this.linearIn = false;
+      this.material = new ShaderMaterial({
+        uniforms: UniformsUtils.clone(UserFxShader.uniforms),
+        vertexShader: UserFxShader.vertexShader,
+        fragmentShader: UserFxShader.fragmentShader,
+        depthTest: false,
+        depthWrite: false
+      });
+      this.fsQuad = new FullScreenQuad(this.material);
+      this.a = null;
+      this.b = null;
+      this.lastT = 0;
+      this.fresh = true;
+    }
+    _targets(w, h) {
+      if (this.a && this.a.width === w && this.a.height === h) return;
+      this._drop();
+      this.a = new WebGLRenderTarget(w, h, { type: HalfFloatType, depthBuffer: false });
+      this.b = this.a.clone();
+      this.fresh = true;
+    }
+    _drop() {
+      if (!this.a) return;
+      this.a.dispose();
+      this.b.dispose();
+      this.a = this.b = null;
+    }
+    render(renderer, writeBuffer, readBuffer) {
+      const u = this.material.uniforms, v = this.state.values;
+      const w = readBuffer.width, h = readBuffer.height;
+      const now = performance.now();
+      const gap = this.lastT ? (now - this.lastT) / 1e3 : 1;
+      this.lastT = now;
+      // After a pause in drawing, the last frame kept for motion blur is from somewhere else.
+      if (gap > 0.25) this.fresh = true;
+      u.texel.value.set(1 / w, 1 / h);
+      u.aspect.value = w / h;
+      u.px.value = h / 1080;
+      u.time.value = now / 1e3 % 1e3;
+      u.linearIn.value = this.linearIn ? 1 : 0;
+      u.dof.value = v.dof / 100;
+      u.tilt.value = v.tiltShift / 100;
+      u.zoom.value = v.zoomBlur / 100;
+      u.chroma.value = v.chromaticAberration / 100;
+      u.fisheye.value = v.fisheye / 100;
+      u.brightness.value = v.brightness / 100;
+      u.contrast.value = v.contrast / 100;
+      u.saturation.value = v.saturation / 100;
+      u.warmth.value = v.warmth / 100;
+      u.hue.value = v.hue * Math.PI / 180;
+      u.fade.value = v.fade / 100;
+      u.sepia.value = v.sepia / 100;
+      u.glow.value = v.glow / 100;
+      u.grain.value = v.filmGrain / 100;
+      u.vignette.value = v.vignette / 100;
+      u.scan.value = v.scanlines / 100;
+      u.bars.value = v.letterbox / 100;
+      u.pixel.value = v.pixelate > 0 ? Math.max(2, Math.round(1 + v.pixelate / 100 * h / 45)) : 0;
+      u.poster.value = v.posterize / 100;
+      u.outline.value = v.outline / 100;
+      u.tDiffuse.value = readBuffer.texture;
+      const out = this.renderToScreen ? null : writeBuffer;
+      const keep = Math.min(v.motionBlur, 95) / 100 * 0.9;
+      if (keep <= 0) {
+        this._drop();
+        u.stage.value = 0;
+        u.history.value = 0;
+        renderer.setRenderTarget(out);
+        this.fsQuad.render(renderer);
+        return;
+      }
+      this._targets(w, h);
+      u.stage.value = 1;
+      // The slider's share of the last frame is per 1/60 s, so the trail is as long at any frame rate.
+      u.history.value = this.fresh ? 0 : Math.pow(keep, Math.min(Math.max(gap * 60, 0.25), 4));
+      u.tHistory.value = this.b.texture;
+      renderer.setRenderTarget(this.a);
+      this.fsQuad.render(renderer);
+      u.stage.value = 2;
+      u.tDiffuse.value = this.a.texture;
+      renderer.setRenderTarget(out);
+      this.fsQuad.render(renderer);
+      const t = this.a;
+      this.a = this.b;
+      this.b = t;
+      this.fresh = false;
+    }
+    dispose() {
+      this._drop();
+      this.material.dispose();
+      this.fsQuad.dispose();
+    }
+  };
   var PhotoMode = class {
     constructor(fx) {
       this.fx = fx;
@@ -19372,11 +19833,10 @@ uniform float polyfxGlowIntensity;`
     }
     _installHud() {
       const style = document.createElement("style");
-      style.textContent = `.polyfx-photo-active #ui{opacity:0;pointer-events:none}.polyfx-photo-hud{display:none;position:fixed;right:16px;bottom:16px;z-index:99998;font-family:ForcedSquare,Arial,sans-serif;color:#fff;background:rgba(10,16,34,.68);border:2px solid rgba(130,160,230,.55);border-radius:8px;padding:10px 12px;backdrop-filter:blur(4px);pointer-events:none}.polyfx-photo-active .polyfx-photo-hud{display:block}`;
+      style.textContent = `.polyfx-photo-active #ui{opacity:0;pointer-events:none}.polyfx-photo-hud{display:none;position:fixed;right:16px;bottom:16px;z-index:99998;font-family:ForcedSquare,Arial,sans-serif;font-style:italic;font-size:14px;color:var(--text-color,#fff);background:var(--surface-color,#28346a);border-bottom:2px solid var(--text-color,#fff);padding:8px 14px;pointer-events:none}.polyfx-photo-active .polyfx-photo-hud{display:block}`;
       document.head.appendChild(style);
       this.hud = document.createElement("div");
       this.hud.className = "polyfx-photo-hud";
-      this.hud.textContent = "PHOTO MODE  F2 exit  WASD/QE move  RMB look  wheel FOV  F9 save";
       document.body.appendChild(this.hud);
     }
     // Held-key movement (WASD/QE/Shift/Ctrl) only. Turning photo mode on and taking the
@@ -19411,6 +19871,8 @@ uniform float polyfxGlowIntensity;`
       this.keys.clear();
       this.dragging = false;
       this.lastT = 0;
+      const key = (id) => this.fx.keyLabel ? this.fx.keyLabel(id) : "";
+      this.hud.textContent = "Photo mode   " + key("photo") + " exit   WASD / QE move   right mouse look   wheel zoom   " + key("screenshot") + " save";
       if (active && sourceCamera) this._copyCamera(sourceCamera);
     }
     _copyCamera(sourceCamera) {
@@ -19452,11 +19914,12 @@ uniform float polyfxGlowIntensity;`
         if (!blob) return;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(blob);
-        a.download = "polyfx-photo-" + (new Date()).toISOString().replace(/[:.]/g, "-") + ".png";
+        a.download = "prism-" + (new Date()).toISOString().replace(/[:.]/g, "-") + ".png";
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(a.href), 2e3);
+        this.fx.notify("Screenshot saved");
       }, "image/png");
     }
   };
@@ -19525,6 +19988,11 @@ uniform float polyfxGlowIntensity;`
       this._scanT = 0;
       this._scanIsFirst = true;
       this.cinematic = null;
+      this.userFx = new UserFx();
+      this.userFxPass = null;
+      this.rayTracing = false;
+      this.rayStrength = 0.6;
+      this.composerOn = false;
     }
     // While watching a run in cinematic mode: at least the Semi-real preset with AO, plus the lens pass
     // with its own brightness (exposure) and, with `correct`, colour correction.
@@ -19541,8 +20009,117 @@ uniform float polyfxGlowIntensity;`
       s.clock = performance.now() / 1e3;
       return s;
     }
+    // The panel and photo mode exist on every preset, Off included.
+    ensureUi() {
+      if (this._uiReady || typeof document === "undefined" || !document.body) return;
+      this._uiReady = true;
+      try {
+        this.photo ??= new PhotoMode(this);
+      } catch (e) {
+        console.warn("[Prism] photo mode unavailable:", e);
+      }
+      try {
+        this.panel ??= new PolyFXPanel(this);
+      } catch (e) {
+        console.warn("[Prism] panel unavailable:", e);
+      }
+    }
+    // Racing or watching, as opposed to the menus (whose background is drawn through here too).
+    _inGame() {
+      const now = performance.now();
+      if (now - (this._inGameT ?? -1e9) > 200) {
+        this._inGameT = now;
+        this._inGameNow = typeof document !== "undefined" && !!document.querySelector(".game-ui");
+      }
+      return this._inGameNow;
+    }
+    notify(text) {
+      if (typeof document === "undefined" || !document.body) return;
+      if (!this._toast) {
+        this._toast = document.createElement("div");
+        this._toast.className = "prism-toast";
+        document.body.appendChild(this._toast);
+      }
+      this._toast.textContent = text;
+      this._toast.classList.add("on");
+      clearTimeout(this._toastT);
+      this._toastT = setTimeout(() => this._toast.classList.remove("on"), 1400);
+    }
+    requestScreenshot() {
+      if (this.photo) this.photo.captureQueued = true;
+    }
+    toggleUserFx() {
+      this.userFx.setOn(!this.userFx.on);
+      this.notify(this.userFx.on ? "Effects on" : "Effects off");
+      if (this.panel) this.panel.refresh();
+    }
+    nextLook() {
+      this.notify("Look: " + this.userFx.next());
+      if (this.panel) this.panel.refresh();
+    }
+    setRayTracing(on) {
+      this.rayTracing = !!on;
+      try {
+        localStorage.setItem("_prismRayTracing", this.rayTracing ? "true" : "false");
+      } catch (_) {
+      }
+    }
+    // Drawing without the composer (preset Off, software rendering). The player's effects still
+    // apply: the frame goes to a target of its own and the effects pass puts it on screen.
+    _renderPlain(renderer, scene, camera, allowFx) {
+      this.composerOn = false;
+      this.lastCamera = camera;
+      if (this.panel) this.panel.tick();
+      let done = false;
+      if (allowFx && camera && !this._bareFailed && this.userFx.active() && this._inGame()) {
+        const target = renderer.getRenderTarget();
+        try {
+          this._renderBare(renderer, scene, camera);
+          done = true;
+        } catch (err) {
+          this._bareFailed = true;
+          console.error("[Prism] effects failed, drawing without them:", err);
+          renderer.setRenderTarget(target);
+        }
+      }
+      if (!done) renderer.render(scene, camera);
+      if (this.photo) this.photo.capture(renderer);
+    }
+    _renderBare(renderer, scene, camera) {
+      renderer.getDrawingBufferSize(this.tmpSize);
+      const w = Math.max(1, this.tmpSize.x), h = Math.max(1, this.tmpSize.y);
+      let rt = this._bareTarget;
+      if (!rt || rt.width !== w || rt.height !== h) {
+        if (rt) rt.dispose();
+        const attrs = renderer.getContext().getContextAttributes();
+        rt = this._bareTarget = new WebGLRenderTarget(w, h, { type: HalfFloatType, samples: attrs && attrs.antialias ? 4 : 0 });
+      }
+      this.userFxPass ??= new UserFxPass(this.userFx);
+      const target = renderer.getRenderTarget();
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
+      // The canvas only converts to sRGB when the renderer is set to (the stock game isn't: its
+      // colours go to the screen as they are), so the pass does exactly what the canvas would.
+      this.userFxPass.linearIn = renderer.outputColorSpace === SRGBColorSpace;
+      this.userFxPass.renderToScreen = true;
+      this.userFxPass.render(renderer, null, rt);
+      renderer.setRenderTarget(target);
+    }
+    _updateRay(camera, guardLevel) {
+      const depth = this.rayTracing && guardLevel < 2 && this.n8ao && this.n8ao.enabled && !window.__nswsUltraBlocked?.() ? this.n8ao.beautyRenderTarget.depthTexture : null;
+      this.rayTrace.enabled = !!depth && this.rayStrength > 0;
+      if (!this.rayTrace.enabled) return;
+      const u = this.rayTrace.material.uniforms;
+      u.tDepth.value = depth;
+      u.proj.value.copy(camera.projectionMatrix);
+      u.projInv.value.copy(camera.projectionMatrixInverse);
+      u.texel.value.set(1 / Math.max(1, this.size.x), 1 / Math.max(1, this.size.y));
+      u.strength.value = this.rayStrength;
+      u.time.value = performance.now() / 1e3 % 1e3;
+    }
     render(renderer, scene, camera, settings, sunDir) {
       this._trackFrameTime();
+      this.ensureUi();
       this.cinematic = this.watchCinematic ?? null;
       if (this.caps === null) {
         try {
@@ -19564,7 +20141,7 @@ uniform float polyfxGlowIntensity;`
         if (this.carLights) this.carLights.disableAll();
         if (this.underglow) this.underglow.setEnabled(false);
         this._updateLook(false);
-        renderer.render(scene, camera);
+        this._renderPlain(renderer, scene, camera, false);
         return;
       }
       let preset = this.presetOverride != null ? this.presetOverride : PRESET.OFF;
@@ -19595,12 +20172,13 @@ uniform float polyfxGlowIntensity;`
         if (this.carLights) this.carLights.disableAll();
         if (this.underglow) this.underglow.setEnabled(false);
         this._updateLook(false);
-        if (this.panel && this.panel.visible) this.panel.toggle();
-        renderer.render(scene, camera);
+        this.preset = PRESET.OFF;
+        this._renderPlain(renderer, scene, camera, true);
         return;
       }
       try {
         this._ensure(renderer, scene, camera);
+        this.composerOn = true;
         const photoActive = !!(this.photo && this.photo.active);
         const presetChanged = preset !== this.preset;
         const photoChanged = photoActive !== this.photoWasActive;
@@ -19706,7 +20284,7 @@ uniform float polyfxGlowIntensity;`
           }
           if (!Number.isFinite(aoSetting)) aoSetting = this.cfg?.ao?.auto && guardLevel < 2 ? 1 : 0;
         }
-        if (this.cinematic) aoSetting = Math.max(aoSetting, 1);
+        if (this.cinematic || this.rayTracing) aoSetting = Math.max(aoSetting, 1);
         if (aoSetting !== this.lastAoSetting) {
           this.lastAoSetting = aoSetting;
           this.aoRequested = aoSetting >= 1;
@@ -19774,12 +20352,15 @@ uniform float polyfxGlowIntensity;`
           u.warmth.value = lk ? 0.4 : 1;
         }
         this._updateLook(!!this._appliedLook, activeCamera, sunDir);
+        this._updateRay(activeCamera, guardLevel);
+        this.userFxPass.enabled = this.userFx.active() && this._inGame();
+        this.userFxPass.linearIn = false;
         this.composer.render();
         this._prewarmLightVariants(renderer, scene, activeCamera);
         if (this.photo) this.photo.capture(renderer);
       } catch (err) {
         if (!this.warned) {
-          console.error("[PolyFX] failed, using direct render:", err);
+          console.error("[Prism] failed, using direct render:", err);
           this.warned = true;
         }
         renderer.render(scene, camera);
@@ -19820,7 +20401,7 @@ uniform float polyfxGlowIntensity;`
           });
         }
       } catch (e) {
-        console.warn("[PolyFX] light prewarm failed:", e);
+        console.warn("[Prism] light prewarm failed:", e);
       } finally {
         spots.forEach((s, i) => s.visible = visible[i]);
         renderer.setRenderTarget(target);
@@ -19854,8 +20435,12 @@ uniform float polyfxGlowIntensity;`
       this.output = new OutputPass();
       this.smaa = new SMAAPass();
       this.finish = new FullscreenShaderPass(FinishShader);
+      this.rayTrace = new FullscreenShaderPass(RayTraceShader);
+      this.rayTrace.enabled = false;
+      this.userFxPass ??= new UserFxPass(this.userFx);
       this.composer.addPass(this.renderPass);
       this.composer.addPass(this.n8ao);
+      this.composer.addPass(this.rayTrace);
       this.composer.addPass(this.lookAtmos);
       this.composer.addPass(this.bloom);
       this.composer.addPass(this.godrays);
@@ -19866,6 +20451,7 @@ uniform float polyfxGlowIntensity;`
       this.composer.addPass(this.output);
       this.composer.addPass(this.smaa);
       this.composer.addPass(this.finish);
+      this.composer.addPass(this.userFxPass);
       this.renderer = renderer;
       this.builtFor = renderer;
       this.size.set(-1, -1);
@@ -19874,42 +20460,42 @@ uniform float polyfxGlowIntensity;`
           this.sky = new SkySystem(renderer);
           this.sky.attach(scene);
         } catch (e) {
-          console.warn("[PolyFX] sky unavailable:", e);
+          console.warn("[Prism] sky unavailable:", e);
         }
       }
       if (!this.carLights) {
         try {
           this.carLights = new CarLights();
         } catch (e) {
-          console.warn("[PolyFX] car lights unavailable:", e);
+          console.warn("[Prism] car lights unavailable:", e);
         }
       }
       if (!this.underglow && this.carLights) {
         try {
           this.underglow = new Underglow(this.carLights);
         } catch (e) {
-          console.warn("[PolyFX] underglow unavailable:", e);
+          console.warn("[Prism] underglow unavailable:", e);
         }
       }
       if (!this.photo && typeof document !== "undefined") {
         try {
           this.photo = new PhotoMode(this);
         } catch (e) {
-          console.warn("[PolyFX] photo mode unavailable:", e);
+          console.warn("[Prism] photo mode unavailable:", e);
         }
       }
       if (!this.panel && typeof document !== "undefined") {
         try {
           this.panel = new PolyFXPanel(this);
         } catch (e) {
-          console.warn("[PolyFX] panel unavailable:", e);
+          console.warn("[Prism] panel unavailable:", e);
         }
       }
       if (!this._sunMarker && typeof document !== "undefined") {
         try {
           this._installSunMarker();
         } catch (e) {
-          console.warn("[PolyFX] sun marker unavailable:", e);
+          console.warn("[Prism] sun marker unavailable:", e);
         }
       }
     }
@@ -19932,7 +20518,7 @@ uniform float polyfxGlowIntensity;`
         this.composer.insertPass(this.ssr, idx + 1);
         if (this.size.x > 0 && this.ssr.setSize) this.ssr.setSize(this.size.x, this.size.y);
       } catch (e) {
-        console.warn("[PolyFX] SSR unavailable:", e);
+        console.warn("[Prism] SSR unavailable:", e);
         this._ssrFailed = true;
       }
     }
@@ -20356,6 +20942,9 @@ uniform float polyfxGlowIntensity;`
           if (this.ssr) this.ssr.enabled = on;
           this._updateRenderPassGate();
           break;
+        case "raytrace":
+          this.setRayTracing(on);
+          break;
         case "godrays":
           if (this.godrays) this.godrays.enabled = on;
           break;
@@ -20487,6 +21076,9 @@ uniform float polyfxGlowIntensity;`
         case "ssr.thickness":
           if (this.ssr) this.ssr.thickness = value;
           break;
+        case "rt.strength":
+          this.rayStrength = value;
+          break;
         case "godrays.intensity":
           this.godraysStrength = value;
           break;
@@ -20597,6 +21189,7 @@ uniform float polyfxGlowIntensity;`
           ao: !!(this.n8ao && this.n8ao.enabled),
           bloom: !!(this.bloom && this.bloom.enabled),
           ssr: !!(this.ssr && this.ssr.enabled),
+          raytrace: this.rayTracing,
           godrays: !!(this.godrays && this.godrays.enabled),
           grade: !!(this.grade && this.grade.enabled),
           smaa: !!(this.smaa && this.smaa.enabled),
@@ -20639,6 +21232,7 @@ uniform float polyfxGlowIntensity;`
           "ssr.opacity": this.ssr ? this.ssr.opacity : 0,
           "ssr.maxDistance": this.ssr ? this.ssr.maxDistance : 0,
           "ssr.thickness": this.ssr ? this.ssr.thickness : 0,
+          "rt.strength": this.rayStrength,
           "godrays.intensity": this.godraysStrength || 0,
           "godrays.exposure": god ? god.exposure.value : 0,
           "godrays.threshold": god ? god.threshold.value : 0,
@@ -20747,10 +21341,11 @@ uniform float polyfxGlowIntensity;`
   var PANEL_TOGGLES = [
     ["Performance"],
     ["perfguard", "Auto Perf Guard"],
-    ["Effects"],
+    ["Switches"],
     ["ao", "Ambient Occlusion"],
     ["bloom", "Bloom"],
     ["ssr", "SSR reflections"],
+    ["raytrace", "Ray tracing"],
     ["godrays", "God Rays"],
     ["grade", "Color Grade"],
     ["smaa", "Anti-alias (SMAA)"],
@@ -20802,6 +21397,7 @@ uniform float polyfxGlowIntensity;`
     ["SSR opacity", "ssr.opacity", 0, 1, 0.01],
     ["SSR distance", "ssr.maxDistance", 0, 40, 0.5],
     ["SSR thickness", "ssr.thickness", 0, 0.5, 5e-3],
+    ["Ray tracing strength", "rt.strength", 0, 1, 0.01],
     ["God Rays"],
     ["Ray intensity", "godrays.intensity", 0, 2, 0.01],
     ["Ray exposure", "godrays.exposure", 0, 0.08, 1e-3],
@@ -20838,8 +21434,45 @@ uniform float polyfxGlowIntensity;`
     ["Fly speed", "photo.speed", 1, 60, 1]
   ];
   var PANEL_CSS = `
-.polyfx-panel{position:fixed;top:16px;left:16px;z-index:99999;width:324px;max-height:90vh;overflow-y:auto;display:none;font-family:ForcedSquare,Arial,sans-serif;color:var(--text-color,#fff);background:var(--surface-transparent-color,rgba(33,43,82,.68));border:2px solid var(--surface-color,#28346a);border-radius:8px;padding:12px 14px;box-shadow:0 8px 30px rgba(0,0,0,.55);backdrop-filter:blur(4px);user-select:none}
-.polyfx-panel .pf-header{display:flex;justify-content:space-between;align-items:baseline;font-size:24px;margin-bottom:10px}.polyfx-panel .pf-sub{font-size:14px;color:#9fb0e0}.polyfx-panel .pf-sep{margin:12px 0 4px;font-size:15px;color:#8ea2d6;text-transform:uppercase}.polyfx-panel .pf-row{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:5px 0;font-size:17px}.polyfx-panel .pf-btn{font-family:inherit;font-size:15px;color:var(--text-color,#fff);background:var(--button-color,#112052);border:none;border-radius:6px;padding:5px 14px;cursor:pointer;min-width:56px}.polyfx-panel .pf-btn.on{background:#2f63c6}.polyfx-panel .pf-slider{margin:6px 0;font-size:15px}.polyfx-panel .pf-slider .pf-top{display:flex;justify-content:space-between;gap:8px}.polyfx-panel .pf-val{color:#9fd0ff}.polyfx-panel input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:4px;margin-top:8px;background:rgba(255,255,255,.15);border-radius:2px;outline:none;cursor:pointer}.polyfx-panel input[type=range]::-webkit-slider-runnable-track{height:4px;background:rgba(255,255,255,.15);border-radius:2px}.polyfx-panel input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin-top:-5px;border-radius:50%;background:#2f63c6;border:2px solid #9fd0ff;cursor:pointer;transition:transform .1s ease,box-shadow .1s ease}.polyfx-panel input[type=range]::-webkit-slider-thumb:hover{transform:scale(1.15)}.polyfx-panel input[type=range]::-webkit-slider-thumb:active{transform:scale(1.25)}.polyfx-panel input[type=range]:focus::-webkit-slider-thumb{box-shadow:0 0 0 3px rgba(47,99,198,.35)}.polyfx-panel input[type=range]::-moz-range-track{height:4px;background:rgba(255,255,255,.15);border-radius:2px;border:none}.polyfx-panel input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#2f63c6;border:2px solid #9fd0ff;cursor:pointer;transition:transform .1s ease}.polyfx-panel input[type=range]::-moz-range-thumb:hover{transform:scale(1.15)}.polyfx-panel input[type=range]:focus::-moz-range-thumb{box-shadow:0 0 0 3px rgba(47,99,198,.35)}.polyfx-panel .pf-hint{margin-top:10px;font-size:13px;color:#7f90bd}.polyfx-panel .pf-row span{flex:1;min-width:0}.polyfx-panel input.pf-color{flex:none;width:28px;height:24px;padding:0;border:1px solid rgba(255,255,255,.3);border-radius:4px;background:none;cursor:pointer}.polyfx-panel .pf-choice{margin:6px 0;font-size:15px}.polyfx-panel .pf-choice .pf-top{margin-bottom:4px}.polyfx-panel .pf-choice-buttons{display:flex;flex-wrap:wrap;gap:4px}.polyfx-panel .pf-choice-buttons .pf-btn{padding:4px 8px;font-size:13px;min-width:0}
+.prism-panel{position:fixed;top:calc(16px + var(--safe-area-top,0px));right:calc(16px + var(--safe-area-right,0px));z-index:99999;width:340px;max-width:calc(100vw - 32px);max-height:calc(100vh - 32px);display:none;flex-direction:column;box-sizing:border-box;font-family:ForcedSquare,Arial,sans-serif;font-style:italic;color:var(--text-color,#fff);background:var(--surface-color,#28346a);border:2px solid var(--surface-tertiary-color,#192042);clip-path:polygon(14px 0,100% 0,100% calc(100% - 14px),calc(100% - 14px) 100%,0 100%,0 14px);user-select:none;pointer-events:auto}
+.prism-panel.open{display:flex}
+.prism-panel .pp-header{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:12px 18px 8px;font-size:22px}
+.prism-panel .pp-sub{font-size:13px;opacity:.6;margin-left:8px}
+.prism-panel .pp-fps{font-size:14px;opacity:.85;white-space:nowrap}
+.prism-panel .pp-tabs{display:flex;border-bottom:1px solid rgba(255,255,255,.25);margin:0 18px}
+.prism-panel .pp-tab{flex:1;font:inherit;font-size:16px;color:inherit;background:none;border:none;border-bottom:3px solid transparent;padding:6px 0;cursor:pointer;opacity:.6}
+.prism-panel .pp-tab:hover{opacity:.9}
+.prism-panel .pp-tab.on{opacity:1;border-bottom-color:var(--text-color,#fff)}
+.prism-panel .pp-body{overflow-y:auto;padding:6px 18px 10px;min-height:0;scrollbar-width:thin;scrollbar-color:#7272c2 transparent}
+.prism-panel .pp-page{display:none}
+.prism-panel .pp-page.on{display:block}
+.prism-panel .pp-sep{display:flex;justify-content:space-between;margin:12px 0 6px;padding-bottom:3px;font-size:13px;opacity:.6;border-bottom:1px solid rgba(255,255,255,.35)}
+.prism-panel .pp-sep.fold{cursor:pointer}
+.prism-panel .pp-sep.fold:hover{opacity:.95}
+.prism-panel .pp-sec.shut{display:none}
+.prism-panel .pp-row{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:30px;font-size:15px;border-bottom:1px solid rgba(255,255,255,.07)}
+.prism-panel .pp-row span{flex:1;min-width:0}
+.prism-panel .pp-btn{font:inherit;font-size:14px;color:var(--text-color,#fff);background:var(--button-color,#112052);border:none;border-bottom:2px solid transparent;padding:4px 12px;min-width:52px;cursor:pointer}
+.prism-panel .pp-btn:hover{background:var(--button-hover-color,#334b77);border-bottom-color:var(--text-color,#fff)}
+.prism-panel .pp-btn.on{background:var(--button-hover-color,#334b77);border-bottom-color:var(--text-color,#fff)}
+.prism-panel .pp-wide{display:block;width:100%;margin-top:10px;padding:6px 10px;font-size:15px}
+.prism-panel .pp-chips{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.prism-panel .pp-chips .pp-btn{min-width:0;padding:5px 2px}
+.prism-panel .pp-choice-buttons{display:flex;flex-wrap:wrap;gap:4px;margin:4px 0 8px}
+.prism-panel .pp-choice-buttons .pp-btn{min-width:0;padding:4px 8px;font-size:13px}
+.prism-panel .pp-slider{margin:0 0 8px;font-size:14px}
+.prism-panel .pp-top{display:flex;justify-content:space-between;gap:8px}
+.prism-panel .pp-val{opacity:.7}
+.prism-panel .pp-note{margin:8px 0 2px;font-size:13px;opacity:.7}
+.prism-panel .pp-hint{padding:8px 18px 12px;font-size:11px;opacity:.55;border-top:1px solid rgba(255,255,255,.15)}
+.prism-panel input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:16px;display:block;margin:4px 0 0;padding:0;background:transparent;cursor:pointer}
+.prism-panel input[type=range]::-webkit-slider-runnable-track{-webkit-appearance:none;appearance:none;background-color:var(--surface-tertiary-color,#192042);height:6px;border-radius:0}
+.prism-panel input[type=range]::-moz-range-track{background-color:var(--surface-tertiary-color,#192042);height:6px;border-radius:0}
+.prism-panel input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:12px;height:12px;margin-top:-6px;border-radius:0;background-color:var(--text-color,#fff);border:3px solid var(--button-color,#112052);outline:1px solid var(--text-color,#fff);box-sizing:content-box}
+.prism-panel input[type=range]::-moz-range-thumb{width:12px;height:12px;border-radius:0;background-color:var(--text-color,#fff);border:3px solid var(--button-color,#112052);outline:1px solid var(--text-color,#fff);box-sizing:content-box}
+.prism-panel input.pp-color{flex:none;width:28px;height:22px;padding:0;border:1px solid rgba(255,255,255,.3);background:none;cursor:pointer}
+.prism-toast{position:fixed;top:calc(16px + var(--safe-area-top,0px));left:50%;transform:translateX(-50%);z-index:99998;padding:6px 16px;font-family:ForcedSquare,Arial,sans-serif;font-style:italic;font-size:16px;color:var(--text-color,#fff);background:var(--surface-color,#28346a);border-bottom:2px solid var(--text-color,#fff);pointer-events:none;opacity:0;transition:opacity .2s}
+.prism-toast.on{opacity:1}
 `;
   var PolyFXPanel = class {
     constructor(fx) {
@@ -20848,38 +21481,144 @@ uniform float polyfxGlowIntensity;`
       this.buttons = {};
       this.sliders = {};
       this.choices = {};
-      if (!document.getElementById("polyfx-panel-style")) {
+      this.fxSliders = {};
+      this.lookButtons = [];
+      this.pages = {};
+      this.tabs = {};
+      this.tab = "effects";
+      this._tickT = 0;
+      try {
+        if (localStorage.getItem("_prismPanelTab") === "tuning") this.tab = "tuning";
+      } catch (_) {
+      }
+      if (!document.getElementById("prism-panel-style")) {
         const style = document.createElement("style");
-        style.id = "polyfx-panel-style";
+        style.id = "prism-panel-style";
         style.textContent = PANEL_CSS;
         document.head.appendChild(style);
       }
       const el = document.createElement("div");
-      el.className = "polyfx-panel";
-      this.header = document.createElement("div");
-      this.header.className = "pf-header";
-      el.appendChild(this.header);
-      const resetRow = document.createElement("div");
-      resetRow.className = "pf-row";
-      const resetLabel = document.createElement("span");
-      resetLabel.textContent = "Reset all to defaults";
-      const resetButton = document.createElement("button");
-      resetButton.className = "pf-btn";
-      resetButton.textContent = "Reset";
-      resetButton.onclick = () => {
+      el.className = "prism-panel";
+      // The game must keep the keyboard: a focused button or slider would take the driving keys.
+      el.addEventListener("mousedown", (e) => {
+        if (e.target.tagName !== "INPUT") e.preventDefault();
+      });
+      el.addEventListener("change", (e) => {
+        if (e.target.blur) e.target.blur();
+      });
+      const header = document.createElement("div");
+      header.className = "pp-header";
+      const title = document.createElement("span");
+      title.textContent = "Prism";
+      this.status = document.createElement("span");
+      this.status.className = "pp-sub";
+      title.appendChild(this.status);
+      this.fpsEl = document.createElement("span");
+      this.fpsEl.className = "pp-fps";
+      header.appendChild(title);
+      header.appendChild(this.fpsEl);
+      el.appendChild(header);
+      const tabs = document.createElement("div");
+      tabs.className = "pp-tabs";
+      el.appendChild(tabs);
+      const body = document.createElement("div");
+      body.className = "pp-body";
+      el.appendChild(body);
+      for (const [id, label] of [["effects", "Effects"], ["tuning", "Tuning"]]) {
+        const tab = document.createElement("button");
+        tab.className = "pp-tab";
+        tab.textContent = label;
+        tab.onclick = () => this.showTab(id);
+        tabs.appendChild(tab);
+        this.tabs[id] = tab;
+        const page = document.createElement("div");
+        page.className = "pp-page";
+        body.appendChild(page);
+        this.pages[id] = page;
+      }
+      this._buildEffects(this.pages.effects);
+      this._buildTuning(this.pages.tuning);
+      this.hint = document.createElement("div");
+      this.hint.className = "pp-hint";
+      el.appendChild(this.hint);
+      document.body.appendChild(el);
+      this.el = el;
+      this.showTab(this.tab);
+    }
+    showTab(id) {
+      this.tab = id;
+      for (const key in this.pages) {
+        this.pages[key].classList.toggle("on", key === id);
+        this.tabs[key].classList.toggle("on", key === id);
+      }
+      try {
+        localStorage.setItem("_prismPanelTab", id);
+      } catch (_) {
+      }
+    }
+    _buildEffects(el) {
+      const user = this.fx.userFx;
+      this.fxOnButton = this._buttonRow(el, "Effects", () => {
+        user.setOn(!user.on);
+        this.refresh();
+      });
+      el.appendChild(this._sep("Looks"));
+      const chips = document.createElement("div");
+      chips.className = "pp-chips";
+      USER_FX_LOOKS.forEach(([name], index) => {
+        const chip = this._button(name, () => {
+          user.applyLook(index);
+          this.refresh();
+        });
+        chips.appendChild(chip);
+        this.lookButtons.push(chip);
+      });
+      this.customButton = this._button("Custom", () => {
+        user.applyCustom();
+        this.refresh();
+      });
+      chips.appendChild(this.customButton);
+      el.appendChild(chips);
+      for (const [group, defs] of USER_FX_GROUPS) {
+        el.appendChild(this._sep(group));
+        for (const [key, label, min, max, def] of defs) {
+          const format = (v) => key === "hue" ? Math.round(v) + " deg" : Math.round(v) + "%";
+          this.fxSliders[key] = this._slider(el, label, min, max, 1, format, def, (v) => {
+            user.set(key, v);
+            this._refreshLooks();
+          });
+        }
+      }
+      const note = document.createElement("div");
+      note.className = "pp-note";
+      note.textContent = "Double-click a slider to reset it.";
+      el.appendChild(note);
+      const reset = this._button("Reset effects", () => {
+        user.reset();
+        this.refresh();
+      });
+      reset.classList.add("pp-wide");
+      el.appendChild(reset);
+    }
+    _buildTuning(el) {
+      const fx = this.fx;
+      this.tuneNote = document.createElement("div");
+      this.tuneNote.className = "pp-note";
+      el.appendChild(this.tuneNote);
+      const reset = this._button("Reset tuning", () => {
         fx.resetToDefaults();
         this.refresh();
-      };
-      resetRow.appendChild(resetLabel);
-      resetRow.appendChild(resetButton);
-      el.appendChild(resetRow);
+      });
+      reset.classList.add("pp-wide");
+      el.appendChild(reset);
+      let sec = el;
       for (const item of PANEL_TOGGLES) {
         if (item.length === 1) {
-          el.appendChild(this._sep(item[0]));
+          sec = this._section(el, item[0], false);
           continue;
         }
         const [key, label] = item;
-        this.buttons[key] = this._buttonRow(el, label, () => {
+        this.buttons[key] = this._buttonRow(sec, label, () => {
           const on = !this.buttons[key].classList.contains("on");
           fx.toggleEffect(key, on);
           this._setButton(this.buttons[key], on);
@@ -20887,99 +21626,43 @@ uniform float polyfxGlowIntensity;`
       }
       for (const item of PANEL_SLIDERS) {
         if (item.length === 1) {
-          el.appendChild(this._sep(item[0]));
+          sec = this._section(el, item[0], true);
           continue;
         }
         if (Array.isArray(item[2])) {
-          const [label2, path2, options] = item;
-          this._choiceRow(el, label2, path2, options);
+          this._choiceRow(sec, item[0], item[1], item[2]);
           continue;
         }
         const [label, path, min, max, step] = item;
-        const row = document.createElement("div");
-        row.className = "pf-slider";
-        const top = document.createElement("div");
-        top.className = "pf-top";
-        const name = document.createElement("span");
-        name.textContent = label;
-        const val = document.createElement("span");
-        val.className = "pf-val";
-        const input = document.createElement("input");
-        input.type = "range";
-        input.min = min;
-        input.max = max;
-        input.step = step;
-        input.oninput = () => {
-          const v = parseFloat(input.value);
-          val.textContent = this._format(v, step, path);
-          fx.setParam(path, v);
-        };
-        top.appendChild(name);
-        top.appendChild(val);
-        row.appendChild(top);
-        row.appendChild(input);
-        el.appendChild(row);
-        this.sliders[path] = { input, val, step };
+        this.sliders[path] = this._slider(sec, label, min, max, step, (v) => this._format(v, step), null, (v) => fx.setParam(path, v));
       }
-      this._buildGlowSection(el, fx);
-      const hint = document.createElement("div");
-      hint.className = "pf-hint";
-      hint.textContent = "Press L to close (rebindable in PolyModLoader keybinds). F2 toggles photo mode; F9 saves a PNG.";
-      el.appendChild(hint);
-      document.body.appendChild(el);
-      this.el = el;
+      this._buildGlowSection(this._section(el, "Glowing Blocks", true), fx);
     }
     // Built by hand: per-category colour toggles don't fit the generic toggle or slider rows.
     _buildGlowSection(el, fx) {
-      el.appendChild(this._sep("Glowing Blocks"));
       this.glowEnabledButton = this._buttonRow(el, "Enabled", () => {
         const on = !this.glowEnabledButton.classList.contains("on");
         fx.glowTargets.setEnabled(on);
         this._setButton(this.glowEnabledButton, on);
       });
-      const intensityRow = document.createElement("div");
-      intensityRow.className = "pf-slider";
-      const intensityTop = document.createElement("div");
-      intensityTop.className = "pf-top";
-      const intensityName = document.createElement("span");
-      intensityName.textContent = "Glow intensity";
-      const intensityVal = document.createElement("span");
-      intensityVal.className = "pf-val";
-      const intensityInput = document.createElement("input");
-      intensityInput.type = "range";
-      intensityInput.min = 0;
-      intensityInput.max = 6;
-      intensityInput.step = 0.05;
-      intensityInput.oninput = () => {
-        const v = parseFloat(intensityInput.value);
-        intensityVal.textContent = v.toFixed(2);
-        fx.setParam("glow.intensity", v);
-      };
-      intensityTop.appendChild(intensityName);
-      intensityTop.appendChild(intensityVal);
-      intensityRow.appendChild(intensityTop);
-      intensityRow.appendChild(intensityInput);
-      el.appendChild(intensityRow);
-      this.sliders["glow.intensity"] = { input: intensityInput, val: intensityVal, step: 0.05 };
+      this.sliders["glow.intensity"] = this._slider(el, "Glow intensity", 0, 6, 0.05, (v) => v.toFixed(2), null, (v) => fx.setParam("glow.intensity", v));
       this.glowCategoryRows = {};
       for (const cat of GLOW_CATEGORIES) {
         const row = document.createElement("div");
-        row.className = "pf-row";
+        row.className = "pp-row";
         const label = document.createElement("span");
         label.textContent = cat.label;
         const color = document.createElement("input");
         color.type = "color";
-        color.className = "pf-color";
+        color.className = "pp-color";
+        color.tabIndex = -1;
         color.value = cat.defaultGlow;
         color.oninput = () => fx.glowTargets.setCategoryColor(cat.id, color.value);
-        const button = document.createElement("button");
-        button.className = "pf-btn";
-        button.textContent = "OFF";
-        button.onclick = () => {
+        const button = this._button("Off", () => {
           const on = !button.classList.contains("on");
           fx.glowTargets.setCategoryEnabled(cat.id, on);
           this._setButton(button, on);
-        };
+        });
         row.appendChild(label);
         row.appendChild(color);
         row.appendChild(button);
@@ -20989,67 +21672,131 @@ uniform float polyfxGlowIntensity;`
     }
     _sep(text) {
       const div = document.createElement("div");
-      div.className = "pf-sep";
+      div.className = "pp-sep";
       div.textContent = text;
       return div;
     }
+    // A heading that folds the rows under it away.
+    _section(parent, title, shut) {
+      const head = this._sep(title);
+      head.classList.add("fold");
+      const mark = document.createElement("span");
+      head.appendChild(mark);
+      const sec = document.createElement("div");
+      sec.className = "pp-sec";
+      const set = (closed) => {
+        sec.classList.toggle("shut", closed);
+        mark.textContent = closed ? "+" : "-";
+      };
+      head.onclick = () => set(!sec.classList.contains("shut"));
+      set(shut);
+      parent.appendChild(head);
+      parent.appendChild(sec);
+      return sec;
+    }
+    _button(text, onClick) {
+      const button = document.createElement("button");
+      button.className = "pp-btn";
+      button.tabIndex = -1;
+      button.textContent = text;
+      button.onclick = onClick;
+      return button;
+    }
     _buttonRow(parent, label, onClick) {
       const row = document.createElement("div");
-      row.className = "pf-row";
+      row.className = "pp-row";
       const span = document.createElement("span");
       span.textContent = label;
-      const button = document.createElement("button");
-      button.className = "pf-btn";
-      button.textContent = "OFF";
-      button.onclick = onClick;
+      const button = this._button("Off", onClick);
       row.appendChild(span);
       row.appendChild(button);
       parent.appendChild(row);
       return button;
     }
-    _choiceRow(parent, label, path, options) {
+    _slider(parent, label, min, max, step, format, def, onInput) {
       const row = document.createElement("div");
-      row.className = "pf-choice";
+      row.className = "pp-slider";
       const top = document.createElement("div");
-      top.className = "pf-top";
+      top.className = "pp-top";
       const name = document.createElement("span");
       name.textContent = label;
+      const val = document.createElement("span");
+      val.className = "pp-val";
+      const input = document.createElement("input");
+      input.type = "range";
+      input.tabIndex = -1;
+      input.min = min;
+      input.max = max;
+      input.step = step;
+      const changed = () => {
+        const v = parseFloat(input.value);
+        val.textContent = format(v);
+        onInput(v);
+      };
+      input.oninput = changed;
+      input.onpointerup = () => input.blur();
+      if (def != null) input.ondblclick = () => {
+        input.value = def;
+        changed();
+      };
       top.appendChild(name);
+      top.appendChild(val);
       row.appendChild(top);
+      row.appendChild(input);
+      parent.appendChild(row);
+      return { input, val, step, format };
+    }
+    _choiceRow(parent, label, path, options) {
+      const top = document.createElement("div");
+      top.className = "pp-top";
+      top.style.fontSize = "14px";
+      top.textContent = label;
+      parent.appendChild(top);
       const wrap = document.createElement("div");
-      wrap.className = "pf-choice-buttons";
+      wrap.className = "pp-choice-buttons";
       const buttons = [];
       options.forEach((optionLabel, index) => {
-        const btn = document.createElement("button");
-        btn.className = "pf-btn";
-        btn.textContent = optionLabel;
-        btn.onclick = () => {
+        const btn = this._button(optionLabel, () => {
           for (const b of buttons) b.classList.remove("on");
           btn.classList.add("on");
           this.fx.setParam(path, index);
           if (path === "weather.preset") this.refresh();
-        };
+        });
         wrap.appendChild(btn);
         buttons.push(btn);
       });
-      row.appendChild(wrap);
-      parent.appendChild(row);
+      parent.appendChild(wrap);
       this.choices[path] = buttons;
     }
     _setButton(button, on) {
       button.classList.toggle("on", !!on);
-      button.textContent = on ? "ON" : "OFF";
+      button.textContent = on ? "On" : "Off";
     }
-    _format(value, step, path = "") {
+    _format(value, step) {
       return step >= 1 ? String(Math.round(value)) : Number(value).toFixed(step < 0.01 ? 3 : 2);
     }
     toggle() {
       this.visible = !this.visible;
-      this.el.style.display = this.visible ? "block" : "none";
+      this.el.classList.toggle("open", this.visible);
       if (this.visible) this.refresh();
+    }
+    _refreshLooks() {
+      const user = this.fx.userFx;
+      const index = user.lookIndex();
+      this.lookButtons.forEach((b, i) => b.classList.toggle("on", i === index));
+      this.customButton.style.display = user.custom || index < 0 ? "" : "none";
+      this.customButton.classList.toggle("on", index < 0);
     }
     refresh() {
       if (!this.visible) return;
+      const user = this.fx.userFx;
+      this._setButton(this.fxOnButton, user.on);
+      for (const key in this.fxSliders) {
+        const slider = this.fxSliders[key];
+        slider.input.value = user.values[key];
+        slider.val.textContent = slider.format(user.values[key]);
+      }
+      this._refreshLooks();
       const state = this.fx.getState();
       for (const item of PANEL_TOGGLES) {
         if (item.length === 1) continue;
@@ -21061,7 +21808,7 @@ uniform float polyfxGlowIntensity;`
         const value = state.params[path];
         if (value == null) continue;
         slider.input.value = value;
-        slider.val.textContent = this._format(Number(value), Number(slider.step), path);
+        slider.val.textContent = slider.format(Number(value));
       }
       for (const path in this.choices) {
         const buttons = this.choices[path];
@@ -21078,18 +21825,32 @@ uniform float polyfxGlowIntensity;`
         this._setButton(row.button, catState.on);
         row.color.value = "#" + new Color(catState.glow[0], catState.glow[1], catState.glow[2]).getHexString();
       }
+      const key = (id) => this.fx.keyLabel ? this.fx.keyLabel(id) : "";
+      this.hint.textContent = key("panel") + " close   " + key("toggle") + " effects on/off   " + key("look") + " next look   " + key("photo") + " photo mode   " + key("screenshot") + " screenshot";
+      this._tickT = 0;
       this.tick();
     }
     tick() {
       if (!this.visible) return;
+      const now = performance.now();
+      if (now - this._tickT < 250) return;
+      this._tickT = now;
       const state = this.fx.getState();
-      const fpsColor = state.fps >= 55 ? "#9fe0a0" : state.fps >= 30 ? "#e8d07f" : "#e88f8f";
-      const guardNote = state.guardStep !== "full" ? ' <span class="pf-sub">(guard: ' + state.guardStep + ")</span>" : "";
-      this.header.innerHTML = '<span>PolyFX <span class="pf-sub">' + (PRESET_NAMES[state.preset] || "?") + " - " + state.hourLabel + '</span></span><span style="color:' + fpsColor + '">' + state.fps + " fps" + guardNote + "</span>";
+      const off = !this.fx.composerOn;
+      this.status.textContent = off ? "Off" : (PRESET_NAMES[state.preset] || "?") + (state.hourLabel === "Default" ? "" : " - " + state.hourLabel);
+      this.fpsEl.textContent = state.fps + " fps" + (state.guardStep !== "full" ? " (saving: " + state.guardStep + ")" : "");
+      this.tuneNote.textContent = off ? "Tuning needs a graphics preset other than Off (Settings > Prism). Effects work on any preset." : "Tuning changes last until the preset changes or the page reloads.";
     }
   };
   window.__PolyFX = new PolyFX();
-  console.log(
-    window.polyModLoader ? "[PolyFX] loaded - L for tuning, F2 photo mode, F9 screenshot (rebindable in PolyModLoader keybinds)" : "[PolyFX] loaded (dev/direct-patch mode, no PolyModLoader keybinds) - try window.__PolyFX.panel.toggle(), .setPresetOverride(n), .setAoOverride(n) from the console"
-  );
+  // Settings presets rewrite the saved effects; this picks them up without a reload.
+  window.__nswsVisualFxReload = () => {
+    const fx = window.__PolyFX;
+    fx.userFx.load();
+    try {
+      fx.rayTracing = localStorage.getItem("_prismRayTracing") === "true";
+    } catch (_) {
+    }
+    if (fx.panel) fx.panel.refresh();
+  };
 })();

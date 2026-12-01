@@ -6,10 +6,16 @@
     const NAME_MAX = 24;
     const CODE = /^[A-Za-z0-9]{8}$/;
     const KEY_TEXT = /^[A-Za-z0-9+]{1,60}$/;
-    const BOOLEANS = ["_autoClipOnPersonalBest", "_autoClipOnEveryRun", "_cupAutoSpectate", "_nswsAtoKeyOn", "_nswsAtoLeave"];
+    const BOOLEANS = ["_autoClipOnPersonalBest", "_autoClipOnEveryRun", "_cupAutoSpectate", "_nswsAtoKeyOn", "_nswsAtoLeave", "_prismRayTracing"];
     const KEYS = ["_clipKeyBind", "_ghostsKeyBind", "_cupChatKeyBind", "_cupScoreboardKeyBind", "_cupSpectatePrevKeyBind",
-        "_cupSpectateNextKeyBind", "_visualFxKeyBind", "_polyfxPanelKeyBind", "_polyfxPhotoKeyBind", "_polyfxScreenshotKeyBind", "_nswsAtoKey"];
-    const VISUAL_FX = { dof: 100, motionBlur: 100, chromaticAberration: 100, filmGrain: 100, vignette: 100, saturation: 200 };
+        "_cupSpectateNextKeyBind", "_visualFxKeyBind", "_polyfxPanelKeyBind", "_polyfxPhotoKeyBind", "_polyfxScreenshotKeyBind", "_prismToggleKeyBind", "_prismLookKeyBind", "_nswsAtoKey"];
+    // Prism's effects (USER_FX_GROUPS in mod/polyfx_runtime.js): [min, max]; "on" is its master switch.
+    const VISUAL_FX = {
+        dof: [0, 100], tiltShift: [0, 100], motionBlur: [0, 100], zoomBlur: [0, 100], chromaticAberration: [0, 100], fisheye: [-100, 100],
+        brightness: [50, 150], contrast: [50, 150], saturation: [0, 200], warmth: [-100, 100], hue: [0, 360], fade: [0, 100], sepia: [0, 100],
+        glow: [0, 100], filmGrain: [0, 100], vignette: [0, 100], scanlines: [0, 100], letterbox: [0, 100],
+        pixelate: [0, 100], posterize: [0, 100], outline: [0, 100], on: [0, 1]
+    };
     const STORED = [...BOOLEANS, ...KEYS, "_visualFxSettings", "_nswsPadBinds"];
     const POLYFX = ["0", "5", "1", "2", "3", "4"];
 
@@ -95,9 +101,9 @@
         const parsed = JSON.parse(text);
         if (!parsed || typeof parsed !== "object") return null;
         const out = {};
-        for (const [key, max] of Object.entries(VISUAL_FX)) {
+        for (const [key, [min, max]] of Object.entries(VISUAL_FX)) {
             const v = parsed[key];
-            if (typeof v === "number" && Number.isFinite(v)) out[key] = Math.min(max, Math.max(0, v));
+            if (typeof v === "number" && Number.isFinite(v)) out[key] = Math.min(max, Math.max(min, v));
         }
         return JSON.stringify(out);
     }

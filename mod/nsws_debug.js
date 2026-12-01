@@ -178,7 +178,7 @@
         row(panel, "objects", "Meshes drawn / objects");
         row(panel, "memory", "Geometries / textures / shaders");
         row(panel, "res", "Resolution");
-        row(panel, "polyfx", "PolyFX / shadows");
+        row(panel, "polyfx", "Prism / shadows");
 
         ui.carHead = el("h4", null, panel, "Car");
         const carGrid = el("div", "g", panel);

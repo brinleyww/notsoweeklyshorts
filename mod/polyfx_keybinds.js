@@ -1,91 +1,96 @@
-// PolyFX's hotkeys. NSWS doesn't run PolyModLoader, so this listens for the bindings
-// the settings menu's "PolyFX" rows save (see POLYFX_KEYBINDS in main.bundle.js).
+// Prism's hotkeys (the effects panel, photo mode, screenshots, effects on/off, next look). The
+// bindings are the ones the Settings rows under "Prism" save (main.bundle.js); the storage keys
+// keep their earlier names so saved keys and presets carry over.
 (function () {
-  // Without PolyModLoader, __PolyFX has no GraphicsPreset setting and falls back to Off,
-  // which never creates the tuning panel or photo mode, so the hotkeys below would do
-  // nothing. Default to Balanced (1), as PML did.
   const fx = window.__PolyFX;
-  if (fx) {
-    try {
-      const stored = localStorage.getItem('_polyfxGraphicsPreset');
-      fx.presetOverride = stored != null ? parseInt(stored, 10) : 1;
-      // Unset follows the preset, as getPolyFxColorCorrect in main.bundle.js does.
-      const colorCorrect = localStorage.getItem('_polyfxColorCorrect');
-      fx.colorCorrect = colorCorrect != null ? colorCorrect === 'true' : fx.presetOverride === 4;
-    } catch (e) {
-      fx.presetOverride = 1;
-    }
-  }
-})();
+  if (!fx) return;
 
-(function () {
+  // NSWS has no PolyModLoader, so the preset comes from localStorage: Balanced (1) when unset.
+  try {
+    const stored = localStorage.getItem('_polyfxGraphicsPreset');
+    fx.presetOverride = stored != null ? parseInt(stored, 10) : 1;
+    // Unset follows the preset, as getPolyFxColorCorrect in main.bundle.js does.
+    const colorCorrect = localStorage.getItem('_polyfxColorCorrect');
+    fx.colorCorrect = colorCorrect != null ? colorCorrect === 'true' : fx.presetOverride === 4;
+    fx.rayTracing = localStorage.getItem('_prismRayTracing') === 'true';
+  } catch (e) {
+    fx.presetOverride = 1;
+  }
+
+  // The panel has two keys: its own and the one the separate effects popup used to have.
   const BINDINGS = {
-    panel: { storageKey: '_polyfxPanelKeyBind', defaultCode: 'KeyL' },
-    photo: { storageKey: '_polyfxPhotoKeyBind', defaultCode: 'F2' },
-    screenshot: { storageKey: '_polyfxScreenshotKeyBind', defaultCode: 'F9' },
+    panel: [['_polyfxPanelKeyBind', 'KeyL'], ['_visualFxKeyBind', 'KeyV']],
+    photo: [['_polyfxPhotoKeyBind', 'F2']],
+    screenshot: [['_polyfxScreenshotKeyBind', 'F9']],
+    toggle: [['_prismToggleKeyBind', 'F4']],
+    look: [['_prismLookKeyBind', 'F8']],
   };
 
-  function getCode(binding) {
-    try {
-      return localStorage.getItem(binding.storageKey) || binding.defaultCode;
-    } catch (e) {
-      return binding.defaultCode;
-    }
+  function codes(id) {
+    return BINDINGS[id].map(([storageKey, fallback]) => {
+      try {
+        return localStorage.getItem(storageKey) || fallback;
+      } catch (e) {
+        return fallback;
+      }
+    });
   }
 
-  function isTypingTarget() {
+  fx.keyLabel = (id) => {
+    const format = window.__nswsKeyBindings ? window.__nswsKeyBindings.format : (code) => code;
+    return [...new Set(codes(id))].map((code) => format(code)).join(' / ');
+  };
+
+  // Sliders and buttons don't count: only somewhere text goes.
+  function isTyping() {
     // A text box inside a shadow root (the cup chat) shows up here as its host element.
     let el = document.activeElement;
     while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement;
-    return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
+    return el.tagName === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'color', 'file'].includes(el.type);
   }
 
   // Bindings can be key combinations ("Shift+KeyL"); main.bundle.js matches them
   // the same way it matches the game's own bindings.
-  function matches(e, binding) {
-    return window.__nswsKeyBindingMatches ? window.__nswsKeyBindingMatches(e, binding) : e.code === binding;
+  function hit(e, id) {
+    const match = window.__nswsKeyBindingMatches || ((ev, binding) => ev.code === binding);
+    return codes(id).some((binding) => match(e, binding));
   }
+
+  const inGame = () => !!document.querySelector('.game-ui');
 
   window.addEventListener('keydown', (e) => {
     // Don't act on the keypress the settings menu is currently capturing as a new binding.
     if (window.__nswsKeyBindCapturing) return;
+    fx.ensureUi();
 
-    const fx = window.__PolyFX;
-    if (!fx) return;
+    // No preventDefault: Escape still reaches the game's own pause menu.
+    if (e.code === 'Escape' && fx.panel && fx.panel.visible) fx.panel.toggle();
 
-    if (e.code === 'Escape') {
-      if (fx.panel && fx.panel.visible) fx.panel.toggle();
-      // No preventDefault/return here — let Escape still reach the game's own pause/exit menu.
-    }
+    const id = Object.keys(BINDINGS).find((key) => hit(e, key));
+    if (!id || isTyping()) return;
+    const photoOn = !!(fx.photo && fx.photo.active);
+    const panelOpen = !!(fx.panel && fx.panel.visible);
+    // Turning something off works anywhere; turning it on needs a race or a replay on screen.
+    if (!inGame() && !(id === 'panel' && panelOpen) && !photoOn) return;
+    e.preventDefault();
+    if (e.repeat) return;
 
-    if (matches(e, getCode(BINDINGS.panel))) {
-      if (e.repeat || isTypingTarget()) return;
-      if (!fx.panel) return;
-      e.preventDefault();
-      fx.panel.toggle();
-      return;
-    }
-
-    if (matches(e, getCode(BINDINGS.photo))) {
-      if (e.repeat || isTypingTarget()) return;
-      if (!fx.photo) return;
-      e.preventDefault();
-      fx.photo.setActive(!fx.photo.active, fx.lastCamera);
-      return;
-    }
-
-    if (matches(e, getCode(BINDINGS.screenshot))) {
-      if (!fx.photo || !fx.photo.active) return;
-      e.preventDefault();
-      fx.photo.captureQueued = true;
+    if (id === 'panel') {
+      if (fx.panel) fx.panel.toggle();
+    } else if (id === 'photo') {
+      if (fx.photo) fx.photo.setActive(!photoOn, fx.lastCamera);
+    } else if (id === 'screenshot') {
+      fx.requestScreenshot();
+    } else if (id === 'toggle') {
+      fx.toggleUserFx();
+    } else if (id === 'look') {
+      fx.nextLook();
     }
   }, true);
 
-  // .timer-ui only exists while a track is loaded, so its absence covers every way of
-  // leaving one, not just Escape.
   setInterval(() => {
-    const fx = window.__PolyFX;
-    if (!fx || !fx.panel || !fx.panel.visible) return;
-    if (!document.querySelector('.timer-ui')) fx.panel.toggle();
+    if (fx.panel && fx.panel.visible && !inGame()) fx.panel.toggle();
   }, 500);
 })();
