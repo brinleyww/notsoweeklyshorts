@@ -19346,7 +19346,8 @@ uniform float polyfxGlowIntensity;`
   };
   // Ray tracing (setting): reflections traced in screen space. Each pixel's view ray is bounced off
   // the surface (its normal rebuilt from depth) and marched through the depth buffer; what it hits
-  // is mirrored back, strongest at grazing angles. Rays that leave the screen or reach the sky add nothing.
+  // is mirrored back, strongest at grazing angles and by how shiny the surface's paint is. Rays
+  // that leave the screen or reach the sky add nothing.
   var RayTraceShader = {
     uniforms: {
       tDiffuse: { value: null },
@@ -19362,6 +19363,29 @@ uniform float polyfxGlowIntensity;`
     fragmentShader: `
     varying vec2 vUv; uniform sampler2D tDiffuse, tDepth; uniform mat4 proj, projInv, camWorld; uniform vec2 texel; uniform float strength, time;
     float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+    // How shiny a surface is, 0 to 1. This pass only sees the finished picture, not which block a
+    // pixel belongs to, so it goes by the block's paint: water mirrors most, then ice and white
+    // paint, tarmac and metal greys, bright plastic (kerbs, signs); wood, sand, dirt and grass
+    // stay almost matt. Light changes a paint's brightness but not its hue, so hue decides.
+    float gloss(vec3 c){
+      float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+      if (mx < 1e-3) return 0.5;
+      vec3 n = c / mx;
+      float sat = (mx - mn) / mx;
+      float grey = mix(0.55, 0.42, smoothstep(0.2, 0.7, mx));
+      grey = mix(grey, 0.75, smoothstep(0.85, 1.05, mx) * (1.0 - smoothstep(0.05, 0.2, sat)));
+      float cool = smoothstep(0.05, 0.3, min(n.g, n.b) - n.r);
+      float blue = smoothstep(0.1, 0.4, n.b - max(n.r, n.g));
+      float green = smoothstep(0.08, 0.3, n.g - max(n.r, n.b));
+      float warm = smoothstep(0.05, 0.3, n.r - n.b) * (1.0 - green);
+      // Warm paints: yellow sand, brown dirt and wood keep a lot of green; red plastic has little.
+      float tinted = mix(0.42, 0.08, smoothstep(0.3, 0.55, n.g));
+      tinted = mix(0.45, tinted, warm);
+      tinted = mix(tinted, 0.06, green);
+      tinted = mix(tinted, 0.6, blue);
+      tinted = mix(tinted, 1.0, cool);
+      return mix(grey, tinted, smoothstep(0.12, 0.4, sat));
+    }
     vec3 viewAt(vec2 uv){
       float d = texture2D(tDepth, uv).x;
       vec4 v = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
@@ -19382,7 +19406,8 @@ uniform float polyfxGlowIntensity;`
       // at grazing angles turned every road and the sea into chrome.
       float up = smoothstep(0.55, 0.9, (mat3(camWorld) * n).y);
       float fres = pow(1.0 - max(dot(-v, n), 0.0), 5.0);
-      float amount = (0.02 + 0.43 * fres) * up * strength;
+      float shine = gloss(base.rgb);
+      float amount = (0.02 + 0.43 * fres) * up * strength * shine * 2.0;
       if (amount < 0.004) return;
       vec3 dir = reflect(v, n);
       float dist = -p.z;
@@ -19427,10 +19452,10 @@ uniform float polyfxGlowIntensity;`
       vec2 e = smoothstep(vec2(0.0), vec2(0.08), hitUv) * (1.0 - smoothstep(vec2(0.92), vec2(1.0), hitUv));
       // Things reflect where they are near the surface, and soften with distance.
       float fade = e.x * e.y * (1.0 - smoothstep(60.0, 220.0, dist)) * (1.0 - smoothstep(6.0, 45.0, gone));
-      vec2 soft = texel * (1.0 + gone * 0.4);
+      vec2 soft = texel * (1.0 + gone * 0.4) * (1.0 + (1.0 - shine) * 3.0);
       vec3 refl = (texture2D(tDiffuse, hitUv).rgb * 2.0 + texture2D(tDiffuse, hitUv + soft).rgb + texture2D(tDiffuse, hitUv - soft).rgb
         + texture2D(tDiffuse, hitUv + soft * vec2(1.0, -1.0)).rgb + texture2D(tDiffuse, hitUv + soft * vec2(-1.0, 1.0)).rgb) / 6.0;
-      gl_FragColor = vec4(mix(base.rgb, refl, clamp(amount * fade, 0.0, 0.5)), base.a);
+      gl_FragColor = vec4(mix(base.rgb, refl, clamp(amount * fade, 0.0, 0.6)), base.a);
     }`
   };
   // Player effects (once the separate "Visual FX" popup): lens, colour, film and style effects on the

@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.53",
+        "changes": [
+            "Ray tracing: surfaces reflect by what they are. Water most, then ice, tarmac and plastic. Grass, sand, dirt and wood barely reflect"
+        ]
+    },
+    {
         "version": "v13.52",
         "changes": [
             "Ray tracing is a light sheen now, not a mirror. Only roads, water and other flat ground reflect",
