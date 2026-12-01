@@ -60977,6 +60977,16 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         // Water parts come with groups ([first vertex, count, material]) for tm_water.js's see-through material.
                         const q = BufferGeometryUtils.mergeVertices(a)
                           , water = g && self.TM.water && self.__nswsTMThree ? self.TM.water.material(self.__nswsTMThree) : null;
+                        // Lit water joins the shadow cascades like every block material: left out, it took the sun once per
+                        // cascade (five times over on Ultra shadows) and came out white. tm_water.js hands over the
+                        // material of its joined Low water the same way (onLit).
+                        const lit = m => {
+                            const r = this.__tmRenderer;
+                            m && m.isMeshStandardMaterial && r && m.__nswsLit !== r && (m.__nswsLit = r,
+                            r.addMaterial(m))
+                        };
+                        self.TM.water && (self.TM.water.onLit = lit);
+                        lit(water);
                         if (water)
                             for (const [s, c, k] of g)
                                 q.addGroup(s, c, k);

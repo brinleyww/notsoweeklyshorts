@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.46",
+        "changes": [
+            "Better Editor water is no longer burnt out to white with streaks: it was lit by the sun once per shadow level, five times over on the Ultra preset"
+        ]
+    },
+    {
         "version": "v13.45",
         "changes": [
             "Always cinematic setting: the cinematic Watch look while you drive, on the Ultra preset. Off by default, under PolyFX in Settings"
