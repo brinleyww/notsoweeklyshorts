@@ -1,5 +1,13 @@
 [
     {
+        "version": "v13.57",
+        "changes": [
+            "Ultra runs about a third faster on 4K and other large screens",
+            "Prism effects no longer draw more pixels than the screen has when Windows scaling is above 100%",
+            "Ultra shadows far from the car use smaller shadow maps and are a little softer"
+        ]
+    },
+    {
         "version": "v13.56",
         "changes": [
             "On iPhone with Clouds off (Low End Device), the sky, hills and tree trunks no longer turn black"

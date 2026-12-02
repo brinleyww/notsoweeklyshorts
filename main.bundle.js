@@ -5786,6 +5786,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     this.lightNear = e.lightNear || 1,
                     this.lightFar = e.lightFar || 2e3,
                     this.lightMargin = e.lightMargin || 200,
+                    this.staggerFrom = 1 / 0,
                     this.customSplitsCallback = e.customSplitsCallback,
                     this.fade = !1,
                     this.mainFrustum = new FrustumBounds({
@@ -5885,11 +5886,12 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , t = this.frustums;
                     g.lookAt(new THREE.Vector3, this.lightDirection, A),
                     m.copy(g).invert();
+                    this.frame = (this.frame | 0) + 1;
                     for (let n = 0; n < t.length; n++) {
                         const i = this.lights[n]
                           , r = i.shadow.camera
-                          , a = (r.right - r.left) / this.shadowMapSize
-                          , s = (r.top - r.bottom) / this.shadowMapSize;
+                          , a = (r.right - r.left) / i.shadow.mapSize.width
+                          , s = (r.top - r.bottom) / i.shadow.mapSize.height;
                         c.multiplyMatrices(m, e.matrixWorld),
                         t[n].toSpace(c, h);
                         const o = h.vertices.near
@@ -5902,7 +5904,21 @@ window.__nswsAutoGhostNote = function(trackId) {
                         d.z = u.max.z + this.lightMargin,
                         d.x = Math.floor(d.x / a) * a,
                         d.y = Math.floor(d.y / s) * s,
-                        d.applyMatrix4(g),
+                        d.applyMatrix4(g);
+                        // The far cascades take turns: each is drawn every other frame and its light stays where the map
+                        // was drawn in between. A camera cut, a resize or a moved sun redraws it at once.
+                        if (n >= this.staggerFrom) {
+                            const w = r.right - r.left
+                              , at = i.drawnAt ??= { pos: new THREE.Vector3, dir: new THREE.Vector3, w: -1 }
+                              , stale = at.w !== w || !at.dir.equals(this.lightDirection) || at.pos.distanceToSquared(d) > (.005 * w) ** 2;
+                            i.shadow.autoUpdate = !1;
+                            if (!stale && (this.frame + n) % 2)
+                                continue;
+                            i.shadow.needsUpdate = !0,
+                            at.pos.copy(d),
+                            at.dir.copy(this.lightDirection),
+                            at.w = w
+                        }
                         i.position.copy(d),
                         i.target.position.copy(d),
                         i.target.position.x += this.lightDirection.x,
@@ -6331,12 +6347,19 @@ window.__nswsAutoGhostNote = function(trackId) {
                     lightIntensity: 4.7,
                     camera: i.get(this, M, "f")
                 });
-                s.fade = !0,
+                s.fade = !0;
+                // Ultra's cost is shadow map pixels (five 8192 maps = 335M a frame, 2.7 GB). Past 40 units a 4096 map is
+                // still about a texel per screen pixel, and the two farthest cascades are drawn on alternate frames.
+                if (5 == e) {
+                    for (let n = 2; n < 5; n++)
+                        s.lights[n].shadow.mapSize.set(t / 2, t / 2);
+                    s.staggerFrom = 3
+                }
                 5 == e ? (s.lights[0].shadow.normalBias = .025,
                 s.lights[1].shadow.normalBias = .04,
-                s.lights[2].shadow.normalBias = .11,
-                s.lights[3].shadow.normalBias = .32,
-                s.lights[4].shadow.normalBias = 1.25) : 4 == e ? (s.lights[0].shadow.normalBias = .041,
+                s.lights[2].shadow.normalBias = .22,
+                s.lights[3].shadow.normalBias = .64,
+                s.lights[4].shadow.normalBias = 2.5) : 4 == e ? (s.lights[0].shadow.normalBias = .041,
                 s.lights[1].shadow.normalBias = .13,
                 s.lights[2].shadow.normalBias = .48,
                 s.lights[3].shadow.normalBias = 1.25) : (s.lights[0].shadow.normalBias = .08,

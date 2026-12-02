@@ -19977,6 +19977,7 @@ uniform float polyfxGlowIntensity;`
       }, "image/png");
     }
   };
+  var AO_FULL_RES_MAX_PIXELS = 5e6;
   var PolyFX = class {
     constructor() {
       this.renderer = null;
@@ -20239,7 +20240,10 @@ uniform float polyfxGlowIntensity;`
         const photoChanged = photoActive !== this.photoWasActive;
         const colorCorrect = this.colorCorrect || !!this.cinematic?.correct;
         const look = !!this.cinematic && preset === PRESET.PHOTO_REAL && !photoActive;
-        if (presetChanged || photoChanged || guardLevel !== this._lastAppliedGuardLevel || colorCorrect !== this._appliedColorCorrect || look !== !!this._appliedLook) {
+        renderer.getDrawingBufferSize(this.tmpSize);
+        const bigScreen = !photoActive && this.tmpSize.x * this.tmpSize.y > AO_FULL_RES_MAX_PIXELS;
+        if (presetChanged || photoChanged || guardLevel !== this._lastAppliedGuardLevel || colorCorrect !== this._appliedColorCorrect || look !== !!this._appliedLook || bigScreen !== this._bigScreen) {
+          this._bigScreen = bigScreen;
           const applied = colorCorrect ? correctedCfg(cfg) : cfg;
           this._apply(look ? renderLookCfg(applied) : applied, renderer, scene, camera, guardLevel);
           this._appliedColorCorrect = colorCorrect;
@@ -20587,8 +20591,11 @@ uniform float polyfxGlowIntensity;`
       this.aoAvailable = !!cfg.ao;
       if (cfg.ao) {
         const { auto, ...ao } = cfg.ao;
-        Object.assign(this.n8ao.configuration, ao);
+        Object.assign(this.n8ao.configuration, { denoiseIterations: 2 }, ao);
         if (guardLevel >= 1) this.n8ao.configuration.halfRes = true;
+        // Past ~1440p full-size AO is the biggest pass of the frame (6 ms of 23 at 4K on a 3090). At half size
+        // with more samples and a wider, third denoise it looks the same and costs next to nothing.
+        else if (this._bigScreen && !ao.halfRes) Object.assign(this.n8ao.configuration, { halfRes: true, aoSamples: Math.ceil(ao.aoSamples * 4 / 3), denoiseSamples: 16, denoiseIterations: 3, denoiseRadius: 20 });
         if (this.n8ao.configuration.color && this.n8ao.configuration.color.set) this.n8ao.configuration.color.set(0);
       }
       this._updateAO();
@@ -20915,6 +20922,10 @@ uniform float polyfxGlowIntensity;`
     }
     _resize() {
       const w = Math.max(1, this.size.x), h = Math.max(1, this.size.y);
+      // w and h are real pixels already. The composer keeps the renderer's pixel ratio and would multiply
+      // by it again: at 150% screen scaling every pass then drew 2.25x the pixels and the frame was
+      // scaled up and back down.
+      this.composer.setPixelRatio(1);
       this.composer.setSize(w, h);
       this.n8ao.setSize(w, h);
       this.bloom.setSize(w, h);
