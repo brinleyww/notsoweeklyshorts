@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.56",
+        "changes": [
+            "On iPhone with Clouds off (Low End Device), the sky, hills and tree trunks no longer turn black"
+        ]
+    },
+    {
         "version": "v13.55",
         "changes": [
             "New FPS cap setting in Graphics: Off, 30, 60, 120, 144, 240 or a custom number from 10 to 1000"
