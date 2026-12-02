@@ -9730,7 +9730,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.GreenTimerPosition = 53] = "GreenTimerPosition",
                 e[e.GreenTimerTitle = 54] = "GreenTimerTitle",
                 e[e.GreenTimerSegments = 55] = "GreenTimerSegments",
-                e[e.AlwaysCinematic = 56] = "AlwaysCinematic"
+                e[e.AlwaysCinematic = 56] = "AlwaysCinematic",
+                e[e.FpsCap = 57] = "FpsCap",
+                e[e.FpsCapCustom = 58] = "FpsCapCustom"
             }(i || (i = {}));
             const r = i
         }
@@ -54222,6 +54224,71 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 describe()
             }
             )(),
+            ( () => {
+                const pending = C.get(this, Ps, "f")
+                  , settings = C.get(this, bs, "f")
+                  , current = key => pending.get(key) ?? settings.getSetting(key);
+                let customRow = null;
+                const showCustom = () => null != customRow && (customRow.style.display = "custom" == current(R.A.FpsCap) ? "" : "none");
+                C.get(this, ms, "m", Gs).call(this, "FPS cap", [{
+                    title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
+                    value: "off"
+                }, ...["30", "60", "120", "144", "240"].map(v => ({
+                    title: v,
+                    value: v
+                })), {
+                    title: "Custom",
+                    value: "custom"
+                }], R.A.FpsCap, showCustom);
+                settingChoices.set(R.A.FpsCapCustom, { min: 10, max: 1e3 });
+                customRow = document.createElement("div");
+                customRow.className = "setting";
+                const label = document.createElement("p");
+                label.textContent = "Custom FPS cap (10-1000)";
+                customRow.appendChild(label);
+                const wrapper = document.createElement("div");
+                wrapper.className = "button-wrapper";
+                const input = document.createElement("input");
+                input.type = "text",
+                input.inputMode = "numeric",
+                input.maxLength = 4,
+                input.style.width = "110px",
+                input.style.fontSize = "32px",
+                input.style.fontWeight = "normal",
+                input.value = current(R.A.FpsCapCustom);
+                // Typing "144" passes through "1" and "14", so only values already in range apply while typing.
+                const apply = clamp => {
+                    let n = Math.round(parseFloat(input.value));
+                    if (!Number.isFinite(n))
+                        return;
+                    if (clamp)
+                        n = Math.min(Math.max(n, 10), 1e3);
+                    else if (n < 10 || n > 1e3)
+                        return;
+                    pending.set(R.A.FpsCapCustom, n.toString()),
+                    settings.updateSettings(Array.from(pending))
+                };
+                input.addEventListener("input", ( () => {
+                    input.value = input.value.replace(/[^0-9]/g, ""),
+                    apply(!1)
+                }
+                )),
+                input.addEventListener("change", ( () => {
+                    apply(!0),
+                    input.value = current(R.A.FpsCapCustom)
+                }
+                )),
+                input.addEventListener("keydown", (e => {
+                    "Escape" != e.code && e.stopPropagation(),
+                    "Enter" != e.code && "NumpadEnter" != e.code || input.blur()
+                }
+                )),
+                wrapper.appendChild(input),
+                customRow.appendChild(wrapper),
+                C.get(this, ks, "f").appendChild(customRow),
+                showCustom()
+            }
+            )(),
             C.get(this, ms, "m", Gs).call(this, gs.getFromLanguage(C.get(this, Cs, "f"), "Anti-aliasing (requires restart)"), [{
                 title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
                 value: "false"
@@ -62997,7 +63064,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsWaterQuality = () => this.getSetting(R.A.WaterQuality);
             }
             defaultSettings() {
-                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"]])
+                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"]])
             }
             defaultKeyBindings() {
                 return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]]])
@@ -63034,7 +63101,11 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 this.__nswsTufts = tufts;
                 const water = this.getSetting(R.A.WaterQuality);
                 null != this.__nswsWater && water !== this.__nswsWater && window.__nswsTMRebuildMeshes?.(id => self.TM?.hasWater?.(id));
-                this.__nswsWater = water
+                this.__nswsWater = water;
+                // 0 = no cap.
+                const cap = this.getSetting(R.A.FpsCap)
+                  , fps = parseFloat("custom" == cap ? this.getSetting(R.A.FpsCapCustom) : cap);
+                this.__nswsFpsCap = Number.isFinite(fps) ? Math.min(Math.max(fps, 10), 1e3) : 0
             }
             saveSettings() {
                 C.get(this, _u, "f").saveSettings(C.get(this, Cu, "f"))
@@ -65495,7 +65566,21 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsTutorial?.firstLaunch(__nswsStartFirstTrack) || __nswsStartFirstTrack();
             } : null;
             window.__nswsDebug?.attach(h);
+            // FPS cap: animation frames are skipped until the next one is due (to the nearest screen refresh), and the
+            // drawn frame's delta covers the skipped ones. A cap at or above the screen's own rate draws every frame.
+            let capDue = 0
+              , capLast = 0
+              , refresh = 1e3 / 60;
             h.setAnimationLoop((function(e) {
+                const step = e - capLast;
+                capLast = e,
+                step > 0 && step < 100 && (refresh += .1 * (step - refresh));
+                const cap = r.__nswsFpsCap;
+                if (cap > 0 && 1e3 / cap > 1.05 * refresh) {
+                    if (e < capDue - refresh / 2)
+                        return;
+                    capDue = e - capDue > 1e3 / cap ? e + 1e3 / cap : capDue + 1e3 / cap
+                }
                 const t = Math.max(e - J, 0) / 1e3;
                 J = e;
                 const debug = window.__nswsDebug;
