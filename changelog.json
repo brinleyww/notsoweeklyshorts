@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.58",
+        "changes": [
+            "Ultra shadows far from the car are sharp again, the same as before v13.57"
+        ]
+    },
+    {
         "version": "v13.57",
         "changes": [
             "Ultra runs about a third faster on 4K and other large screens",
