@@ -43241,6 +43241,20 @@ window.__nswsAutoGhostNote = function(trackId) {
                     row.append(title, value),
                     C.get(this, Ye, "f").appendChild(row)
                 }
+                for (const [name, ref] of cup?.practice ? [[t.get("Personal best"), cup.practice.pb], ["Practice best", cup.practice.best]] : []) {
+                    if (null == ref)
+                        continue;
+                    const e = r.difference(ref)
+                      , row = document.createElement("div")
+                      , title = document.createElement("p")
+                      , value = document.createElement("p");
+                    title.className = "title",
+                    title.textContent = name,
+                    value.textContent = Ve.A.formatTimeString(e, !0),
+                    row.className = e.isNegative() ? "difference" : "difference red",
+                    row.append(title, value),
+                    C.get(this, Ye, "f").appendChild(row)
+                }
                 const b = performance.now();
                 l.then((e => {
                     if (null != e) {
@@ -46162,7 +46176,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             __nswsPractice ? window.__nswsTutorial?.newCar(s, C.get(this, ea, "f")?.element) : window.__nswsTraffic?.event("attempts", __nswsTrackId);
             // Only solo runs count: test drives have records off, and multiplayer has a session.
             window.__nswsGrind?.newCar(s, __nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
-            window.__nswsRecordsPanel?.newCar(__nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
+            window.__nswsRecordsPanel?.newCar(__nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f") && !__nswsPractice);
             window.__nswsPracticeMode?.newCar(s, C.get(this, Xr, "f"), C.get(this, Yr, "f"), __nswsPractice, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
             // Bolts pay for this car's race clock (mod/nsws_crates.js); test drives have records off and earn nothing.
             window.__nswsCrates?.newCar(s, C.get(this, jr, "f"));
@@ -46346,9 +46360,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         banner: saved || null != roundBest && t.lessThan(roundBest),
                         allTime: cupCollisionCups.has(this) ? null : cupPrevPB
                     }), "f")
-                } else if (null == C.get(this, Sa, "f"))
-                    C.set(this, oa, new TimeAnnouncerUI(C.get(this, ea, "f").element,C.get(this, Ur, "f"),C.get(this, Nr, "f"),C.get(this, Xr, "f").name,t,s?.time ?? null,"personal-best",l,a), "f");
-                else
+                } else if (null == C.get(this, Sa, "f")) {
+                    // A practice run (not a tutorial lesson) saves nothing: no banner, just how it compares.
+                    const prac = __nswsPractice ? window.__nswsPracticeMode?.finish?.(C.get(this, Yr, "f").getId(), t) : null;
+                    prac ? (C.set(this, oa, new TimeAnnouncerUI(C.get(this, ea, "f").element,C.get(this, Ur, "f"),C.get(this, Nr, "f"),C.get(this, Xr, "f").name,t,null,"practice",null,Promise.resolve(null),{
+                        banner: !1,
+                        practice: {
+                            pb: C.get(this, Br, "f").getRecordTime(C.get(this, Dr, "f").profileSlot, C.get(this, Yr, "f").getId()),
+                            best: prac.best
+                        }
+                    }), "f"),
+                    prac.panel?.([...C.get(this, ea, "f").element.querySelectorAll(".time-announcer-ui")].pop())) : C.set(this, oa, new TimeAnnouncerUI(C.get(this, ea, "f").element,C.get(this, Ur, "f"),C.get(this, Nr, "f"),C.get(this, Xr, "f").name,t,s?.time ?? null,"personal-best",l,a), "f")
+                } else
                     switch (C.get(this, Sa, "f").gameMode) {
                     case Yt.Casual:
                         C.set(this, oa, new TimeAnnouncerUI(C.get(this, ea, "f").element,C.get(this, Ur, "f"),C.get(this, Nr, "f"),C.get(this, Xr, "f").name,t,s?.time ?? null,"personal-best",l,Promise.resolve(null)), "f");
@@ -65280,6 +65303,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             // A tutorial race: nothing is saved, uploaded or counted.
             window.__nswsPractice = (meta, data, onExit, ghosts) => !!data?.hasStartingPoint?.() && (W(meta, data, "practice", ghosts ?? [], null, onExit),
             !0);
+            let lastSolo = null;
+            window.__nswsPlayRegular = trackId => null != lastSolo && lastSolo.n.getId() === trackId && (W(lastSolo.t, lastSolo.n, lastSolo.i, lastSolo.a, null, lastSolo.onExit),
+            !0);
             // Replays runs of a parsed track, then calls done. tmBase gives them a simulation of their own that loads
             // Better Editor's blocks from there: an older commit, for runs driven on older physics.
             let ownSim = null;
@@ -65618,6 +65644,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
             }
               , W = (t, n, i, a, c, onExit=null) => {
+                null == c && "practice" != i && (lastSolo = { t, n, i, a, onExit });
                 const ghostsLater = null == c ? window.__nswsGhostsLater : null;
                 window.__nswsGhostsLater = null;
                 // A launch card already had the car built for this track.

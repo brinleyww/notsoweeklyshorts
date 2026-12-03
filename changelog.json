@@ -1,5 +1,17 @@
 [
     {
+        "version": "v13.65",
+        "changes": [
+            "Savestates now show the race time they were placed at, next to their speed",
+            "Drops always go at the speed you had when you placed the savestate",
+            "Keys you hold during Get ready are already down when it ends",
+            "Dropping in after a checkpoint now respawns you at the right checkpoint",
+            "Finishing a practice run shows your time against your personal best and your best practice run this session",
+            "Practice finishes have a Play regular button in place of Share PB",
+            "Practice runs no longer show the new PB banner or the records panel, since nothing is saved"
+        ]
+    },
+    {
         "version": "v13.64",
         "changes": [
             "Practice now has savestates: press K as often as you like to place one, shown as a green diamond on the track",

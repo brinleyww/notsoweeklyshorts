@@ -4,7 +4,6 @@
 // it. Savestates show as green diamonds on the track.
 (function () {
     const TICK_MS = 250;
-    const MAX_KMH = 1000;
     const MAX_SAVES = 50;
     const MARK_HEIGHT = 2.2;
     const FADE_FROM = 6, FADE_OVER = 14;
@@ -18,8 +17,6 @@
 #nsws-prac .sub{font-size:.78em;color:rgba(255,255,255,.7);margin-top:-.25em;}
 #nsws-prac .row{display:flex;align-items:center;gap:.45em;}
 #nsws-prac .row>span{flex:1;color:#b3c1ff;}
-#nsws-prac input{width:4.2em;padding:.15em .3em;border:0;background:rgba(0,0,0,.35);color:#fff;font:inherit;font-style:normal;text-align:right;}
-#nsws-prac input:disabled{opacity:.4;}
 #nsws-prac button{display:flex;align-items:center;gap:.5em;padding:.3em .55em;border:0;background:rgba(255,255,255,.14);color:#fff;font:inherit;cursor:pointer;text-align:left;}
 #nsws-prac button:hover{background:rgba(255,255,255,.26);}
 #nsws-prac kbd{display:inline-block;min-width:1.2em;padding:0 .25em;background:rgba(0,0,0,.4);font-family:inherit;font-style:normal;text-align:center;}
@@ -30,11 +27,17 @@
 #nsws-prac .save.sel{background:rgba(72,214,110,.35);}
 #nsws-prac .save::before{content:"";width:.5em;height:.5em;background:#48d66e;transform:rotate(45deg);opacity:.55;}
 #nsws-prac .save.sel::before{opacity:1;}
-#nsws-prac .save>b{flex:1;font-weight:normal;}
+#nsws-prac .save>b{min-width:1.2em;font-weight:normal;color:#b3c1ff;}
+#nsws-prac .save>.t{flex:1;font-variant-numeric:tabular-nums;}
 #nsws-prac .save>i{color:rgba(255,255,255,.7);}
 #nsws-prac .msg{font-size:.8em;color:#ffd54a;min-height:1em;}
 #nsws-prac-ready{position:fixed;left:50%;top:30%;transform:translateX(-50%);z-index:6;padding:.35em 1.4em .45em;background:rgba(33,43,88,.86);color:#fff;font-family:ForcedSquare,Arial,sans-serif;font-size:calc(26px * var(--ui-scale-factor,1));font-style:italic;pointer-events:none;text-align:center;}
 #nsws-prac-ready:not(.show){display:none;}
+.time-announcer-ui>.nsws-share-row.nsws-prac-again{display:flex;justify-content:center;margin-top:18px;opacity:0;transition:opacity .4s ease-in-out;pointer-events:none;}
+.time-announcer-ui>.nsws-share-row.nsws-prac-again.show{opacity:1;}
+.time-announcer-ui>.nsws-share-row.nsws-prac-again.show>.button{pointer-events:auto;}
+.time-announcer-ui>.nsws-share-row.nsws-prac-again>.button{margin:0;padding:6px 22px;font-size:26px;}
+.nsws-prac-again>.button>img{width:22px;height:22px;margin-right:4px;vertical-align:-3px;pointer-events:none;}
 #nsws-prac-ready>i{display:block;height:4px;margin-top:.3em;background:#48d66e;transform-origin:left;}
 #nsws-prac-ready.show>i{animation:nsws-prac-ready var(--hold) linear forwards;}
 @keyframes nsws-prac-ready{to{transform:scaleX(0);}}
@@ -49,7 +52,9 @@
     let live = null;
     // Savestates by track id: { list: [{ pose, kmh, cam }], sel }. pose is the car body's (from the sim), cam its look.
     const saves = new Map();
-    let panel = null, listEl = null, speedInput = null, msg = null, msgTimer = 0, listKey = "";
+    // Best practice finish this session, by track id.
+    const best = new Map();
+    let panel = null, listEl = null, msg = null, msgTimer = 0, listKey = "";
     // "Get ready" while a dropped car waits, and when the wait ends.
     let readyEl = null, holdUntil = 0, readyTimer = 0;
     // The diamonds: a group in the race's scene, rebuilt when the list changes.
@@ -97,39 +102,20 @@
         panel = el("div");
         panel.id = "nsws-prac";
         listEl = el("div", "list");
-        const speedRow = el("div", "row");
-        speedInput = el("input");
-        speedInput.type = "number";
-        speedInput.min = "0";
-        speedInput.max = String(MAX_KMH);
-        speedInput.step = "1";
-        speedInput.value = "0";
-        // Keys typed here are the box's, not the car's.
-        for (const type of ["keydown", "keyup", "keypress"])
-            speedInput.addEventListener(type, (e) => {
-                if (e.key === "Escape") return;
-                e.stopPropagation();
-                if (type === "keydown" && e.key === "Enter") speedInput.blur();
-            });
-        speedInput.addEventListener("change", () => {
-            const save = selected();
-            if (save) save.kmh = speedKmh();
-            listKey = "";
-            paint(true);
-        });
-        speedRow.append(el("span", null, "Drop speed"), speedInput, el("small", null, "km/h"));
         msg = el("div", "msg");
         const keys = el("div", "row");
         const del = keyButton("U", "Delete", remove);
         keys.append(keyButton("K", "Save", place), del);
-        panel.append(el("h3", null, "Practice"), el("div", "sub", "Times aren't saved"), keys, listEl, speedRow,
+        panel.append(el("h3", null, "Practice"), el("div", "sub", "Times aren't saved"), keys, listEl,
             keyButton("J", "Drop in", drop), msg);
         document.body.append(panel);
     }
 
-    function speedKmh() {
-        const v = Math.round(Number(speedInput?.value));
-        return Number.isFinite(v) ? Math.max(0, Math.min(MAX_KMH, v)) : 0;
+    // Race time from physics frames (milliseconds), as the game's timer shows it.
+    function raceTime(frames) {
+        const m = Math.floor(frames / 60000);
+        const s = ((frames % 60000) / 1000).toFixed(3);
+        return m ? m + ":" + s.padStart(6, "0") : s;
     }
 
     function place() {
@@ -144,7 +130,7 @@
             let s = saves.get(r.track);
             if (!s) saves.set(r.track, s = { list: [], sel: -1 });
             if (s.list.length >= MAX_SAVES) return say("That's " + MAX_SAVES + " savestates: delete one first");
-            s.list.push({ pose: res.pose, clock: res.clock, kmh: Math.min(MAX_KMH, kmh), cam: r.car.nswsCamera?.() ?? null });
+            s.list.push({ pose: res.pose, clock: res.clock, kmh, cam: r.car.nswsCamera?.() ?? null });
             s.sel = s.list.length - 1;
             say("Savestate " + s.list.length + " placed");
             paint(true);
@@ -301,13 +287,12 @@
 
     function paintList() {
         const s = current();
-        const save = selected();
-        const key = live.track + "|" + (s ? s.sel + ":" + s.list.map((v) => v.kmh).join(",") : "");
+        const key = live.track + "|" + (s ? s.sel + ":" + s.list.length : "");
         if (key === listKey) return;
         listKey = key;
         listEl.replaceChildren(...(s?.list ?? []).map((v, i) => {
             const row = el("div", "save" + (i === s.sel ? " sel" : ""));
-            row.append(el("b", null, "Savestate " + (i + 1)), el("i", null, v.kmh + " km/h"));
+            row.append(el("b", null, String(i + 1)), el("span", "t", v.clock ? raceTime(v.clock.frames) : "-"), el("i", null, v.kmh + " km/h"));
             row.addEventListener("click", () => {
                 window.__nswsUIClick?.();
                 choose(i);
@@ -315,8 +300,6 @@
             return row;
         }));
         listEl.querySelector(".sel")?.scrollIntoView({ block: "nearest" });
-        speedInput.disabled = !save;
-        if (document.activeElement !== speedInput) speedInput.value = String(save?.kmh ?? 0);
     }
 
     function paint(force) {
@@ -353,6 +336,36 @@
         paint(true);
     }
 
+    // A practice run on this track finished: the session's best before it, and the finish panel's "Play regular" row.
+    function finish(track, time) {
+        if (!live || live.track !== track || time == null) return null;
+        const prev = best.get(track) ?? null;
+        if (prev == null || time.lessThan(prev)) best.set(track, time);
+        return {
+            best: prev,
+            panel(host) {
+                if (!host) return;
+                const row = el("div", "nsws-share-row nsws-prac-again");
+                const b = el("button", "button");
+                const img = el("img");
+                img.src = "images/play.svg";
+                img.alt = "";
+                b.append(img, " Play regular");
+                // Never take focus: Enter and Space are driving keys.
+                b.addEventListener("mousedown", (e) => e.preventDefault());
+                b.tabIndex = -1;
+                b.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    window.__nswsUIClick?.();
+                    window.__nswsPlayRegular?.(track);
+                });
+                row.appendChild(b);
+                host.appendChild(row);
+                setTimeout(() => row.classList.add("show"), 1200);
+            },
+        };
+    }
+
     setInterval(paint, TICK_MS);
-    window.__nswsPracticeMode = { newCar };
+    window.__nswsPracticeMode = { newCar, finish };
 })();

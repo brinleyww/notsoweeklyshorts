@@ -13986,8 +13986,8 @@
             // clock, "drop" puts the body there with the clock as it was, holds it still for hold frames (which the clock
             // doesn't count), then lets it go at kmh the way it was moving (straight ahead if it was still).
             // Clock: the physics' frame count at car + 172 (copies at + 668 and + 828), the next checkpoint at + 176, and at
-            // + 180 a pointer to its own 32-byte copy of the respawn transform (null before the first checkpoint). The copy
-            // is replaced at every checkpoint, so a savestate keeps its bytes, never the pointer.
+            // + 180 a pointer to its own 36-byte respawn record (position, pad, quaternion, checkpoint count; null before the
+            // first checkpoint). The record is replaced at every checkpoint, so a savestate keeps its bytes, never the pointer.
             const __PRAC_FRAMES = [172, 668, 828];
             function __practice(m) {
                 const ptr = __royaleCarPointer(m.carId)
@@ -14000,13 +14000,13 @@
                     if ("save" == m.op) {
                         pose = Array.from(F.subarray(at, at + 16)).concat(Array.from(F.subarray(R + 312 >> 2, (R + 312 >> 2) + 3)));
                         const sp = U[ptr + 180 >> 2];
-                        clock = { frames: U[ptr + 172 >> 2], next: U[ptr + 176 >> 2], respawn: 0 == sp ? null : Array.from(U.subarray(sp >> 2, (sp >> 2) + 8)) }
+                        clock = { frames: U[ptr + 172 >> 2], next: U[ptr + 176 >> 2], respawn: 0 == sp ? null : Array.from(U.subarray(sp >> 2, (sp >> 2) + 9)) }
                     } else if ("drop" == m.op && Array.isArray(m.pose) && 19 == m.pose.length && m.pose.every(Number.isFinite)) {
                         const v = Math.max(0, Math.min(2e3, +m.kmh || 0)) / 3.6
                           , moved = __len(m.pose.slice(16))
                           , fwd = moved > 1 ? __mul(m.pose.slice(16), 1 / moved) : [m.pose[2], m.pose[6], m.pose[10]]
                           , c = m.clock
-                          , okClock = null != c && Number.isInteger(c.frames) && c.frames >= 0 && Number.isInteger(c.next) && c.next >= 0 && (null == c.respawn || Array.isArray(c.respawn) && 8 == c.respawn.length && c.respawn.every(Number.isInteger))
+                          , okClock = null != c && Number.isInteger(c.frames) && c.frames >= 0 && Number.isInteger(c.next) && c.next >= 0 && (null == c.respawn || Array.isArray(c.respawn) && 9 == c.respawn.length && c.respawn.every(Number.isInteger))
                           , car = e.find((x => x.id == m.carId))
                           , hold = {
                             pose: m.pose.slice(0, 16),
@@ -14017,7 +14017,7 @@
                         if (okClock) {
                             U[ptr + 176 >> 2] = c.next;
                             let sp = U[ptr + 180 >> 2];
-                            null == c.respawn ? U[ptr + 180 >> 2] = 0 : (0 == sp && (sp = t.ccall("malloc", "number", ["number"], [32]),
+                            null == c.respawn ? U[ptr + 180 >> 2] = 0 : (0 == sp && (sp = t.ccall("malloc", "number", ["number"], [36]),
                             U[ptr + 180 >> 2] = sp),
                             0 != sp && U.set(c.respawn, sp >> 2));
                             null != car && (car.frames = c.frames)
@@ -14708,7 +14708,8 @@
                             throw new Error("Realtime simulation does not support targetSimulationFrames");
                         if (t.hasStarted && t.frames < Qa.maxFrames && !t.isPaused)
                             if (null != t.userControls) {
-                                for (; t.userControls.buffer.length > 0 && t.userControls.buffer[0].frame <= t.frames; ) {
+                                // A car held after a practice drop has its clock stopped: keys pressed meanwhile are down when it goes.
+                                for (; t.userControls.buffer.length > 0 && (t.userControls.buffer[0].frame <= t.frames || null != t.__pracHold); ) {
                                     const e = t.userControls.buffer.shift();
                                     null != e && (t.userControls.up = e.up,
                                     t.userControls.right = e.right,
