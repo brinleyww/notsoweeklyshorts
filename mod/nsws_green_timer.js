@@ -128,7 +128,9 @@
 
     function place() {
         const { margin, w, h } = room();
-        const left = Math.round(margin + state.x * w) + "px", top = Math.round(margin + state.y * h) + "px";
+        // Never dragged: under the CPS counter, which has the same corner.
+        const cps = state.x === 1 && state.y === 0 ? document.querySelector("#_nsws-cps:not(.hidden)")?.getBoundingClientRect() : null;
+        const left = Math.round(margin + state.x * w) + "px", top = Math.round(cps?.height ? cps.bottom + margin / 2 : margin + state.y * h) + "px";
         if (hud.style.left !== left) hud.style.left = left;
         if (hud.style.top !== top) hud.style.top = top;
     }

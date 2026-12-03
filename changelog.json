@@ -1,5 +1,13 @@
 [
     {
+        "version": "v13.62",
+        "changes": [
+            "Grinding stats, records and chat fade while you drive and come back when you slow down. Turn it off in Settings under Gameplay",
+            "Side panels shrink with the rest of the HUD on small windows",
+            "Green timer no longer covers the CPS counter"
+        ]
+    },
+    {
         "version": "v13.61",
         "changes": [
             "New records panel on the left in solo races: your PB, rank, top % and the medal times. Turn it off in Settings under Track records",

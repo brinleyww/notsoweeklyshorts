@@ -90,6 +90,7 @@
     }
 
     function place() {
+        if (window.__nswsHud) return window.__nswsHud.stack();
         const grind = document.getElementById("nsws-grind-hud");
         let top = null;
         if (grind?.classList.contains("show") && grind.dataset.position !== "right") {
