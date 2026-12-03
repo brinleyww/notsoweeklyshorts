@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.60",
+        "changes": [
+            "You can drive right away when racing opponents; their ghosts join once their replays load",
+            "Replays that fail to download are tried again",
+            "Your PB time and rank show before your replay has downloaded",
+            "Your rank in the top left updates right after every PB"
+        ]
+    },
+    {
         "version": "v13.59",
         "changes": [
             "Errors from browser extensions no longer open the crash screen"

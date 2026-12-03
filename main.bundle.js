@@ -45190,11 +45190,15 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, Hn, "f").removeChangeListener(C.get(this, $n, "f"))
             }
             setRecord(e) {
+                this.nswsShown = e,
                 null == e ? (C.get(this, qn, "f").textContent = C.get(this, jn, "f").get("No record"),
                 C.get(this, Qn, "f").textContent = "") : (C.get(this, qn, "f").textContent = Ve.A.formatTimeString(e.time),
                 C.get(this, Qn, "f").textContent = "",
-                e.position.then((e => {
-                    null != e ? (C.get(this, Qn, "f").textContent = Ke(e),
+                e.position.then((t => {
+                    // A slower answer for an older record must not overwrite the newer one's.
+                    if (this.nswsShown !== e)
+                        return;
+                    null != t ? (C.get(this, Qn, "f").textContent = Ke(t),
                     C.get(this, Qn, "f").classList.add("visible")) : (C.get(this, Qn, "f").textContent = "",
                     C.get(this, Qn, "f").classList.remove("visible"))
                 }
@@ -46174,9 +46178,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         }
                     C.set(this, Ua, {
                         time: t,
-                        position: a.then((e => e?.newPosition ?? null)),
+                        // When the upload's reply has no rank (it was queued to retry, or the server didn't send one), the
+                        // board is asked once the upload is done.
+                        position: a.then((e => e?.newPosition > 0 ? e.newPosition : window.__nswsTrackBoard?.entry(C.get(this, Yr, "f").getId()).then((e => null != e && e.time.equals(t) ? e.position : null)) ?? null)).catch(( () => null)),
                         recording: i
-                    }, "f")
+                    }, "f"),
+                    null == C.get(this, Sa, "f") && C.get(this, la, "f").setRecord(C.get(this, Ua, "f"))
                 } else
                     a = Promise.resolve(null);
                 const o = C.get(this, za, "f");
@@ -46282,6 +46289,28 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ,
         Ya = function() {
+            if (null != this.nswsGhostsNext) {
+                for (const e of C.get(this, xa, "f"))
+                    e.car?.dispose(),
+                    e.car = null,
+                    null != e.carId && (C.get(this, Rr, "f").deleteCar(e.carId),
+                    e.carId = null),
+                    e.replay = null;
+                C.set(this, xa, this.nswsGhostsNext.map((e => ({
+                    car: null,
+                    carId: null,
+                    hasEnded: !1,
+                    loadedFrames: 0,
+                    maxFrames: 0,
+                    settings: e,
+                    replay: null,
+                    checkpoints: [],
+                    finishSpeedKmh: null
+                }))), "f"),
+                this.nswsGhostsNext = null,
+                C.get(this, la, "f").setWatchButtonEnabled(C.get(this, xa, "f").length > 0 && null != C.get(this, qr, "f")),
+                C.get(this, _r, "m", es).call(this)
+            }
             if (C.get(this, Gr, "f").getSettingBoolean(R.A.GhostCarEnabled) && !ghostsTooHeavy(C.get(this, Yr, "f"), C.get(this, xa, "f").length > 0))
                 for (const e of C.get(this, xa, "f")) {
                     null != e.car && (e.car.dispose(),
@@ -47437,6 +47466,22 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 });
                 t.up = t.right = t.down = t.left = !1;
                 t.rocket = 0;
+            }
+            // Opponents whose replays arrived after the race began: they replace the ghosts now if the car hasn't
+            // moved yet, otherwise at the next restart (Ya).
+            nswsSetGhosts(e) {
+                null == C.get(this, Sa, "f") && (this.nswsGhostsNext = e,
+                C.get(this, wa, "f").hasStarted() || C.get(this, _r, "m", Ya).call(this))
+            }
+            // A PB the board has that this device doesn't (its replay isn't here yet).
+            nswsBoardRecord(e, t) {
+                const n = C.get(this, Ua, "f");
+                null != C.get(this, Sa, "f") || null != n && !e.lessThan(n.time) || (C.set(this, Ua, {
+                    time: e,
+                    position: Promise.resolve(t),
+                    recording: null
+                }, "f"),
+                C.get(this, la, "f").setRecord(C.get(this, Ua, "f")))
             }
             stopLiveInputs() {
                 if (!this.nswsLiveInputs) return;
@@ -56141,10 +56186,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 ),( (e, t) => {
                     // Read again: the owner hiding this player's run can have changed it since the panel opened.
                     const __nswsPb = r.getRecord(i.profileSlot, h);
-                    null == e || !e.reverted && null != __nswsPb && !e.time.lessOrEqual(__nswsPb.time) ? C.get(this, Uo, "m", Zo).call(this, __nswsPb?.time ?? null, null) : C.get(this, Uo, "m", Zo).call(this, e.time, {
+                    null == e || !e.reverted && null != __nswsPb && !e.time.lessOrEqual(__nswsPb.time) ? C.get(this, Uo, "m", Zo).call(this, __nswsPb?.time ?? null, null) : (C.get(this, Uo, "m", Zo).call(this, e.time, {
                         position: e.position,
                         total: t
-                    })
+                    }),
+                    // The board's PB can be faster than this device's (its replay hasn't been downloaded yet).
+                    (null == __nswsPb || e.time.lessThan(__nswsPb.time)) && window.__nswsRenderMedalBadge?.(C.get(this, Wo, "f"), h, e.time.time))
                 }
                 )), "f"),
                 C.set(this, Wo, document.createElement("div"), "f"),
@@ -57934,9 +57981,16 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     o.determinismState != Js.Ok ? a.show(e.get("Cannot load recordings due to non-determinism"), e.get("Ok"), ( () => {
                         C.set(this, Pc, new nl(C.get(this, kc, "f"),e,o,r,n,t,a,s,h,d,p,f,i,g,A,m,v,y), "f")
                     }
-                    )) : c.then((c => {
+                    )) : (() => {
+                        // The race starts once the track is ready; opponents whose replays are still downloading join it
+                        // when they arrive (window.__nswsGhostsLater, read by W), so a stalled download can't hold up Play.
+                        let ready = null;
+                        const later = c.then((c => ready = c));
+                        later.catch(( () => {}
+                        )),
                         d().then((d => {
-                            d.hasStartingPoint() ? l(s, d, u, c, null) : a.show(e.get("Track is missing starting point"), e.get("Ok"), ( () => {
+                            d.hasStartingPoint() ? (null == ready && (window.__nswsGhostsLater = later),
+                            l(s, d, u, ready ?? [], null)) : a.show(e.get("Track is missing starting point"), e.get("Ok"), ( () => {
                                 C.set(this, Pc, new nl(C.get(this, kc, "f"),e,o,r,n,t,a,s,h,d,p,f,i,g,A,m,v,y), "f")
                             }
                             ))
@@ -57951,13 +58005,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         }
                         ))
                     }
-                    )).catch(( () => {
-                        a.show(e.get("Failed to load recordings"), e.get("Ok"), ( () => {
-                            C.set(this, Pc, new nl(C.get(this, kc, "f"),e,o,r,n,t,a,s,h,d,p,f,i,g,A,m,v,y), "f")
-                        }
-                        ))
-                    }
-                    ))
+                    )()
                 }
                   , v = l => {
                     C.get(this, Pc, "f")?.dispose(),
@@ -62635,7 +62683,11 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     t.push(this.getRecordingsBatch(e.slice(n, n + 10)));
                 return Promise.all(t).then((e => e.flat()))
             }
+            // Networks that stall or cut big downloads (school filters): one more try, one replay per request.
             getRecordingsBatch(e) {
+                return this.getRecordingsBatchOnce(e).catch((t => this.determinismState != Js.Ok ? Promise.reject(t) : new Promise((t => setTimeout(t, 1e3))).then(( () => Promise.all(e.map((e => this.getRecordingsBatchOnce([e])))))).then((e => e.flat()))))
+            }
+            getRecordingsBatchOnce(e) {
                 const t = e.length && e[0] >= 8e15 ? window.__nswsApiBase + "nsws/tracks/board/recordings?ids=" + e.join(",") : window.__nswsApiBase + "" + C.get(this, ku, "f") + "recordings?version=0.6.2&ids=" + e.join(",");
                 return new Promise(( (e, n) => {
                     if (this.determinismState != Js.Ok)
@@ -65228,6 +65280,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             window.__nswsTrackBoard = {
                 page: (id, skip, amount) => x.getLeaderboard(w.getCurrentUserProfile().tokenHash, id, skip, amount, !1),
                 recordings: ids => x.getRecordings(ids),
+                entry: id => x.getLeaderboardUserEntry(w.getCurrentUserProfile().tokenHash, id, !0),
                 record: id => S.getRecord(w.profileSlot, id),
                 profile: () => w.getCurrentUserProfile(),
                 restore: async id => {
@@ -65408,6 +65461,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
             }
               , W = (t, n, i, a, c, onExit=null) => {
+                const ghostsLater = null == c ? window.__nswsGhostsLater : null;
+                window.__nswsGhostsLater = null;
                 // A launch card already had the car built for this track.
                 window.__nswsPrewarmed === n ? window.__nswsPrewarmed = null : prewarm(n);
                 o.trigger(( () => P.RN("start-game").finally(( () => {
@@ -65436,10 +65491,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                       , g = w.profileSlot
                       , k = S.getRecord(g, n.getId());
                     let _;
+                    // The board's entry also stands in for a PB whose replay never reached this device (another device, or a
+                    // download that failed), so the time and position show without waiting for the replay.
+                    const boardEntry = null != k || null == c && "practice" != i ? x.getLeaderboardUserEntry(w.getCurrentUserProfile().tokenHash, n.getId(), u).catch((e => (console.warn(e),
+                    null))) : Promise.resolve(null);
                     _ = null != k ? {
                         time: k.time,
-                        position: x.getLeaderboardUserEntry(w.getCurrentUserProfile().tokenHash, n.getId(), u).then((e => null != e && e.id == k.uploadId ? e.position : null)).catch((e => (console.warn(e),
-                        null))),
+                        position: boardEntry.then((e => null != e && e.id == k.uploadId ? e.position : null)),
                         recording: k.recording
                     } : null;
                     const pinned = simsFor(n);
@@ -65475,7 +65533,32 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             gameMode: t
                         })
                     }
-                    ))
+                    ));
+                    if (null == c) {
+                        const race = Q;
+                        boardEntry.then((e => {
+                            Q === race && null != e && (null == k || e.time.lessThan(k.time)) && race.nswsBoardRecord(e.time, e.position)
+                        }
+                        )),
+                        ghostsLater?.then((e => {
+                            Q === race && race.nswsSetGhosts(e)
+                        }
+                        ), (e => {
+                            if (console.warn(e),
+                            Q !== race)
+                                return;
+                            const r = S.getRecord(g, n.getId())
+                              , p = w.getCurrentUserProfile();
+                            race.nswsSetGhosts(null == r ? [] : [{
+                                recording: r.recording,
+                                carStyle: p.carStyle,
+                                nickname: p.nickname,
+                                time: r.time,
+                                isSelf: !0
+                            }])
+                        }
+                        ))
+                    }
                     } catch (err) {
                         // Without this, a track the game can't start leaves a race on screen with no car to drive.
                         if (null != c)
@@ -66234,12 +66317,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         if (!container || !hasMedals(trackId)) return;
         injectCSS();
         var oldSlot = container.querySelector(".nsws-medal-badge-slot");
-        if (oldSlot) oldSlot.remove();
-        var oldBadge = container.querySelector(".nsws-medal-badge");
-        if (oldBadge) oldBadge.remove();
         var slot = document.createElement("div");
         slot.className = "nsws-medal-badge-slot";
-        container.appendChild(slot);
+        if (oldSlot) oldSlot.replaceWith(slot);
+        else {
+            var oldBadge = container.querySelector(".nsws-medal-badge");
+            if (oldBadge) oldBadge.remove();
+            container.appendChild(slot);
+        }
         var showBadge = function () {
             if (!slot.isConnected) return;
             var old = slot.querySelector(".nsws-medal-badge");
