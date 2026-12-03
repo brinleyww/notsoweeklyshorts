@@ -981,7 +981,7 @@ window.__nswsAutoGhostNote = function(trackId) {
     // A clip saved on purpose; auto-clips leave the clipboard alone (one per finish would also use up the hourly link limit).
     function createClip(copyLink) {
         if (window.__nswsTutorial?.racing()) {
-            if (copyLink) showClipSavedNotification("📹 Tutorial runs can't be clipped");
+            if (copyLink) showClipSavedNotification("📹 Practice runs can't be clipped");
             return;
         }
         if (runHasClip) {
@@ -3868,6 +3868,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                             (this.__bumps ??= []).push({ carId: t.carId, hits: t.hits }),
                             this.__bumps.length > 50 && this.__bumps.shift();
                             break;
+                        case 18:
+                            this.__practiceWait?.get(t.reqId)?.(t.pose ?? null),
+                            this.__practiceWait?.delete(t.reqId);
+                            break;
                         case o.UpdateResult:
                             {
                                 const e = t.carStateBuffers;
@@ -4067,6 +4071,21 @@ window.__nswsAutoGhostNote = function(trackId) {
                         impulse: t,
                         from
                     })
+                }
+                // Practice races: the car body's pose ("save"), or the car put at one at a speed ("drop").
+                practice(e, op, pose, kmh) {
+                    const reqId = this.__practiceReq = (this.__practiceReq ?? 0) + 1;
+                    return new Promise((resolve => {
+                        (this.__practiceWait ??= new Map).set(reqId, resolve),
+                        r.get(this, h, "f").postMessage({
+                            messageType: 17,
+                            carId: e,
+                            reqId,
+                            op,
+                            pose: pose ?? null,
+                            kmh: kmh ?? 0
+                        })
+                    }))
                 }
             }
         }
@@ -6062,7 +6081,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     i.get(this, k, "f").debug.checkShaderErrors = !1,
                     i.set(this, T, new THREE.Scene, "f"),
                     i.get(this, y, "m", G).call(this),
-                    i.get(this, T, "f").add(new THREE.HemisphereLight(3891597,11714755,4.7)),
+                    i.get(this, T, "f").add(this.nswsHemi = new THREE.HemisphereLight(3891597,11714755,4.7)),
                     document.addEventListener("fullscreenchange", ( () => {
                         i.get(this, y, "m", F).call(this)
                     }
@@ -6156,7 +6175,20 @@ window.__nswsAutoGhostNote = function(trackId) {
                     for (const e of this.trackCullers)
                         e(i.get(this, M, "f"));
                     i.get(this, y, "m", N).call(this),
-                    i.get(this, y, "m", G).call(this),
+                    i.get(this, y, "m", G).call(this);
+                    // Night tracks: moonlight and night fog here, the dark sky in the sky dome. Prism's own sky takes 22:00.
+                    const night = !0 === e.night;
+                    if (night !== this.nswsNight && (this.nswsNight = night,
+                    window.__PolyFX?.setTimeOfDayOverride?.(night ? 7 : null)),
+                    night || this.nswsNightLit) {
+                        this.nswsNightLit = night;
+                        const hemi = this.nswsHemi;
+                        hemi && (hemi.color.setHex(night ? 3821440 : 3891597), hemi.groundColor.setHex(night ? 2304572 : 11714755), hemi.intensity = night ? 3.4 : 4.7);
+                        for (const l of null != i.get(this, P, "f") ? [i.get(this, P, "f")] : i.get(this, _, "f")?.lights ?? [])
+                            l.color.setHex(night ? 10334463 : 16777215), l.intensity = night ? 1.6 : 4.7;
+                        const fog = i.get(this, T, "f").fog;
+                        night && null != fog && !fog.fixedColor && (fog.color.setHex(FOG_COLORS.night), fog.fixedColor = !0)
+                    }
                     window.__PolyFX ? window.__PolyFX.render(i.get(this, k, "f"), i.get(this, T, "f"), i.get(this, M, "f"), undefined, i.get(this, I, "f")) : i.get(this, k, "f").render(i.get(this, T, "f"), i.get(this, M, "f"))
                 }
                 addMaterial(e) {
@@ -9732,7 +9764,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.GreenTimerSegments = 55] = "GreenTimerSegments",
                 e[e.AlwaysCinematic = 56] = "AlwaysCinematic",
                 e[e.FpsCap = 57] = "FpsCap",
-                e[e.FpsCapCustom = 58] = "FpsCapCustom"
+                e[e.FpsCapCustom = 58] = "FpsCapCustom",
+                e[e.RecordsPanel = 59] = "RecordsPanel"
             }(i || (i = {}));
             const r = i
         }
@@ -10255,6 +10288,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 getSpeedKmh() {
                     return l.get(this, ie, "f").speedKmh
+                }
+                nswsPractice(op, pose, kmh) {
+                    const sim = l.get(this, Z, "f")
+                      , id = l.get(this, ne, "f");
+                    return null == sim?.practice || null == id ? Promise.resolve(null) : sim.practice(id, op, pose, kmh)
                 }
                 start() {
                     null != l.get(this, ne, "f") && l.get(this, Z, "f")?.startCar(l.get(this, ne, "f"), null)
@@ -26029,6 +26067,8 @@ window.__nswsAutoGhostNote = function(trackId) {
               , TrackPartRotationAxis = n(8566).A
               , SunDirection = n(7680).A
               , TrackPartManager = n(405);
+            // Night: bit 128 of the byte of widths (Better Editor's track settings). Drawing only, and left out of the id.
+            const nightSun = (sun, widths) => (128 & widths && (sun.night = !0), sun);
             function u(e, t) {
                 let n = e;
                 if (t.length - n < 1)
@@ -26043,7 +26083,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 if (n += 1,
                 !Number.isSafeInteger(r) || r < 0 || r >= 180)
                     return null;
-                const u = new TrackDataModule.A(i,new SunDirection(r));
+                const u = new TrackDataModule.A(i,nightSun(new SunDirection(r), t[n + 12]));
                 if (t.length - n < 9)
                     return null;
                 const p = t[n] | t[n + 1] << 8 | t[n + 2] << 16 | t[n + 3] << 24;
@@ -28640,7 +28680,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                     r.set(this, _representation, representation, "f")
                 }
                 clone() {
-                    return new SunDirection(r.get(this, _representation, "f"))
+                    const c = new SunDirection(r.get(this, _representation, "f"));
+                    return !0 === this.night && (c.night = !0),
+                    c
                 }
                 toDegrees() {
                     return 2 * r.get(this, _representation, "f")
@@ -31128,7 +31170,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 } : null
             }
             ,
-            h = function() {
+            // keepNight: save and export strings keep night; the id leaves it out, so a track's board and replays don't change with it.
+            h = function(keepNight) {
                 const e = [];
                 e.push(d.get(this, _environment, "f")),
                 e.push(d.get(this, _sunDirection, "f").representation);
@@ -31160,7 +31203,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                   , g = Math.max(1, Math.min(4, Math.ceil(Math.log2(u + 1) / 8)))
                   , m = Math.max(1, Math.min(4, Math.ceil(Math.log2(p + 1) / 8)))
                   , A = Math.max(1, Math.min(4, Math.ceil(Math.log2(f + 1) / 8)));
-                e.push(255 & t, t >>> 8 & 255, t >>> 16 & 255, t >>> 24 & 255, 255 & n, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255, 255 & i, i >>> 8 & 255, i >>> 16 & 255, i >>> 24 & 255, 255 & (g | m << 2 | A << 4 | (2 == tmK ? 64 : 0)));
+                e.push(255 & t, t >>> 8 & 255, t >>> 16 & 255, t >>> 24 & 255, 255 & n, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255, 255 & i, i >>> 8 & 255, i >>> 16 & 255, i >>> 24 & 255, 255 & (g | m << 2 | A << 4 | (2 == tmK ? 64 : 0) | (keepNight && !0 === d.get(this, _sunDirection, "f").night ? 128 : 0)));
                 const tmExt = null != self.TM && this.hasExtendedParts();
                 tmExt && e.push(255 & self.TM.version, self.TM.version >>> 8 & 255);
                 for (const r of d.get(this, o, "f")) {
@@ -31198,7 +31241,11 @@ window.__nswsAutoGhostNote = function(trackId) {
             const tmCtx = () => ({
                 pako: u.Ay,
                 fromBase62: e => Base62.decode(e),
-                create: (e, t) => new TrackData(e,new (n(7680).A)(t)),
+                create: (e, t, night) => {
+                    const sun = new (n(7680).A)(t);
+                    return night && (sun.night = !0),
+                    new TrackData(e,sun)
+                },
                 environments: TrackEnvironment,
                 partIds: n(2203).A,
                 axes: n(8566).A,
@@ -31329,9 +31376,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 toSaveString() {
                     const id = this.getId()
                       , cached = trackSaveStrings.get(this);
-                    if (cached && cached.id === id)
+                    if (cached && cached.id === id && cached.night === (!0 === d.get(this, _sunDirection, "f").night))
                         return cached.value;
-                    const e = d.get(this, i, "m", h).call(this)
+                    const e = d.get(this, i, "m", h).call(this, !0)
                       , t = new u.Ay.Deflate({
                         level: 9,
                         windowBits: 9,
@@ -31348,6 +31395,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     const value = (null != self.TM && this.hasExtendedParts() ? self.TM.SAVE_PREFIX : "") + Base62.encode(r.result);
                     return trackSaveStrings.set(this, {
                         id,
+                        night: !0 === d.get(this, _sunDirection, "f").night,
                         value
                     }),
                     value
@@ -31372,7 +31420,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     s[1 + t.length] = n,
                     null != r && s.set(r, 1 + t.length + 1),
                     s.set(a, 1 + t.length + 1 + n);
-                    const o = d.get(this, i, "m", h).call(this)
+                    const o = d.get(this, i, "m", h).call(this, !0)
                       , l = new u.Ay.Deflate({
                         level: 9,
                         windowBits: 9,
@@ -41945,6 +41993,7 @@ window.__nswsAutoGhostNote = function(trackId) {
               , TrackPartRotationAxis = n(8566).A
               , SunDirection = n(7680).A
               , TrackPartManager = n(405);
+            const nightSun = (sun, widths) => (128 & widths && (sun.night = !0), sun);
             function fromByteArray(offset, data) {
                 let n = offset;
                 if (data.length - n < 1)
@@ -41959,7 +42008,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 if (n += 1,
                 !Number.isSafeInteger(r) || r < 0 || r >= 180)
                     return null;
-                const u = new TrackDataModule.A(environment,new SunDirection(r));
+                const u = new TrackDataModule.A(environment,nightSun(new SunDirection(r), data[n + 12]));
                 if (data.length - n < 9)
                     return null;
                 const p = data[n] | data[n + 1] << 8 | data[n + 2] << 16 | data[n + 3] << 24;
@@ -46073,6 +46122,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             __nswsPractice ? window.__nswsTutorial?.newCar(s, C.get(this, ea, "f")?.element) : window.__nswsTraffic?.event("attempts", __nswsTrackId);
             // Only solo runs count: test drives have records off, and multiplayer has a session.
             window.__nswsGrind?.newCar(s, __nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
+            window.__nswsRecordsPanel?.newCar(__nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
+            window.__nswsPracticeMode?.newCar(s, C.get(this, Xr, "f"), C.get(this, Yr, "f"), __nswsPractice, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
             // Bolts pay for this car's race clock (mod/nsws_crates.js); test drives have records off and earn nothing.
             window.__nswsCrates?.newCar(s, C.get(this, jr, "f"));
             window.__nswsNR?.newCar(s, C.get(this, ea, "f")?.element);
@@ -46367,6 +46418,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ,
         Za = function() {
+            // The ghost picked with the arrows beside Record (nswsSplitArrows); otherwise the fastest one.
+            if (null != this.nswsSplitGhost && C.get(this, xa, "f").includes(this.nswsSplitGhost))
+                return this.nswsSplitGhost;
             let e = null;
             for (const t of C.get(this, xa, "f"))
                 (null == e || t.settings.time.lessThan(e.settings.time) || t.settings.time.equals(e.settings.time) && t.settings.isSelf) && (e = t);
@@ -46410,7 +46464,53 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, la, "f").setRecord(C.get(this, Ua, "f"));
                 const e = C.get(this, _r, "m", Za).call(this);
                 C.get(this, sa, "f").record = e?.settings.time ?? null,
-                null == e || e.settings.isSelf ? C.get(this, sa, "f").nickname = null : C.get(this, sa, "f").nickname = e.settings.nickname
+                null == e || e.settings.isSelf ? C.get(this, sa, "f").nickname = null : C.get(this, sa, "f").nickname = e.settings.nickname,
+                this.nswsSplitArrows?.sync()
+            }
+        }
+        ;
+        // Arrows beside Record pick which ghost the splits and Difference compare with (only with two or more ghosts).
+        const splitArrows = (race, root) => {
+            const box = root.querySelector(".timer-ui > .left > .title-container");
+            if (null == box)
+                return null;
+            if (!document.getElementById("nsws-split-arrows-css")) {
+                const st = document.createElement("style");
+                st.id = "nsws-split-arrows-css",
+                st.textContent = ".nsws-split-arrow{position:absolute;z-index:2;bottom:2px;width:24px;height:24px;margin:0;padding:0;border:0;background:var(--surface-color);opacity:.85;cursor:pointer;pointer-events:auto}.timer-ui.up .nsws-split-arrow{bottom:auto;top:2px}.nsws-split-arrow:hover{opacity:1;background:var(--surface-tertiary-color)}.nsws-split-arrow::after{content:'';position:absolute;top:6px;border:6px solid transparent}.nsws-split-arrow.prev{left:-4px}.nsws-split-arrow.prev::after{left:3px;border-right:8px solid var(--text-color)}.nsws-split-arrow.next{right:-4px}.nsws-split-arrow.next::after{right:3px;border-left:8px solid var(--text-color)}.nsws-split-arrow.hidden{display:none}.nsws-split-on{padding-left:22px!important;padding-right:22px!important;box-sizing:border-box}",
+                document.head.appendChild(st)
+            }
+            const step = d => {
+                const list = C.get(race, xa, "f");
+                if (list.length < 2)
+                    return;
+                const at = list.indexOf(C.get(race, _r, "m", Za).call(race));
+                race.nswsSplitGhost = list[(at + d + list.length) % list.length],
+                C.get(race, _r, "m", es).call(race)
+            }
+              , make = (cls, d) => {
+                const b = document.createElement("button");
+                return b.className = "nsws-split-arrow " + cls,
+                b.tabIndex = -1,
+                b.title = d < 0 ? "Compare with the previous ghost" : "Compare with the next ghost",
+                b.addEventListener("mousedown", (e => e.preventDefault())),
+                b.addEventListener("click", (e => {
+                    e.stopPropagation(),
+                    step(d)
+                }
+                )),
+                box.appendChild(b),
+                b
+            }
+              , prev = make("prev", -1)
+              , next = make("next", 1);
+            return {
+                sync() {
+                    const hide = C.get(race, xa, "f").length < 2;
+                    prev.classList.toggle("hidden", hide),
+                    box.classList.toggle("nsws-split-on", !hide),
+                    next.classList.toggle("hidden", hide)
+                }
             }
         }
         ;
@@ -46943,6 +47043,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, Gr, "f").getSettingBoolean(R.A.LiveInputs) && this.startLiveInputs(),
                 this.nswsSplits = window.__nswsSplits?.create(C.get(this, ea, "f").element, C.get(this, Gr, "f").getSettingBoolean(R.A.ImperialUnitsEnabled)) ?? null,
                 C.set(this, sa, new Ve.A(C.get(this, ea, "f").element,C.get(this, Ur, "f"),C.get(this, Gr, "f")), "f"),
+                this.nswsSplitArrows = null == w ? splitArrows(this, C.get(this, ea, "f").element) : null,
                 C.set(this, la, new ti(C.get(this, ea, "f").element,C.get(this, Nr, "f"),C.get(this, Ur, "f"),C.get(this, Gr, "f"),C.get(this, Wr, "f"),C.get(this, Xr, "f"),C.get(this, Sa, "f"),( () => {
                     C.get(this, _r, "m", Va).call(this)
                 }
@@ -54019,6 +54120,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
              ["Size", R.A.GrindSize, [["Small", "small"], ["Medium", "medium"], ["Large", "large"]]]
             ].forEach(([label, setting, options]) => C.get(this, ms, "m", Gs).call(this, label, options.map(([title, value]) => ({ title, value })), setting, () => window.__nswsGrind?.paintPreview())),
             window.__nswsGrind?.mountPreview(C.get(this, ks, "f")),
+            C.get(this, ms, "m", Bs).call(this, "Track records"),
+            C.get(this, ms, "m", Gs).call(this, "In-race panel", [{ title: "Off", value: "false" }, { title: "On", value: "true" }], R.A.RecordsPanel),
             // mod/nsws_green_timer.js: a LiveSplit-style session timer on screen.
             C.get(this, ms, "m", Bs).call(this, "Green timer"),
             [["On screen", R.A.GreenTimer, [["Off", "false"], ["On", "true"]]],
@@ -61173,10 +61276,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         },
                         skyFogAmount: {
                             value: 0
+                        },
+                        night: {
+                            value: 0
                         }
                     },
                     vertexShader: "\n\t\t\t\tvarying vec3 fPos;\n\t\t\t\t\n\t\t\t\tvoid main() {\n\t\t\t\t\tvec4 modelViewPosition = modelViewMatrix * vec4(position, 1.0);\n\t\t\t\t\tgl_Position = projectionMatrix * modelViewPosition;\n\t\t\t\t\tgl_Position.z = 0.0;\n\t\t\t\t\tfPos = position;\n\t\t\t\t}\n\t\t\t",
-                    fragmentShader: "\n\t\t\t\tvarying vec3 fPos;\n\n\t\t\t\tuniform vec2 offset;\n\t\t\t\tuniform vec2 scrollA;\n\t\t\t\tuniform vec2 scrollB;\n\t\t\t\tuniform sampler2D sampler;\n\t\t\t\tuniform float cloudsOn;\n\n\t\t\t\tuniform float cloudDensity;\n\t\t\t\tuniform vec3 cloudLight;\n\n\t\t\t\tuniform vec3 sunPosition;\n\t\t\t\tuniform vec3 skyFogColor;\n\t\t\t\tuniform float skyFogBand;\n\t\t\t\tuniform float skyFogAmount;\n\n\t\t\t\tvoid main()\n\t\t\t\t{\n\t\t\t\t\t\tfloat c00 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) - scrollB.x * 0.981, fPos.z / ((fPos.y + 0.06) / 0.1) - scrollB.y * 1.041) + scrollA).r;\n\t\t\t\t\t\tfloat c10 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) + scrollB.x * 0.821, fPos.z / ((fPos.y + 0.06) / 0.1) - scrollB.y * 0.951) + scrollA).r;\n\t\t\t\t\t\tfloat c01 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) - scrollB.x * 1.043, fPos.z / ((fPos.y + 0.06) / 0.1) + scrollB.y * 0.899) + scrollA).r;\n\t\t\t\t\t\tfloat c11 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) + scrollB.x * 0.901, fPos.z / ((fPos.y + 0.06) / 0.1) + scrollB.y * 1.045) + scrollA).r;\n\t\t\t\t\t\tfloat cloud = min(1.0, max(0.0, (c00 + c10 + c01 + c11) / 4.0 - (1.0 - cloudDensity)) * 3.0);\n\n\t\t\t\t\t\tvec3 cloudColor = vec3(min(1.0, (c00 + c10 + c01 + c11) / 4.0 - (1.0 - cloudDensity)) * 4.0 + cloudDensity) * cloudLight;\n\t\t\t\t\t\tfloat cloudIntensity = cloud * min(1.0, max(0.0, fPos.y * 2.0 / 1000000.0)) * cloudsOn;\n\t\t\t\t\t\n\t\t\t\t\tvec3 horizonColor = vec3(255.0 / 255.0, 255.0 / 255.0, 255.0 / 255.0);\n\t\t\t\t\tvec3 zenithColor = vec3(5.0 / 255.0, 140.0 / 255.0, 255.0 / 255.0);\n\t\t\t\t\tfloat h = pow(clamp(fPos.y / 1000000.0, 0.01, 1.0), 0.2);\n\t\t\t\t\tvec3 skyColor = zenithColor * h + horizonColor * (1.0 - h);\n\n\t\t\t\t\tvec3 normal = normalize(-fPos);\n\t\t\t\t\tfloat sun = pow(max(0.0, max(0.0, dot(normal, sunPosition)) - 0.999), 4.0) * 60000000000.0;\n\t\t\t\t\tvec3 sunColor = vec3(20.0 * sun, 20.0 * sun, 19.0 * sun);\n\n\t\t\t\t\tgl_FragColor = vec4((skyColor * (1.0 - cloudIntensity) + cloudColor * cloudIntensity) * max(vec3(0.0), vec3(1.0) - sunColor) + sunColor, 1.0);\n\t\t\t\t\tif (skyFogAmount > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, skyFogColor, skyFogAmount * (1.0 - smoothstep(skyFogBand, 2.0 * skyFogBand, normalize(fPos).y)));\n\t\t\t\t}\n\t\t\t"
+                    fragmentShader: "\n\t\t\t\tvarying vec3 fPos;\n\n\t\t\t\tuniform vec2 offset;\n\t\t\t\tuniform vec2 scrollA;\n\t\t\t\tuniform vec2 scrollB;\n\t\t\t\tuniform sampler2D sampler;\n\t\t\t\tuniform float cloudsOn;\n\n\t\t\t\tuniform float cloudDensity;\n\t\t\t\tuniform vec3 cloudLight;\n\n\t\t\t\tuniform vec3 sunPosition;\n\t\t\t\tuniform vec3 skyFogColor;\n\t\t\t\tuniform float skyFogBand;\n\t\t\t\tuniform float skyFogAmount;\n\t\t\t\tuniform float night;\n\n\t\t\t\tvoid main()\n\t\t\t\t{\n\t\t\t\t\t\tfloat c00 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) - scrollB.x * 0.981, fPos.z / ((fPos.y + 0.06) / 0.1) - scrollB.y * 1.041) + scrollA).r;\n\t\t\t\t\t\tfloat c10 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) + scrollB.x * 0.821, fPos.z / ((fPos.y + 0.06) / 0.1) - scrollB.y * 0.951) + scrollA).r;\n\t\t\t\t\t\tfloat c01 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) - scrollB.x * 1.043, fPos.z / ((fPos.y + 0.06) / 0.1) + scrollB.y * 0.899) + scrollA).r;\n\t\t\t\t\t\tfloat c11 = texture2D(sampler, vec2(fPos.x / ((fPos.y + 0.06) / 0.1) + scrollB.x * 0.901, fPos.z / ((fPos.y + 0.06) / 0.1) + scrollB.y * 1.045) + scrollA).r;\n\t\t\t\t\t\tfloat cloud = min(1.0, max(0.0, (c00 + c10 + c01 + c11) / 4.0 - (1.0 - cloudDensity)) * 3.0);\n\n\t\t\t\t\t\tvec3 cloudColor = vec3(min(1.0, (c00 + c10 + c01 + c11) / 4.0 - (1.0 - cloudDensity)) * 4.0 + cloudDensity) * cloudLight * (1.0 - 0.82 * night);\n\t\t\t\t\t\tfloat cloudIntensity = cloud * min(1.0, max(0.0, fPos.y * 2.0 / 1000000.0)) * cloudsOn;\n\t\t\t\t\t\n\t\t\t\t\tvec3 horizonColor = mix(vec3(1.0), vec3(0.11, 0.14, 0.23), night);\n\t\t\t\t\tvec3 zenithColor = mix(vec3(5.0 / 255.0, 140.0 / 255.0, 255.0 / 255.0), vec3(0.008, 0.016, 0.05), night);\n\t\t\t\t\tfloat h = pow(clamp(fPos.y / 1000000.0, 0.01, 1.0), 0.2);\n\t\t\t\t\tvec3 skyColor = zenithColor * h + horizonColor * (1.0 - h);\n\n\t\t\t\t\tvec3 normal = normalize(-fPos);\n\t\t\t\t\tfloat sun = pow(max(0.0, max(0.0, dot(normal, sunPosition)) - 0.999), 4.0) * 60000000000.0;\n\t\t\t\t\tvec3 sunColor = mix(vec3(20.0 * sun, 20.0 * sun, 19.0 * sun), vec3(0.85, 0.9, 1.0) * min(1.0, sun * 0.5), night);\n\t\t\t\t\tvec3 dir = normalize(fPos);\n\t\t\t\t\tvec3 cell = floor(dir * 320.0);\n\t\t\t\t\tfloat star = step(0.9975, fract(sin(dot(cell, vec3(12.9898, 78.233, 45.164))) * 43758.5453)) * smoothstep(0.02, 0.2, dir.y) * night * (1.0 - cloudIntensity);\n\t\t\t\t\tskyColor += vec3(star * 0.9);\n\n\t\t\t\t\tgl_FragColor = vec4((skyColor * (1.0 - cloudIntensity) + cloudColor * cloudIntensity) * max(vec3(0.0), vec3(1.0) - sunColor) + sunColor, 1.0);\n\t\t\t\t\tif (skyFogAmount > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, skyFogColor, skyFogAmount * (1.0 - smoothstep(skyFogBand, 2.0 * skyFogBand, normalize(fPos).y)));\n\t\t\t\t}\n\t\t\t"
                 });
                 a.side = THREE.BackSide,
                 a.depthWrite = !1,
@@ -61199,6 +61305,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 u.skyFogAmount.value = fog?.skyBand > 0 ? 1 - (fog.fade ?? 0) : 0,
                 u.skyFogBand.value = fog?.skyBand ?? 0,
                 null != fog && u.skyFogColor.value.copy(fog.color),
+                u.night.value = !0 === n.night ? 1 : 0,
                 C.get(this, Td, "f").material.uniforms.sunPosition.value.copy(i.negate()),
                 C.get(this, Td, "f").position.copy(t.position),
                 C.get(this, Td, "f").updateMatrix()
@@ -63116,7 +63223,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsWaterQuality = () => this.getSetting(R.A.WaterQuality);
             }
             defaultSettings() {
-                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"]])
+                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"]])
             }
             defaultKeyBindings() {
                 return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]]])
@@ -66337,6 +66444,15 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         });
     }
     window.__nswsRenderMedalBadge = renderMedalBadge;
+    // Seconds for each medal on a week track, for mod/nsws_records.js; null without medals or an Author Time.
+    window.__nswsMedalTimes = function (trackId) {
+        if (!hasMedals(trackId)) return Promise.resolve(null);
+        return fetchBenchmarkAT(trackId).then(function (at) {
+            if (at == null || at === FETCH_FAILED) return null;
+            var cutoff = window.__nswsTrackWeek(trackId) >= 11 ? function (t) { return t; } : Math.round;
+            return { author: at, gold: cutoff(at * GOLD_MULTIPLIER), silver: cutoff(at * SILVER_MULTIPLIER), bronze: cutoff(at * BRONZE_MULTIPLIER) };
+        }, function () { return null; });
+    };
     window.__nswsMedalTier = function (trackId) {
         var record = loadStore()[trackId];
         return record ? record.tier : null;

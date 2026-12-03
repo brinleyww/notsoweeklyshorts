@@ -747,6 +747,8 @@ body.nsws-touch .nsws-tut-coach{top:300px;width:min(980px,calc(100% - 24px));}
         // The question was on screen when the tab closed, so it is asked again.
         pending: () => "open" === state.offer,
         racing: () => practising,
+        // A practice race that isn't a lesson (mod/nsws_practice.js) is about to start.
+        notLesson: () => { fresh = null; },
         newCar,
         tick,
         finish,

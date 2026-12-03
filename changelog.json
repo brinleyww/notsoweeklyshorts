@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.61",
+        "changes": [
+            "New records panel on the left in solo races: your PB, rank, top % and the medal times. Turn it off in Settings under Track records",
+            "Arrows next to the splits pick which ghost they compare against",
+            "Tracks made at night in the editor (Time of day in track settings) race under a starry sky, on the same leaderboard as the day version",
+            "New Practice button at the top of a race: press K to mark a spot, type a speed, and press J to drop back in there at that speed. Practice times aren't saved"
+        ]
+    },
+    {
         "version": "v13.60",
         "changes": [
             "You can drive right away when racing opponents; their ghosts join once their replays load",

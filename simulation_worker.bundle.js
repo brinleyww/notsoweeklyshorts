@@ -13476,6 +13476,9 @@
                 case 13:
                     __collideImpulse(s);
                     break;
+                case 17:
+                    __practice(s);
+                    break;
                 case Ki.PauseCar:
                     !function(t) {
                         const i = t.carId;
@@ -13978,6 +13981,32 @@
                 c || __collide.set(m.carId, c = { ghosts: new Map, lastHit: new Map, owed: new Map, owedAt: new Map, ownHit: new Map, gotHit: new Map, impulses: [], origin: null, spawn: 0, last: -1 });
                 c.frame = Number.isFinite(m.frame) ? m.frame : 0;
                 c.cars = Array.isArray(m.cars) ? m.cars : [];
+            }
+            // Practice races (mod/nsws_practice.js): "save" sends back the car body's transform and velocity, "drop" puts
+            // the body there moving at kmh the way it was moving (straight ahead if it was still) from the next frame.
+            function __practice(m) {
+                const ptr = __royaleCarPointer(m.carId)
+                  , R = 0 == ptr ? 0 : new Uint32Array(t.HEAPU8.buffer)[ptr + 36 >> 2];
+                let pose = null;
+                if (0 != R) {
+                    const F = t.HEAPF32
+                      , at = R + 4 >> 2;
+                    if ("save" == m.op)
+                        pose = Array.from(F.subarray(at, at + 16)).concat(Array.from(F.subarray(R + 312 >> 2, (R + 312 >> 2) + 3)));
+                    else if ("drop" == m.op && Array.isArray(m.pose) && 19 == m.pose.length && m.pose.every(Number.isFinite)) {
+                        const v = Math.max(0, Math.min(2e3, +m.kmh || 0)) / 3.6
+                          , moved = __len(m.pose.slice(16))
+                          , fwd = moved > 1 ? __mul(m.pose.slice(16), 1 / moved) : [m.pose[2], m.pose[6], m.pose[10]];
+                        for (let k = 0; k < 16; k++)
+                            F[at + k] = m.pose[k],
+                            F[(R + 68 >> 2) + k] = m.pose[k];
+                        for (let j = 0; j < 3; j++)
+                            F[(R + 312 >> 2) + j] = F[(R + 132 >> 2) + j] = fwd[j] * v,
+                            F[(R + 328 >> 2) + j] = F[(R + 148 >> 2) + j] = 0;
+                        pose = m.pose
+                    }
+                }
+                postMessage({ messageType: 18, reqId: m.reqId, pose })
             }
             function __collideImpulse(m) {
                 const c = __collide.get(m.carId);
