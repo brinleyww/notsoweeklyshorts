@@ -49,7 +49,10 @@
 
     function medalList() {
         const box = el("div", "medals");
-        const words = { author: "Match or beat the Author Time", gold: "Within 5% of it", silver: "Within 10%", bronze: "Within 20%" };
+        // From week 14 the medal times come from everyone's runs after the first day (PROXY.md "Medal times").
+        const words = window.__nswsCurrentWeek >= 14
+            ? { author: "Top 5% of players", gold: "Top 15%", silver: "Top 35%", bronze: "Top 75%" }
+            : { author: "Match or beat the Author Time", gold: "Within 5% of it", silver: "Within 10%", bronze: "Within 20%" };
         for (const [id, label] of kit.medals) box.append(el("div", "", kit.medalIcon(id), el("b", "", label), el("span", "", words[id])));
         return box;
     }
@@ -196,7 +199,9 @@
             at: onTrack,
             target: () => all(".track-info-ui .personal-best-title", ".track-info-ui .personal-best"),
             title: "Medals",
-            text: "Each week's tracks get an Author Time from one fast driver. Your best run earns:",
+            text: () => window.__nswsCurrentWeek >= 14
+                ? "On a week's first day the medal times come from one fast driver. After that they follow how everyone drives, updated once a day. Your best run earns:"
+                : "Each week's tracks get an Author Time from one fast driver. Your best run earns:",
             body: medalList
         },
         {

@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.63",
+        "changes": [
+            "From week 14, medal times on the first day still come from Cookedbyapringle. After that they follow how everyone drives: Author is the top 5% of players, Gold the top 15%, Silver the top 35% and Bronze the top 75%",
+            "Those medal times update once a day while the week is on and stay put once it ends",
+            "A medal you've earned stays yours even when the medal times get faster",
+            "Weeks 1 to 13 keep the medal times they always had"
+        ]
+    },
+    {
         "version": "v13.62",
         "changes": [
             "Grinding stats, records and chat fade while you drive and come back when you slow down. Turn it off in Settings under Gameplay",

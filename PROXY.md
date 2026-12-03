@@ -55,6 +55,47 @@ When a new week goes live in `main.bundle.js`, set `CURRENT_WEEK` in
 `proxy/wrangler.toml` to its number and deploy the Worker. Until you do, the
 previous week's times stay hidden too.
 
+The first time the Worker serves a week as `CURRENT_WEEK`, it saves that moment in
+KV (`week-start:<N>`) as the week's release, for the medal times below. Deploy
+the Worker when the week actually goes live, not days before.
+
+## Medal times
+
+Weeks 1 to 13 take their Author Time from one player's run (`BENCHMARK_NICKNAME`
+and its overrides in `main.bundle.js`), with Gold, Silver and Bronze 5%, 10% and
+20% slower. The page works those out itself. That never changes for them.
+
+From week 14 (`MEDAL_FORMULA_FROM_WEEK` in `src/worker.js` and in
+`main.bundle.js`) the Worker sets them and adds `medals` to every board read
+(`version=0.6.2`, `onlyVerified=false`): `{frames: [author, gold, silver,
+bronze]}`, or `null` when there are none yet.
+
+- **First day** (24 hours from `week-start:<N>`, and before the Worker serves
+  the week at all): the owner's run (`OWNER_USER_IDS`, Cookedbyapringle) is the
+  Author Time, with the old 5/10/20% steps (`author: true`). No owner run, no
+  medals.
+- **After that:** each medal is the time at a share of the board as players see
+  it (bans and anti-cheat hides taken out): Author top 5%, Gold top 15%, Silver
+  top 35%, Bronze top 75%. That is about 5% / 10% / 20% / 40% of players holding
+  each one, twice as many each step down, and a quarter with none. The Author
+  Time is never the record itself (rank 2 at least).
+- Retaken once a day (day N = N x 24 hours after the release) and saved in KV as
+  `medals:<week>:<trackId>` (`{frames, day, players}`). It is not retaken from a
+  board under 30 players (day 1's times stay), a board read only in part, or
+  while the anti-cheat is on its fallback verdicts (the last saved times stay).
+- Once the week ends, the last saved times are kept for good. A week that ended
+  with none saved gets them once, from its board then.
+- The page keeps the best medal a player has earned on these weeks, so a faster
+  day never takes one away.
+
+Four times on the board of a week in progress (the times at those ranks) are
+public through this, once a day. Nothing says whose they are.
+
+To test: `../medal-test/` (`upstream.mjs` fake Kodub, `runw.sh <current week>`,
+`q.mjs <week> <hex char>`, `page.mjs` in headless Chrome on CDP 9471 with
+`serve.js`). Move a week's release with `wrangler kv key put "week-start:14"
+<ms> --binding FALLBACK --local --persist-to ../state` and restart wrangler.
+
 ## Keeping times off Kodub (`TRACK_SALT`)
 
 The track ids are in `main.bundle.js`, and Kodub's API is public: anyone can

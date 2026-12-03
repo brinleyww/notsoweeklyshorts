@@ -65921,6 +65921,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
     };
 
     function seedAuthorTime(trackId, board) {
+        if (usesMedalFormula(trackId)) {
+            if (board && board.medals !== undefined) medalCache[trackId] = { value: board.medals, ts: Date.now() };
+            return;
+        }
         var target = benchmarkNicknameForTrack(trackId).trim().toLowerCase();
         var entries = board && Array.isArray(board.entries) ? board.entries : [];
         for (var i = 0; i < entries.length; i++) {
@@ -65999,27 +66003,76 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         return pending;
     }
 
-    function tierForTime(trackId, finishSeconds, at) {
-        if (at == null || finishSeconds == null) return null;
+    // From this week on the proxy sets the medal times from how everyone drives (PROXY.md "Medal times").
+    var MEDAL_FORMULA_FROM_WEEK = 14;
+    function usesMedalFormula(trackId) {
+        var wk = window.__nswsTrackWeek?.(trackId);
+        return wk != null && wk >= MEDAL_FORMULA_FROM_WEEK;
+    }
+
+    var medalCache = {};
+    var medalInflight = {};
+    function fetchFormulaMedals(trackId) {
+        var cached = medalCache[trackId];
+        if (cached && (Date.now() - cached.ts) < BENCHMARK_CACHE_TTL_MS) return Promise.resolve(cached.value);
+        if (medalInflight[trackId]) return medalInflight[trackId];
+        var url = LB_URL + "&trackId=" + encodeURIComponent(trackId) + "&skip=0&amount=1" + window.__nswsTrackQuery(trackId);
+        var pending = fetch(url).then(function (r) {
+            if (!r.ok) throw new Error("HTTP " + r.status);
+            return r.json();
+        }).then(function (data) {
+            // A proxy that doesn't send medal times yet can't say there are none.
+            if (!data || data.medals === undefined) throw new Error("no medal times in the reply");
+            medalCache[trackId] = { value: data.medals, ts: Date.now() };
+            return data.medals;
+        }).catch(function (err) {
+            console.debug("[nsws] medal times fetch FAILED for track", trackId, err && err.message);
+            return FETCH_FAILED;
+        });
+        medalInflight[trackId] = pending;
+        pending.then(function () {
+            delete medalInflight[trackId];
+        });
+        return pending;
+    }
+
+    // Seconds for each medal, null when the track has none yet, or FETCH_FAILED.
+    function fetchMedalTimes(trackId) {
+        if (usesMedalFormula(trackId)) {
+            return fetchFormulaMedals(trackId).then(function (m) {
+                if (m === FETCH_FAILED || m == null || !Array.isArray(m.frames) || m.frames.length !== 4) return m === FETCH_FAILED ? m : null;
+                return { author: m.frames[0] / 1000, gold: m.frames[1] / 1000, silver: m.frames[2] / 1000, bronze: m.frames[3] / 1000, byAuthor: !!m.author };
+            });
+        }
+        return fetchBenchmarkAT(trackId).then(function (at) {
+            if (at == null || at === FETCH_FAILED) return at;
+            // Whole-second cutoffs break on short tracks: a 4.078 AT put Gold and Silver at 4 s, under the AT.
+            // Weeks before 11 keep them so medals already earned there don't change.
+            var cutoff = window.__nswsTrackWeek(trackId) >= 11 ? function (t) { return t; } : Math.round;
+            return { author: at, gold: cutoff(at * GOLD_MULTIPLIER), silver: cutoff(at * SILVER_MULTIPLIER), bronze: cutoff(at * BRONZE_MULTIPLIER), byAuthor: true };
+        });
+    }
+
+    function tierForTime(trackId, finishSeconds, times) {
+        if (times == null || finishSeconds == null) return null;
         // The local PB and the leaderboard's time for the same run can differ by
         // rounding, and a tie with the AT must still earn the Author tier.
         var EPS = 0.001;
-        if (finishSeconds <= at + EPS) return AUTHOR_TIER;
-        // Whole-second cutoffs break on short tracks: a 4.078 AT put Gold and Silver at 4 s, under the AT.
-        // Weeks before 11 keep them so medals already earned there don't change.
-        var cutoff = window.__nswsTrackWeek(trackId) >= 11 ? function (t) { return t; } : Math.round;
-        if (finishSeconds <= cutoff(at * GOLD_MULTIPLIER)) return TIERS[0];
-        if (finishSeconds <= cutoff(at * SILVER_MULTIPLIER)) return TIERS[1];
-        if (finishSeconds <= cutoff(at * BRONZE_MULTIPLIER)) return TIERS[2];
+        if (finishSeconds <= times.author + EPS) return AUTHOR_TIER;
+        // Formula medals are other players' board times, and a run that ties one earns it too.
+        var slack = usesMedalFormula(trackId) ? EPS : 0;
+        if (finishSeconds <= times.gold + slack) return TIERS[0];
+        if (finishSeconds <= times.silver + slack) return TIERS[1];
+        if (finishSeconds <= times.bronze + slack) return TIERS[2];
         return null;
     }
 
     function determineTierAsync(trackId, finishSeconds) {
-        return fetchBenchmarkAT(trackId).then(function (at) {
-            if (at === FETCH_FAILED) {
+        return fetchMedalTimes(trackId).then(function (times) {
+            if (times === FETCH_FAILED) {
                 return { tier: null, at: null, fetchFailed: true };
             }
-            return { tier: tierForTime(trackId, finishSeconds, at), at: at, fetchFailed: false };
+            return { tier: tierForTime(trackId, finishSeconds, times), at: times ? times.author : null, fetchFailed: false };
         });
     }
 
@@ -66391,6 +66444,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 };
                 var store = loadStore();
                 var prev = store[trackId];
+                // Formula medal times move every day, but a medal once earned is kept.
+                if (prev && usesMedalFormula(trackId) && (!tier || TIER_RANK[prev.tier] > TIER_RANK[tier.id])) return false;
                 if (!tier) {
                     // A failed scan doesn't mean there is no Author Time: keep the
                     // earned record and try again next time the panel opens.
@@ -66456,10 +66511,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
     // Seconds for each medal on a week track, for mod/nsws_records.js; null without medals or an Author Time.
     window.__nswsMedalTimes = function (trackId) {
         if (!hasMedals(trackId)) return Promise.resolve(null);
-        return fetchBenchmarkAT(trackId).then(function (at) {
-            if (at == null || at === FETCH_FAILED) return null;
-            var cutoff = window.__nswsTrackWeek(trackId) >= 11 ? function (t) { return t; } : Math.round;
-            return { author: at, gold: cutoff(at * GOLD_MULTIPLIER), silver: cutoff(at * SILVER_MULTIPLIER), bronze: cutoff(at * BRONZE_MULTIPLIER) };
+        return fetchMedalTimes(trackId).then(function (times) {
+            return times == null || times === FETCH_FAILED ? null : times;
         }, function () { return null; });
     };
     window.__nswsMedalTier = function (trackId) {
