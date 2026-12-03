@@ -1,5 +1,15 @@
 [
     {
+        "version": "v13.64",
+        "changes": [
+            "Practice now has savestates: press K as often as you like to place one, shown as a green diamond on the track",
+            "Pick a savestate in the list and press J to drop back in there, with the camera exactly as it was. U deletes the picked one",
+            "Dropping in rewinds your practice timer and checkpoints to where they were at that savestate",
+            "After a drop the car waits a second so you can get ready. The wait doesn't count toward your time",
+            "Each savestate keeps its own drop speed, which you can change in the box"
+        ]
+    },
+    {
         "version": "v13.63",
         "changes": [
             "From week 14, medal times on the first day still come from Cookedbyapringle. After that they follow how everyone drives: Author is the top 5% of players, Gold the top 15%, Silver the top 35% and Bronze the top 75%",

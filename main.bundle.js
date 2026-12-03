@@ -3869,7 +3869,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             this.__bumps.length > 50 && this.__bumps.shift();
                             break;
                         case 18:
-                            this.__practiceWait?.get(t.reqId)?.(t.pose ?? null),
+                            this.__practiceWait?.get(t.reqId)?.(null == t.pose ? null : { pose: t.pose, clock: t.clock ?? null }),
                             this.__practiceWait?.delete(t.reqId);
                             break;
                         case o.UpdateResult:
@@ -4073,7 +4073,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     })
                 }
                 // Practice races: the car body's pose ("save"), or the car put at one at a speed ("drop").
-                practice(e, op, pose, kmh) {
+                practice(e, op, pose, kmh, clock, hold) {
                     const reqId = this.__practiceReq = (this.__practiceReq ?? 0) + 1;
                     return new Promise((resolve => {
                         (this.__practiceWait ??= new Map).set(reqId, resolve),
@@ -4083,7 +4083,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                             reqId,
                             op,
                             pose: pose ?? null,
-                            kmh: kmh ?? 0
+                            kmh: kmh ?? 0,
+                            clock: clock ?? null,
+                            hold: hold ?? 0
                         })
                     }))
                 }
@@ -9929,6 +9931,14 @@ window.__nswsAutoGhostNote = function(trackId) {
                     l.get(this, y, "f").updateMatrix(),
                     l.get(this, b, "f").set(t.x - s.x * o, t.y - s.y * o, t.z - s.z * o)
                 }
+                // Practice savestates: the point this camera trails from and the up it has eased to.
+                nswsState() {
+                    return { trail: l.get(this, b, "f").toArray(), up: l.get(this, w, "f").toArray() }
+                }
+                nswsSetState(e) {
+                    l.get(this, b, "f").fromArray(e.trail),
+                    l.get(this, w, "f").fromArray(e.up)
+                }
                 get camera() {
                     return l.get(this, y, "f")
                 }
@@ -10290,10 +10300,23 @@ window.__nswsAutoGhostNote = function(trackId) {
                 getSpeedKmh() {
                     return l.get(this, ie, "f").speedKmh
                 }
-                nswsPractice(op, pose, kmh) {
+                nswsPractice(op, pose, kmh, clock, hold) {
                     const sim = l.get(this, Z, "f")
                       , id = l.get(this, ne, "f");
-                    return null == sim?.practice || null == id ? Promise.resolve(null) : sim.practice(id, op, pose, kmh)
+                    if (null == sim?.practice || null == id)
+                        return Promise.resolve(null);
+                    // A run that went back in time can't be replayed: it stops recording and leaves no ghost or session best.
+                    return "drop" == op && (l.set(this, ae, !1, "f"),
+                    this.nswsSpliced = !0),
+                    sim.practice(id, op, pose, kmh, clock, hold)
+                }
+                nswsCamera() {
+                    return { at: this.getPosition().toArray(), quat: this.getQuaternion().toArray(), orbit: l.get(this, X, "f").nswsState() }
+                }
+                // A drop reaches the screen a few frames later: the camera jumps to cam on the first frame the car is at,
+                // and the skid marks (spaced by frame number, which may have gone back) start over.
+                nswsCameraOnArrival(cam, at, kmh) {
+                    this.__pracCam = { cam, at, near: 4 + (kmh ?? 0) / 3.6 * .12, until: performance.now() + 1500 }
                 }
                 start() {
                     null != l.get(this, ne, "f") && l.get(this, Z, "f")?.startCar(l.get(this, ne, "f"), null)
@@ -10519,6 +10542,22 @@ window.__nswsAutoGhostNote = function(trackId) {
                     l.set(this, ie, e, "f"),
                     self.TM?.hud?.state(this, e),
                     (e.rocket || e.rocketFx || this.__rocketFx) && window.__nswsRocketFx?.state(this, e, n, t);
+                    if (this.__pracCam) {
+                        const p = this.__pracCam
+                          , at = p.at;
+                        if (performance.now() > p.until)
+                            this.__pracCam = null;
+                        else if (Math.hypot(e.position.x - at[0], e.position.y - at[1], e.position.z - at[2]) < p.near) {
+                            this.__pracCam = null,
+                            p.cam && (l.get(this, X, "f").nswsSetState(p.cam.orbit),
+                            l.get(this, X, "f").update(0, this.getPosition(), this.getQuaternion(), e.speedKmh),
+                            l.get(this, Y, "f").update(this.getPosition(), this.getQuaternion(), e.speedKmh)),
+                            l.set(this, Ne, null, "f"),
+                            l.get(this, De, "f")?.clear();
+                            for (const m of l.get(this, Le, "f"))
+                                m.clear()
+                        }
+                    }
                     const i = .001;
                     if (t) {
                         l.set(this, Ne, null, "f"),
@@ -46160,6 +46199,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             s.addFinishCallback((e => {
                 // Read before a new PB replaces the run it is compared with.
                 const splitRef = C.get(this, _r, "m", Za).call(this);
+                // A practice run that dropped into a savestate keeps no ghost or session best (mod/nsws_practice.js).
+                const spliced = !0 === e.nswsSpliced;
                 this.nswsSplits?.finish({
                     time: e.getTime().numberOfFrames,
                     ref: splitRef?.settings.time.numberOfFrames ?? null,
@@ -46179,7 +46220,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 let a;
                 const s = C.get(this, Ua, "f")
                   , cupPrevPB = cupRoundBest.has(this) ? C.get(this, Br, "f").getRecordTime(C.get(this, Dr, "f").profileSlot, C.get(this, Yr, "f").getId()) : null;
-                if (null == C.get(this, Ua, "f") || t.lessThan(C.get(this, Ua, "f").time)) {
+                if (!spliced && (null == C.get(this, Ua, "f") || t.lessThan(C.get(this, Ua, "f").time))) {
                     if (a = (async () => {
                         if (C.get(this, jr, "f")) {
                             const e = C.get(this, Dr, "f").profileSlot

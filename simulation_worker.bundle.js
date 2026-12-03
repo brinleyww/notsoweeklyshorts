@@ -13982,31 +13982,79 @@
                 c.frame = Number.isFinite(m.frame) ? m.frame : 0;
                 c.cars = Array.isArray(m.cars) ? m.cars : [];
             }
-            // Practice races (mod/nsws_practice.js): "save" sends back the car body's transform and velocity, "drop" puts
-            // the body there moving at kmh the way it was moving (straight ahead if it was still) from the next frame.
+            // Practice races (mod/nsws_practice.js): "save" sends back the car body's transform and velocity and the race
+            // clock, "drop" puts the body there with the clock as it was, holds it still for hold frames (which the clock
+            // doesn't count), then lets it go at kmh the way it was moving (straight ahead if it was still).
+            // Clock: the physics' frame count at car + 172 (copies at + 668 and + 828), the next checkpoint at + 176, and at
+            // + 180 a pointer to its own 32-byte copy of the respawn transform (null before the first checkpoint). The copy
+            // is replaced at every checkpoint, so a savestate keeps its bytes, never the pointer.
+            const __PRAC_FRAMES = [172, 668, 828];
             function __practice(m) {
                 const ptr = __royaleCarPointer(m.carId)
                   , R = 0 == ptr ? 0 : new Uint32Array(t.HEAPU8.buffer)[ptr + 36 >> 2];
-                let pose = null;
+                let pose = null, clock = null;
                 if (0 != R) {
                     const F = t.HEAPF32
+                      , U = new Int32Array(t.HEAPU8.buffer)
                       , at = R + 4 >> 2;
-                    if ("save" == m.op)
+                    if ("save" == m.op) {
                         pose = Array.from(F.subarray(at, at + 16)).concat(Array.from(F.subarray(R + 312 >> 2, (R + 312 >> 2) + 3)));
-                    else if ("drop" == m.op && Array.isArray(m.pose) && 19 == m.pose.length && m.pose.every(Number.isFinite)) {
+                        const sp = U[ptr + 180 >> 2];
+                        clock = { frames: U[ptr + 172 >> 2], next: U[ptr + 176 >> 2], respawn: 0 == sp ? null : Array.from(U.subarray(sp >> 2, (sp >> 2) + 8)) }
+                    } else if ("drop" == m.op && Array.isArray(m.pose) && 19 == m.pose.length && m.pose.every(Number.isFinite)) {
                         const v = Math.max(0, Math.min(2e3, +m.kmh || 0)) / 3.6
                           , moved = __len(m.pose.slice(16))
-                          , fwd = moved > 1 ? __mul(m.pose.slice(16), 1 / moved) : [m.pose[2], m.pose[6], m.pose[10]];
-                        for (let k = 0; k < 16; k++)
-                            F[at + k] = m.pose[k],
-                            F[(R + 68 >> 2) + k] = m.pose[k];
-                        for (let j = 0; j < 3; j++)
-                            F[(R + 312 >> 2) + j] = F[(R + 132 >> 2) + j] = fwd[j] * v,
-                            F[(R + 328 >> 2) + j] = F[(R + 148 >> 2) + j] = 0;
+                          , fwd = moved > 1 ? __mul(m.pose.slice(16), 1 / moved) : [m.pose[2], m.pose[6], m.pose[10]]
+                          , c = m.clock
+                          , okClock = null != c && Number.isInteger(c.frames) && c.frames >= 0 && Number.isInteger(c.next) && c.next >= 0 && (null == c.respawn || Array.isArray(c.respawn) && 8 == c.respawn.length && c.respawn.every(Number.isInteger))
+                          , car = e.find((x => x.id == m.carId))
+                          , hold = {
+                            pose: m.pose.slice(0, 16),
+                            vel: __mul(fwd, v),
+                            frames: okClock ? c.frames : null,
+                            left: Math.max(0, Math.min(3e3, Math.round(+m.hold || 0)))
+                        };
+                        if (okClock) {
+                            U[ptr + 176 >> 2] = c.next;
+                            let sp = U[ptr + 180 >> 2];
+                            null == c.respawn ? U[ptr + 180 >> 2] = 0 : (0 == sp && (sp = t.ccall("malloc", "number", ["number"], [32]),
+                            U[ptr + 180 >> 2] = sp),
+                            0 != sp && U.set(c.respawn, sp >> 2));
+                            null != car && (car.frames = c.frames)
+                        }
+                        // Keys changed before the clock went back are stamped with later frames: take them now.
+                        if (null != car?.userControls) {
+                            for (const b of car.userControls.buffer)
+                                Object.assign(car.userControls, { up: b.up, right: b.right, down: b.down, left: b.left, reset: b.reset, rocket: b.rocket });
+                            car.userControls.buffer.length = 0
+                        }
+                        __practicePlace(ptr, R, hold, 0 == hold.left || null == car),
+                        null != car && (car.__pracHold = hold.left > 0 ? hold : null),
                         pose = m.pose
                     }
                 }
-                postMessage({ messageType: 18, reqId: m.reqId, pose })
+                postMessage({ messageType: 18, reqId: m.reqId, pose, clock })
+            }
+            function __practicePlace(ptr, R, h, go) {
+                const F = t.HEAPF32
+                  , U = new Int32Array(t.HEAPU8.buffer);
+                for (let k = 0; k < 16; k++)
+                    F[(R + 4 >> 2) + k] = F[(R + 68 >> 2) + k] = h.pose[k];
+                for (let j = 0; j < 3; j++)
+                    F[(R + 312 >> 2) + j] = F[(R + 132 >> 2) + j] = go ? h.vel[j] : 0,
+                    F[(R + 328 >> 2) + j] = F[(R + 148 >> 2) + j] = 0;
+                if (null != h.frames)
+                    for (const o of __PRAC_FRAMES)
+                        U[ptr + o >> 2] = h.frames
+            }
+            // A held car steps (so the page gets its state) and goes straight back to the drop spot and time.
+            function __practiceHold(car) {
+                const h = car.__pracHold
+                  , ptr = __royaleCarPointer(car.id)
+                  , R = 0 == ptr ? 0 : new Uint32Array(t.HEAPU8.buffer)[ptr + 36 >> 2];
+                h.left--,
+                (0 == R || h.left <= 0) && (car.__pracHold = null),
+                0 != R && __practicePlace(ptr, R, h, h.left <= 0)
             }
             function __collideImpulse(m) {
                 const c = __collide.get(m.carId);
@@ -14669,7 +14717,18 @@
                                     t.userControls.reset = e.reset,
                                     t.userControls.rocket = e.rocket)
                                 }
-                                i.push({
+                                t.__pracHold ? i.push({
+                                    car: t,
+                                    controls: {
+                                        up: !1,
+                                        right: !1,
+                                        down: !1,
+                                        left: !1,
+                                        reset: !1,
+                                        rocket: 0
+                                    },
+                                    hold: !0
+                                }) : (i.push({
                                     car: t,
                                     controls: {
                                         up: t.userControls.up,
@@ -14680,7 +14739,7 @@
                                         rocket: t.userControls.rocket
                                     }
                                 }),
-                                t.frames++
+                                t.frames++)
                             } else {
                                 const e = t.controls.getControls(t.frames);
                                 i.push({
@@ -14692,8 +14751,9 @@
                     }
                 }
                 const r = stateBatch(i.length);
-                for (const {car: t, controls: e} of i)
-                    r.push(stepCar(t, e));
+                for (const {car: t, controls: e, hold: h} of i)
+                    r.push(stepCar(t, e)),
+                    h && null != t.__pracHold && __practiceHold(t);
                 r.post()
             }
             // The non-realtime loop (ghosts, checks) ran flat out, about 250 times a second, in every such worker for
