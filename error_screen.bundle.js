@@ -316,12 +316,33 @@
             x.textArea.value = e + "\n" + x.textArea.value
         }
     }
+    // Browser extensions run their own scripts in the page; their errors aren't the game's. The site never adds an
+    // inline script, so one reported at line 1 of the page itself was injected by an extension.
+    const notOurs = (file, line) => {
+        if (!file) return !1;
+        let u;
+        try {
+            u = new URL(file, location.href)
+        } catch (e) {
+            return !1
+        }
+        return !/^https?:$/.test(u.protocol) || u.origin === location.origin && !/\.js$/.test(u.pathname) && line <= 1
+    }
+      , thrownByExtension = err => {
+        const top = String(err?.stack ?? "").split("\n").find((l => /^\s+at\s|@.+:\d+:\d+$/.test(l)));
+        return !!top && /-extension:\/\//.test(top)
+    }
+    ;
     window.addEventListener("error", (e => {
+        if (notOurs(e.filename, e.lineno) || thrownByExtension(e.error))
+            return;
         y(`${e.message}\nSource: ${e.filename}\nLine: ${e.lineno.toString()}\nColumn: ${e.colno.toString()}\n`)
     }
     )),
     window.addEventListener("unhandledrejection", (e => {
         let n;
+        if (thrownByExtension(e.reason))
+            return;
         e.reason instanceof Error ? (n = `Unhandled Rejection:\n${e.reason.message}`,
         null != e.reason.stack && (n += `\nStack:\n${e.reason.stack}`)) : n = `Unhandled Rejection:\n${String(e.reason)}`,
         y(n)

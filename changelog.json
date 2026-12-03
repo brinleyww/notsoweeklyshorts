@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.59",
+        "changes": [
+            "Errors from browser extensions no longer open the crash screen"
+        ]
+    },
+    {
         "version": "v13.58",
         "changes": [
             "Ultra shadows far from the car are sharp again, the same as before v13.57"
