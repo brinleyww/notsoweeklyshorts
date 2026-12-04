@@ -1,9 +1,9 @@
-// Macro checks on a run's own inputs, so patching the page's detector (mod/nsws_macro.js) gets a cheater nothing.
+// Macro checks on a run's own inputs, so patching the page's detector (mod/nsws_macro.js) can't hide one. A hit only
+// flags the run for the owner (Suspicious runs); it still uploads.
 // PROXY.md, "Macro lockout", has the numbers. More lenient than the page: a recording can't tell a keyboard from a
 // controller stick shaking on its threshold, and its times can sit on a ~16.7 ms frame grid, which makes steady tapping look
 // identical. A share at 24 or 30 taps catches real players on that grid.
 
-export const MACRO_LOCK_MS = 300_000;
 export const MACRO_REASONS = new Set(["speed", "click", "hold", "metronome", "replay", "script"]);
 
 const MAX_GAP = 1000;

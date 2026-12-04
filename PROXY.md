@@ -364,7 +364,7 @@ run's recording, the kept copy first, then Kodub, so a beaten run with no kept c
 **Press bursts.** A run is flagged for 20+ presses of the four driving keys in any one second when that is at least double its usual
 second (the median of the seconds with any presses). Of 2,759 ordinary runs at ranks 1-40, 61-120 and 151-210 on weeks 1-10, the highest was 16, and all 5
 known TAS or AI runs on Arx Lucida set it off. A run that is fast throughout has no swing, and the key-rate flag covers it. 50 a second on one key
-usually gets the macro lockout first. The flag covers new uploads at once and older runs on the next "Scan older runs" (`FLAG_SCAN_KEY` is new, so the scan
+usually gets a macro flag too. The flag covers new uploads at once and older runs on the next "Scan older runs" (`FLAG_SCAN_KEY` is new, so the scan
 starts over; rename it whenever a rule is added).
 
 **Compare runs.** On the Check run sheet: every run on record for that player and track (PBs, plus refused uploads whose recording is still kept),
@@ -376,11 +376,12 @@ repeat that, an edited run does. Only uploaded PBs exist, so attempts in between
 Accounts) and a board read; Compare runs is one more POST, read only when pressed; both are kept in the page until the owner changes something, so reopening a run sends
 nothing. An upload costs one extra write for its recording, and driving time goes in the same write as the run. Non-owners send nothing new, apart from two numbers on a PB upload.
 
-## Macro lockout
+## Macro flags
 
-A keyboard macro or auto clicker gets an alert and 5 minutes without playing. No browser API says whether input was
-injected, so this judges timing only: a macro with human-looking random timing passes, and so does a run made elsewhere with
-believable inputs. Only the owner is exempt.
+A keyboard macro or auto clicker only flags the run: it still uploads, and it shows under **Suspicious runs** on the Anti-cheat
+tab ("Macro: ..." from the upload check, "Page saw a macro: ..." from the page) for the owner to judge. Nobody is locked out
+(the 5 minute lockout was removed 2026-12-03). No browser API says whether input was injected, so this judges timing only: a
+macro with human-looking random timing passes, and so does a run made elsewhere with believable inputs.
 
 | Check | Page (`mod/nsws_macro.js`) | Upload (`proxy/src/macro.js`) | Most extreme real player |
 | --- | --- | --- | --- |
@@ -398,15 +399,12 @@ keyboard snaps taps to an 8 ms grid, and recordings can sit on a ~16.7 ms frame 
 That is why the upload check needs a longer streak than the page.
 
 - **Page:** the keyboard is judged only in a race, outside text boxes, and clicks and taps everywhere. Key repeats, a release
-  and press at the same instant, late events and frame stalls of over 250 ms don't count. A flag restarts the race, freezes the
-  race's controls (keyboard, touch, controller, scripts) and covers the page. The end time lives in localStorage, so it survives
-  a reload and reaches other tabs. On a local copy it only logs to the console; set localStorage `_nswsMacroTest` to `"1"` for a
-  real lockout there or as the owner.
-- **Worker:** the page reports a flag to `POST /nsws/macro` (`userToken`, `reason`, `nickname`), and uploads are checked from the
-  run's own inputs. Either one sets `macro_locks` in the AntiCheat object, and the player's uploads get `423` with `{left, reason}`
-  until it ends, which also brings up the page's lockout if storage was cleared. The upload check reads only the four driving
-  channels, so Rocket League's own inputs aren't judged.
-- Flags appear under **Rejected uploads** on the Anti-cheat tab as "Macro: ...". A page report has no track or time.
+  and press at the same instant, late events and frame stalls of over 250 ms don't count. A hit is logged to the console and
+  every leaderboard upload until the next race session carries `nswsMacro=<reason>`. The player sees nothing.
+- **Worker:** uploads are checked from the run's own inputs (only the four driving channels, so Rocket League's own inputs
+  aren't judged). Either source adds `macro` / `pageMacro` to the run's `flags`, even on a first finish, which other flags skip.
+  `POST /nsws/macro` and the `macro_locks` table are left over from the lockout; the endpoint answers `{left: 0}` and keeps nothing.
+- Better Editor boards (`/nsws/tracks/board/submit`) and game maps with no NSWS week aren't checked.
 
 ## Chat
 

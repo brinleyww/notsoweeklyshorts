@@ -62952,7 +62952,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         else {
                             window.__nswsTraffic?.event("uploads", r);
                             const __nswsWeek = window.__nswsTrackWeek(r)
-                              , o = window.__nswsApiBase + "" + C.get(this, ku, "f") + "leaderboard" + (null == __nswsWeek ? "" : "?nswsWeek=" + __nswsWeek + (window.__nswsUploadQueue?.achievedTag?.(r, s.numberOfFrames) ?? "") + (window.__nswsTraffic?.driveTag?.(r) ?? ""));
+                              , o = window.__nswsApiBase + "" + C.get(this, ku, "f") + "leaderboard" + (null == __nswsWeek ? "" : "?nswsWeek=" + __nswsWeek + (window.__nswsUploadQueue?.achievedTag?.(r, s.numberOfFrames) ?? "") + (window.__nswsTraffic?.driveTag?.(r) ?? "") + (window.__nswsMacro?.tag?.() ?? ""));
                             let d = "version=0.6.2&userToken=" + encodeURIComponent(e) + "&nickname=" + encodeURIComponent(t) + (null == n ? "" : "&countryCode=" + encodeURIComponent(n)) + "&carStyle=" + i.serialize() + "&trackId=" + r + "&frames=" + s.numberOfFrames.toString() + "&recording=" + h;
                             null != a && (d += "&onlyVerified=false");
                             const u = new XMLHttpRequest;

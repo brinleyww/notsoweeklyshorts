@@ -1,11 +1,8 @@
-// Keyboard macro and auto clicker detection: a 5 minute lockout, shown here and enforced on uploads by the Worker
-// (proxy/src/macro.js). A page can't see whether input was injected, so this only judges timing. The limits sit far past
-// the most machine-like real runs on the boards (PROXY.md, "Macro lockout"); lowering them will lock out real tap-steerers.
+// Keyboard macro and auto clicker detection. Nobody is locked out: a hit tags this race session's leaderboard uploads
+// (nswsMacro=<reason>), and the Worker, which also checks the run's own inputs (proxy/src/macro.js), lists them under
+// Suspicious runs for the owner. A page can't see whether input was injected, so this only judges timing. The limits sit
+// far past the most machine-like real runs on the boards (PROXY.md, "Macro flags").
 (function () {
-    const LOCK_MS = 300000;
-    const LOCK_KEY = "_nswsMacroLock";
-    // Set to "1" to get a real lockout as the owner or on a local copy.
-    const TEST_KEY = "_nswsMacroTest";
     const MAX_GAP_MS = 1000, HISTORY = 60;
     const SPEED_TAPS = 20, SPEED_MS = 40;
     const CLICK_SPEED_TAPS = 60, CLICK_SPEED_MS = 10;
@@ -18,29 +15,7 @@
     const LATE_EVENT_MS = 200, STALL_MS = 250;
     const SCRIPT_KEYS = 8;
     const REPLAY_TOGGLES = 30, REPLAY_MEDIAN_MS = 4, REPLAY_P90_MS = 12, REPLAY_KEPT = 6;
-    const DRIVE_BINDS = [0, 1, 2, 3], START_RESET_BIND = 5;
-    const REASONS = {
-        speed: "pressing a key faster than anyone can tap",
-        click: "clicking faster than anyone can click",
-        hold: "tapping a key too briefly for a finger",
-        metronome: "tapping with machine-perfect timing",
-        replay: "repeating an earlier attempt's inputs to the millisecond",
-        script: "sending key presses from a script"
-    };
-
-    const read = key => {
-        try {
-            return localStorage.getItem(key);
-        } catch (e) {
-            return null;
-        }
-    };
-    const write = (key, value) => {
-        try {
-            null == value ? localStorage.removeItem(key) : localStorage.setItem(key, value);
-        } catch (e) {}
-    };
-    const local = /^(localhost|127\.|\[::1\]|$)/.test(location.hostname);
+    const DRIVE_BINDS = [0, 1, 2, 3];
 
     const mean = w => w.reduce((a, b) => a + b, 0) / w.length;
     function sameShare(w) {
@@ -140,122 +115,21 @@
         }
     }
 
-    // ---- The lockout ----
+    // ---- Flagging ----
 
-    let until = 0, overlay = null, timeEl = null, tick = 0, controls = null, restarting = false, flagging = false;
-    const locked = () => until > Date.now();
-    const SHADOWED = ["up", "right", "down", "left", "__rocket"];
-    function freeze(c) {
-        if (c.__macroFrozen) return;
-        c.up = c.right = c.down = c.left = false;
-        c.__rocket = 0;
-        for (const k of SHADOWED) Object.defineProperty(c, k, { configurable: true, get: () => k === "__rocket" ? 0 : false, set() {} });
-        c.__macroFrozen = true;
-    }
-    function thaw(c) {
-        if (!c.__macroFrozen) return;
-        for (const k of SHADOWED) delete c[k];
-        c.__rocket = 0;
-        delete c.__macroFrozen;
-    }
-    function restartRace() {
-        const key = window.__nswsKeyBindings?.settings?.()?.getKeyBindings(START_RESET_BIND)?.find(k => k && !k.includes("+"));
-        if (!key || !window.__getPlayerState?.()?.hasStarted?.()) return;
-        restarting = true;
-        for (const type of ["keydown", "keyup"]) window.dispatchEvent(new KeyboardEvent(type, { code: key, bubbles: true, cancelable: true }));
-        restarting = false;
-    }
-    function clock() {
-        const left = Math.max(0, Math.ceil((until - Date.now()) / 1000));
-        timeEl && (timeEl.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"));
-        if (!left) return unlock();
-        write(LOCK_KEY, JSON.stringify({ until, seen: Date.now(), reason: overlay?.dataset.reason }));
-    }
-    function show(reason) {
-        if (overlay) return;
-        overlay = document.createElement("div");
-        overlay.dataset.reason = reason ?? "";
-        overlay.setAttribute("role", "alertdialog");
-        overlay.setAttribute("aria-modal", "true");
-        overlay.style.cssText = "position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;background:rgba(15,20,48,.86);color:var(--text-color,#fff);touch-action:none;";
-        const panel = document.createElement("div");
-        panel.style.cssText = "width:min(560px,100%);max-height:100%;overflow:auto;box-sizing:border-box;padding:24px 32px 28px;background:var(--surface-color,#28346a);border-top:4px solid #7272c2;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.4);";
-        const title = document.createElement("h2");
-        title.textContent = "Macro detected";
-        title.style.cssText = "margin:0 0 12px;font-size:32px;font-weight:normal;";
-        const text = document.createElement("p");
-        text.textContent = "This looks like a keyboard macro or auto clicker: " + (REASONS[reason] ?? "the server flagged your inputs") + ". Turn it off before you come back.";
-        text.style.cssText = "margin:0 0 20px;font-size:20px;line-height:1.3;";
-        const wait = document.createElement("p");
-        wait.textContent = "You can play again in";
-        wait.style.cssText = "margin:0;font-size:18px;opacity:.75;";
-        timeEl = document.createElement("div");
-        timeEl.style.cssText = "font-size:56px;line-height:1.2;font-variant-numeric:tabular-nums;";
-        panel.append(title, text, wait, timeEl);
-        overlay.appendChild(panel);
-        for (const type of ["pointerdown", "pointerup", "click", "contextmenu", "wheel", "touchstart", "touchmove"]) {
-            overlay.addEventListener(type, e => e.stopPropagation());
-        }
-        document.body.appendChild(overlay);
-    }
-    function lockUntil(at, reason) {
-        const had = locked();
-        until = Math.max(until, at);
-        controls && freeze(controls);
-        document.activeElement instanceof HTMLElement && document.activeElement.blur();
-        show(reason);
-        clock();
-        tick || (tick = setInterval(clock, 1000));
-        had || restartRace();
-    }
-    function unlock() {
-        until = 0;
-        clearInterval(tick);
-        tick = 0;
-        overlay?.remove();
-        overlay = timeEl = null;
-        controls && thaw(controls);
+    let controls = null;
+    // Set in a race session and cleared when the next one starts; every upload until then carries it.
+    let flagged = null;
+    function flag(reason) {
         forget();
-        write(LOCK_KEY, null);
+        if (flagged) return;
+        flagged = reason;
+        console.warn("Macro check: " + reason + " (this session's uploads are flagged for review)");
     }
-    function report(reason) {
-        const token = window.__nswsProfileToken?.();
-        if (!/^[0-9a-f]{64}$/.test(token || "") || !window.__nswsApiBase) return;
-        fetch(window.__nswsApiBase + "nsws/macro", {
-            method: "POST",
-            headers: { "Content-Type": "text/plain" },
-            body: JSON.stringify({ userToken: token, reason, nickname: window.__getPlayerNickname?.() ?? "" }),
-            credentials: "omit",
-            keepalive: true
-        }).then(r => r.ok && r.json()).then(d => d?.left > until - Date.now() + 2000 && lockUntil(Date.now() + d.left, reason), () => {});
-    }
-    async function flag(reason) {
-        forget();
-        if (flagging || locked()) return;
-        flagging = true;
-        try {
-            const test = read(TEST_KEY) === "1";
-            if (!test && (local || await window.__nswsOwner?.token?.())) return void console.warn("Macro check: " + reason + " (no lockout here)");
-            lockUntil(Date.now() + LOCK_MS, reason);
-            report(reason);
-        } finally {
-            flagging = false;
-        }
-    }
-
-    function restore() {
-        let saved = null;
-        try {
-            saved = JSON.parse(read(LOCK_KEY));
-        } catch (e) {}
-        const now = Date.now();
-        if (!Number.isFinite(saved?.until) || !Number.isFinite(saved?.seen)) return until && unlock();
-        // A clock moved back doesn't shorten the wait.
-        const end = saved.until + Math.max(0, saved.seen - now);
-        if (end > now && end - now <= LOCK_MS) lockUntil(end, saved.reason);
-        else if (until) unlock();
-        else write(LOCK_KEY, null);
-    }
+    // Where the old 5 minute lockout kept its end time.
+    try {
+        localStorage.removeItem("_nswsMacroLock");
+    } catch (e) {}
 
     // ---- Input ----
 
@@ -265,13 +139,7 @@
         return !!s && DRIVE_BINDS.some(b => s.getKeyBindings(b)?.some(k => k && (k === code || k.endsWith("+" + code))));
     }
     let scripted = 0;
-    const atoKey = () => read("_nswsAtoKeyOn") === "true" ? (read("_nswsAtoKey") ?? "Backquote").split("+").pop() : null;
     addEventListener("keydown", e => {
-        if (restarting) return;
-        if (locked()) {
-            if (e.code !== atoKey()) e.stopImmediatePropagation(), e.preventDefault();
-            return;
-        }
         if (!controls || !e.code || typing(e)) return;
         if (!e.isTrusted) {
             e.repeat || !isDriveKey(e.code) || ++scripted < SCRIPT_KEYS || flag("script");
@@ -283,17 +151,17 @@
         press("key:" + e.code, e.timeStamp, false);
     }, true);
     addEventListener("keyup", e => {
-        if (!e.isTrusted || !e.code || locked()) return;
+        if (!e.isTrusted || !e.code) return;
         if (controls && !typing(e)) noteToggle(e.code, e.timeStamp);
         release("key:" + e.code, e.timeStamp, false);
     }, true);
     addEventListener("pointerdown", e => {
-        if (!e.isTrusted || locked() || typing(e)) return;
+        if (!e.isTrusted || typing(e)) return;
         if (performance.now() - e.timeStamp > LATE_EVENT_MS) return void forget();
         press("ptr:" + e.pointerType + ":" + e.button, e.timeStamp, true);
     }, true);
     addEventListener("pointerup", e => {
-        e.isTrusted && !locked() && release("ptr:" + e.pointerType + ":" + e.button, e.timeStamp, true);
+        e.isTrusted && release("ptr:" + e.pointerType + ":" + e.button, e.timeStamp, true);
     }, true);
     addEventListener("blur", forget);
     addEventListener("pagehide", forget);
@@ -305,31 +173,22 @@
         frameAt = t;
         requestAnimationFrame(frame);
     })(0);
-    addEventListener("storage", e => (e.key === LOCK_KEY || null == e.key) && restore());
 
     window.__nswsMacro = {
         controls(c) {
             controls = c;
             scripted = 0;
+            flagged = null;
             newAttempt();
             wasStarted = false;
             forget();
-            locked() && freeze(c);
         },
         controlsGone(c) {
             c === controls && (controls = null, newAttempt());
-            thaw(c);
         },
-        locked,
-        // The Worker refused an upload (status 423): its clock decides, so another browser or cleared storage can't dodge it.
-        refused(text) {
-            let data = null;
-            try {
-                data = JSON.parse(text);
-            } catch (e) {}
-            if (read(TEST_KEY) !== "1" && local) return;
-            lockUntil(Date.now() + Math.min(LOCK_MS, Math.max(0, Number(data?.left) || LOCK_MS)), data?.reason);
-        }
+        locked: () => false,
+        // Workers from before flagging answered a flagged upload with 423.
+        refused() {},
+        tag: () => flagged ? "&nswsMacro=" + flagged : ""
     };
-    restore();
 })();

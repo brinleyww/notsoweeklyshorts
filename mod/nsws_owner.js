@@ -1462,6 +1462,8 @@
         if (f.burst != null) why.push(f.burst + " presses in one second, " + f.usual + " in a usual one");
         if (f.driven != null) why.push("page drove only " + spell(f.driven) + " since the last PB");
         if (f.tries != null) why.push("page counted no attempts since the last PB");
+        if (f.macro) why.push(REASONS["macro-" + f.macro] || "Macro: " + f.macro);
+        if (f.pageMacro) why.push((REASONS["macro-" + f.pageMacro] || "Macro: " + f.pageMacro).replace("Macro:", "Page saw a macro:"));
         return why.join(", ");
     }
 

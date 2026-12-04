@@ -31,9 +31,8 @@ Kodub's matchmaking and WebRTC (`proxy/src/lobby.js`, PROXY.md "Competitions").
   WebSockets (PROXY.md, "HTTPS fallback for sockets").
 - `net.ts` adds the cup's own data channel (id 40, JSON) on each player connection.
 - `host.ts` (`Organizer`) runs only on the organizer's page. It owns the cup state (`state.ts`),
-  runs the round clock, loads tracks, replays each finish through the game's physics
-  (`verifyRun`, against the round's own track: a hidden organizer page draws no frames, so the game it last saw
-  can still be the previous track's, and every run failed there) and broadcasts the state when it changes. `engine.ts` is its pure tournament logic
+  runs the round clock, loads tracks, takes every finish as it comes (runs aren't replayed during a cup; a run
+  identical to one the racer sent before only alerts the organizer) and broadcasts the state when it changes. `engine.ts` is its pure tournament logic
   (scoring, knockouts, finals, votes, standings), `rules.ts` the formats and rule limits.
 - `app.ts` runs on every page: it adopts the game's multiplayer connection, says hello with a
   random identity key kept per cup code (so a player who reloads gets their place and points back),
@@ -319,7 +318,7 @@ How a bot drives (all on the organizer's page, `src/bots/worker`, built to `mod/
   (`self.__nswsSimInternals`). It is the game's exact physics.
 - References: the track's top 8 board runs (`native.boardRuns`, one leaderboard
   and one recordings request per track, cached a day in `nsws-cuppa-refs:<id>`), the organizer's own
-  PB, and the cup's best checked runs on that track. Each is replayed once and kept frame by frame. On
+  PB, and the cup's best runs on that track. Each is replayed once and kept frame by frame. On
   the week in progress the proxy hides other players' runs, so unless the owner organizes, bots there
   follow the organizer's PB and the cup's own runs (from the second round on the track).
 - With nothing to follow, `explore.ts` maps the drivable surfaces with rays, connects them (ramps,

@@ -9,7 +9,7 @@ import physicsModule from "./sim/physics.wasm";
 import mathModule from "./sim/math.wasm";
 import initData from "./sim/init.bin";
 import { Simulator, readInit } from "./sim/run-check.js";
-import { MACRO_LOCK_MS, recordingProblem } from "./macro.js";
+import { recordingProblem } from "./macro.js";
 import { inputFlags } from "./inputflags.js";
 
 const CHECK_BATCH = 8;
@@ -394,34 +394,7 @@ export class AntiCheat extends DurableObject {
             return { rejected: true, payload: null };
         }
         const revert = this.sql.exec("SELECT hidden_frames, frames FROM reverts WHERE track = ? AND user_id = ?", track, userId ?? "").toArray()[0] ?? null;
-        return { rejected: false, payload: this.payload(track), revert, macroLeft: this.macroLeft(userId) };
-    }
-
-    macroLeft(userId) {
-        const until = this.sql.exec("SELECT until FROM macro_locks WHERE user_id = ?", userId ?? "").toArray()[0]?.until ?? 0;
-        return Math.max(0, until - Date.now());
-    }
-
-    startMacroLock(userId) {
-        const now = Date.now();
-        this.sql.exec("DELETE FROM macro_locks WHERE until <= ?", now);
-        this.sql.exec("INSERT OR REPLACE INTO macro_locks (user_id, until) VALUES (?, ?)", userId, now + MACRO_LOCK_MS);
-        return MACRO_LOCK_MS;
-    }
-
-    // The page's detector said so. Only the player's own token gets here, so this can only lock themselves out. A new flag
-    // late in a lockout starts it again, or the page would wait 5 minutes while uploads opened in seconds.
-    async macroReport(userId, nickname, reason) {
-        const left = this.macroLeft(userId);
-        if (left > MACRO_LOCK_MS - 60_000) return { left };
-        if (!left) await this.reject({ key: "macro|" + userId + "|" + Date.now(), track: null, week: null, userId, nickname, frames: null, reason: "macro-" + reason });
-        return { left: this.startMacroLock(userId) };
-    }
-
-    // The upload check said so, from the run's own inputs.
-    async macroUpload(r) {
-        await this.reject(r);
-        return this.macroLeft(r.userId) || this.startMacroLock(r.userId);
+        return { rejected: false, payload: this.payload(track), revert };
     }
 
     async reject(r) {
@@ -461,7 +434,8 @@ export class AntiCheat extends DurableObject {
         if (Number.isSafeInteger(r.uploadId) && r.uploadId > 0) {
             const now = Date.now();
             this.saveRun(r.track, r.week, entry, r.state, "proxy", null, now, r);
-            if (r.flags && !this.firstOnTrack(r.track, r.userId, r.uploadId)) this.sql.exec("UPDATE runs SET flags = ? WHERE id = ?", r.flags, r.uploadId);
+            // A macro is flagged even on a first finish.
+            if (r.flags && (r.macro || !this.firstOnTrack(r.track, r.userId, r.uploadId))) this.sql.exec("UPDATE runs SET flags = ? WHERE id = ?", r.flags, r.uploadId);
             this.keepRecording(r.track, r.userId, r.uploadId, r.keep, r.carStyle);
             // Beat the hidden run: Kodub dropped it, so there is nothing left to stand in for.
             const gone = this.sql.exec("DELETE FROM reverts WHERE track = ? AND user_id = ? AND hidden_id != ?", r.track, r.userId ?? "", r.uploadId);

@@ -14,7 +14,6 @@ import { botPid, byPid, isBot, isFinalist, player, roundDone, standings, type Cu
 
 const LOAD_WAIT_MS = 15_000;
 const SESSION_RETRY_MS = 8_000;
-const CHECK_WAIT_MS = 10_000;
 const BROADCAST_MS = 150;
 // Pings and who watches whom go out with the next real change, or after this long between rounds.
 const SOFT_MS = 10_000;
@@ -81,14 +80,11 @@ export class Organizer {
   #recent: string[] = [];
   #queued: TrackRef | null = null;
   #loading: { ref: TrackRef; at: number; from: number | undefined; track: LoadedTrack; sessionAt: number } | null = null;
-  // Replay checks in flight, by "round.try.uid".
-  #checks = new Map<string, number>();
   // A track is being fetched; the round only changes once it arrives. The epoch drops a load
   // that finishes after the cup ended or restarted.
   #pending = false;
   #epoch = 0;
   #retries = 0;
-  #taBest = new Map<number, number>();
   #best = new Map<string, number>();
   #statusKey = '';
   #statusAt = 0;
@@ -135,14 +131,6 @@ export class Organizer {
     r.session = id;
     this.#loading.sessionAt = Date.now();
     this.touch(true);
-  }
-
-  #pendingChecks() {
-    const r = this.state.round;
-    if (!r) return false;
-    const prefix = `${r.n}.${r.try}.`;
-    for (const [key, n] of this.#checks) if (n > 0 && key.startsWith(prefix)) return true;
-    return false;
   }
 
   get me() {
@@ -719,7 +707,6 @@ export class Organizer {
     const p = player(s, u)!;
     if (result === 'slower') return this.touch();
     const run = r.runs[u];
-    const ta = s.rules.style === 'timeattack';
     if (!s.rules.collisions) {
       const wr = this.#wr.get(r.track.id);
       if (m.pb) run.pb = 1;
@@ -729,47 +716,15 @@ export class Organizer {
         this.notifyAll(`${p.name} beat the world record on ${r.track.name}!`, 'good');
       }
     }
-    const reject = (why: string) => {
-      const prev = ta ? this.#taBest.get(u) : undefined;
-      if (prev != null) r.runs[u] = { f: prev, a: run.a, chk: 1 };
-      else run.chk = 2;
-      this.notifyAll(`${p.name}'s run ${why}`, 'bad');
-    };
-    // The replay is checked at its own length (af). The claimed time may only add the time lost
-    // before the car started (one-run rounds), and nothing in time attack.
+    // Runs aren't replayed during a cup: every finish counts.
     const af = Number.isSafeInteger(m.af) && m.af! > 0 ? m.af! : null;
-    const consistent = af != null && (ta ? af === m.f : af <= m.f && m.f - af <= now - (r.startAt ?? now) + E.FINISH_SLACK_MS);
-    if (u === this.me || s.rules.collisions || !this.app.game) {
-      run.chk = 1;
-      if (ta) this.#taBest.set(u, run.f);
-      this.#keepRun(r.track.id, u, m.rec, af);
-    } else if (!m.rec || !consistent) reject("couldn't be checked");
-    else {
-      this.#flagRepeat(u, r.track.id, m.rec);
-      const key = `${r.n}.${r.try}.${u}`;
-      this.#checks.set(key, (this.#checks.get(key) ?? 0) + 1);
-      this.app.native
-        .verifyRun(this.app.game, m.rec, af!, this.#planTrack?.ref.id === r.track.id ? this.#planTrack.data : undefined)
-        .catch(() => null)
-        .then((ok) => {
-          this.#checks.set(key, Math.max(0, (this.#checks.get(key) ?? 1) - 1));
-          const cur = this.state.round;
-          if (cur !== r || `${cur.n}.${cur.try}.${u}` !== key || !['racing', 'checking'].includes(this.state.phase)) return;
-          const mine = cur.runs[u];
-          if (!mine || mine.f !== m.f) return this.touch();
-          if (ok === false) reject("didn't pass the replay check");
-          else {
-            mine.chk = 1;
-            if (ta) this.#taBest.set(u, mine.f);
-            this.#keepRun(cur.track.id, u, m.rec, af);
-          }
-          this.touch(true);
-        });
-    }
+    run.chk = 1;
+    if (m.rec && u !== this.me) this.#flagRepeat(u, r.track.id, m.rec);
+    this.#keepRun(r.track.id, u, m.rec, af);
     this.touch(true);
   }
 
-  // Only the organizer is told; the run itself still counts if it replays correctly.
+  // Only the organizer is told; the run still counts.
   #flagRepeat(u: number, trackId: string, rec: string) {
     let hash = 0;
     for (let i = 0; i < rec.length; i++) hash = (hash * 31 + rec.charCodeAt(i)) | 0;
@@ -1103,7 +1058,6 @@ export class Organizer {
     this.#loading = { ref, at: Date.now(), from: this.app.info?.sessionId, track, sessionAt: 0 };
     this.#retries = 0;
     this.#ready.clear();
-    this.#taBest.clear();
     this.#planTrack = { ref, data: track.trackData };
     this.#planBots();
     // The state first, so racers register a custom round's mode before its session reaches them.
@@ -1237,15 +1191,7 @@ export class Organizer {
       case 'racing':
         this.#seatCasual();
         this.#botResults(now);
-        if (E.roundOver(s, now) && this.#outageFrom(now) == null) {
-          if (this.#pendingChecks()) {
-            E.setPhase(s, 'checking', now, now + CHECK_WAIT_MS);
-            this.touch(true);
-          } else this.#closeRound(now);
-        }
-        break;
-      case 'checking':
-        if (now >= (s.nextAt ?? 0) || !this.#pendingChecks()) this.#closeRound(now);
+        if (E.roundOver(s, now) && this.#outageFrom(now) == null) this.#closeRound(now);
         break;
       case 'results':
         if (!s.hold && !this.#pending && now >= (s.nextAt ?? Infinity)) this.advance(now);
@@ -1421,7 +1367,6 @@ export class Organizer {
   #go(now: number) {
     const s = this.state;
     E.scheduleStart(s, now, this.#limitMs(s.round!.track.id));
-    this.#taBest.clear();
     this.#botsGo(now);
     this.touch(true);
   }

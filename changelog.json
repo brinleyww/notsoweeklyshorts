@@ -1,5 +1,12 @@
 [
     {
+        "version": "v13.68",
+        "changes": [
+            "Cup runs count as soon as you finish instead of waiting for a replay check",
+            "The macro alert and 5 minute lockout are gone"
+        ]
+    },
+    {
         "version": "v13.67",
         "changes": [
             "Savestates remember which car you had, so dropping in puts you back in that car",

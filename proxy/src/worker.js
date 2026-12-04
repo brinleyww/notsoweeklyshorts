@@ -1285,34 +1285,21 @@ function cupChatFlood(ip, code) {
     return hit.codes.size > CUP_CHATS_PER_IP;
 }
 
-// ip -> { at, n }: a made-up token per report would otherwise write a row each time.
-const macroCallers = new Map();
-
-function macroFlood(ip) {
-    if (!ip) return false;
-    const now = Date.now();
-    if (macroCallers.size > 2000) macroCallers.clear();
-    const hit = macroCallers.get(ip);
-    if (!hit || now - hit.at > 600_000) {
-        macroCallers.set(ip, { at: now, n: 1 });
-        return false;
-    }
-    return ++hit.n > 20;
+// Adds what the macro checks saw to the run's flags, so it shows under Suspicious runs.
+function withMacro(flags, macro) {
+    if (!macro.upload && !macro.page) return flags;
+    let f = {};
+    try {
+        f = flags ? JSON.parse(flags) : {};
+    } catch {}
+    if (macro.upload) f.macro = macro.upload;
+    if (macro.page) f.pageMacro = macro.page;
+    return JSON.stringify(f);
 }
 
-function macroLocked(left, reason, origin) {
-    return json({ left, reason }, origin, 423);
-}
-
+// Pages from before macros stopped locking players out still report here. Nothing is kept and nobody is locked.
 async function handleMacroReport(request, env, cfg, origin) {
-    const body = await request.json().catch(() => null);
-    const token = body?.userToken ?? "";
-    if (!HEX64.test(token) || !MACRO_REASONS.has(body?.reason)) return plain(400, "Bad request", origin);
-    const anti = antiCheat(env);
-    if (!anti || await isOwner(token, cfg)) return json({ left: 0 }, origin);
-    if (macroFlood(request.headers.get("CF-Connecting-IP"))) return json({ left: 0 }, origin, 429);
-    const nickname = typeof body.nickname === "string" ? censor(body.nickname.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 64)) : "";
-    return json(await anti.macroReport(await sha256Hex(token), nickname, body.reason), origin);
+    return json({ left: 0 }, origin);
 }
 
 function antiCheatRejected(origin) {
@@ -1390,12 +1377,9 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         const key = await sha256Hex(trackId + "|" + frames + "|" + recording);
         const prep = await anti.prepareSubmit(trackId, key, hash);
         if (prep.rejected) return antiCheatRejected(origin);
-        if (prep.macroLeft) return macroLocked(prep.macroLeft, null, origin);
-        const macro = await macroReason(recording);
-        if (macro) {
-            const left = await anti.macroUpload({ key, track: trackId, week: track.week, userId: hash, nickname, frames, reason: "macro-" + macro, recording });
-            return macroLocked(left, macro, origin);
-        }
+        // A macro only flags the run for the owner (Suspicious runs); it still uploads.
+        const pageMacro = url.searchParams.get("nswsMacro");
+        const macro = { upload: await macroReason(recording), page: MACRO_REASONS.has(pageMacro) ? pageMacro : null };
         let state = "pending";
         if (prep.payload) {
             const result = await runChecker(env).check(prep.payload, recording, frames);
@@ -1412,7 +1396,7 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
                 { track: trackId, week: track.week, userId: hash, nickname, frames, keep: recording, carStyle, ...effort });
         }
         await anti.expect({ track: trackId, userId: hash, frames, state });
-        check = { recording, nickname, state, carStyle, effort };
+        check = { recording, nickname, state, carStyle, effort, macro };
     }
 
     let before = await loadView(cfg, request, track, read).catch(() => null);
@@ -1442,7 +1426,8 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
             state: check.state, recording: check.state === "pending" ? check.recording : null,
             achieved: await achievedAt(env, url.searchParams.get("nswsAchievedAt")),
             keep: check.recording, carStyle: check.carStyle, ...check.effort, played: await played,
-            flags: await inputFlags(check.recording, frames, check.effort).catch(() => null),
+            flags: withMacro(await inputFlags(check.recording, frames, check.effort).catch(() => null), check.macro),
+            macro: !!(check.macro.upload || check.macro.page),
         });
         if (track.week === HALLOWEEN.week && trackId === HALLOWEEN.horsemanTrack && check.state === "valid"
             && HALLOWEEN.horsemanFrames != null && frames <= HALLOWEEN.horsemanFrames) {
