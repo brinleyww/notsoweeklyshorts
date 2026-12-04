@@ -14000,7 +14000,9 @@
                     if ("save" == m.op) {
                         pose = Array.from(F.subarray(at, at + 16)).concat(Array.from(F.subarray(R + 312 >> 2, (R + 312 >> 2) + 3)));
                         const sp = U[ptr + 180 >> 2];
-                        clock = { frames: U[ptr + 172 >> 2], next: U[ptr + 176 >> 2], respawn: 0 == sp ? null : Array.from(U.subarray(sp >> 2, (sp >> 2) + 9)) }
+                        clock = { frames: U[ptr + 172 >> 2], next: U[ptr + 176 >> 2], respawn: 0 == sp ? null : Array.from(U.subarray(sp >> 2, (sp >> 2) + 9)) };
+                        // Better Editor's record of the car (its vehicle from the gates, the one it respawns as, tyres).
+                        __tmActive.has(m.carId) && "function" == typeof self.TM?.fxSave && (clock.tm = self.TM.fxSave(m.carId))
                     } else if ("drop" == m.op && Array.isArray(m.pose) && 19 == m.pose.length && m.pose.every(Number.isFinite)) {
                         const v = Math.max(0, Math.min(2e3, +m.kmh || 0)) / 3.6
                           , moved = __len(m.pose.slice(16))
@@ -14020,7 +14022,8 @@
                             null == c.respawn ? U[ptr + 180 >> 2] = 0 : (0 == sp && (sp = t.ccall("malloc", "number", ["number"], [36]),
                             U[ptr + 180 >> 2] = sp),
                             0 != sp && U.set(c.respawn, sp >> 2));
-                            null != car && (car.frames = c.frames)
+                            null != car && (car.frames = c.frames),
+                            null != c.tm && "object" == typeof c.tm && __tmActive.has(m.carId) && "function" == typeof self.TM?.fxLoad && self.TM.fxLoad(m.carId, c.tm)
                         }
                         // Keys changed before the clock went back are stamped with later frames: take them now.
                         if (null != car?.userControls) {

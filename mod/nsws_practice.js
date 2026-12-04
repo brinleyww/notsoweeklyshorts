@@ -163,7 +163,7 @@
         holdUntil = performance.now() + HOLD_MS;
         r.car.nswsPractice("drop", save.pose, kmh, save.clock, HOLD_MS).then((res) => {
             if (live !== r || !res) return;
-            r.car.nswsCameraOnArrival?.(save.cam, save.cam?.at ?? res.pose.slice(12, 15), kmh);
+            r.car.nswsCameraOnArrival?.(save.cam, save.cam?.at ?? res.pose.slice(12, 15), kmh, save.clock?.tm?.vehicle);
             ready();
         });
     }
@@ -292,7 +292,7 @@
         listKey = key;
         listEl.replaceChildren(...(s?.list ?? []).map((v, i) => {
             const row = el("div", "save" + (i === s.sel ? " sel" : ""));
-            row.append(el("b", null, String(i + 1)), el("span", "t", v.clock ? raceTime(v.clock.frames) : "-"), el("i", null, v.kmh + " km/h"));
+            row.append(el("b", null, String(i + 1)), el("span", "t", v.clock ? raceTime(v.clock.frames) : "-"), el("i", null, v.kmh + " km/h" + (v.clock?.tm?.vehicle && v.clock.tm.vehicle != "Stadium" ? ", " + v.clock.tm.vehicle : "")));
             row.addEventListener("click", () => {
                 window.__nswsUIClick?.();
                 choose(i);

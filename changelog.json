@@ -1,5 +1,12 @@
 [
     {
+        "version": "v13.67",
+        "changes": [
+            "Savestates remember which car you had, so dropping in puts you back in that car",
+            "Savestates show the car next to their speed when it isn't the normal one"
+        ]
+    },
+    {
         "version": "v13.66",
         "changes": [
             "The freeze when the sky turns dark (night tracks, or an hour picked in Prism) is about half as long",

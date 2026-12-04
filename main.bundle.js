@@ -10317,8 +10317,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 // A drop reaches the screen a few frames later: the camera jumps to cam on the first frame the car is at,
                 // and the skid marks (spaced by frame number, which may have gone back) start over.
-                nswsCameraOnArrival(cam, at, kmh) {
-                    this.__pracCam = { cam, at, near: 4 + (kmh ?? 0) / 3.6 * .12, until: performance.now() + 1500 }
+                nswsCameraOnArrival(cam, at, kmh, vehicle) {
+                    this.__pracCam = { cam, at, near: 4 + (kmh ?? 0) / 3.6 * .12, until: performance.now() + 1500, vehicle }
                 }
                 start() {
                     null != l.get(this, ne, "f") && l.get(this, Z, "f")?.startCar(l.get(this, ne, "f"), null)
@@ -10551,6 +10551,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                             this.__pracCam = null;
                         else if (Math.hypot(e.position.x - at[0], e.position.y - at[1], e.position.z - at[2]) < p.near) {
                             this.__pracCam = null,
+                            // The look follows gates on its own: the states held at the drop carry the saved vehicle.
+                            p.vehicle && (this.__pracVehicle = { v: p.vehicle, until: performance.now() + 800 }),
                             p.cam && (l.get(this, X, "f").nswsSetState(p.cam.orbit),
                             l.get(this, X, "f").update(0, this.getPosition(), this.getQuaternion(), e.speedKmh),
                             l.get(this, Y, "f").update(this.getPosition(), this.getQuaternion(), e.speedKmh)),
@@ -10560,6 +10562,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                                 m.clear()
                         }
                     }
+                    this.__pracVehicle && (performance.now() < this.__pracVehicle.until ? e.tmVehicle = this.__pracVehicle.v : this.__pracVehicle = null);
                     const i = .001;
                     if (t) {
                         l.set(this, Ne, null, "f"),
