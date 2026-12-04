@@ -17336,13 +17336,18 @@ void main() {
 
   // src/sky.js
   var DEG = Math.PI / 180;
+  // The sun goes round the way a track's sun direction is read in Better Editor's track settings: 12:00 at the
+  // default 56 degrees and 15 degrees on per hour, so an hour and a sun direction are the same thing.
   function sunDirForHour(h) {
     const t = (h - 6) / 12;
-    const ang = t * Math.PI;
-    const elev = Math.sin(ang) * 78 * DEG;
-    const azi = (t - 0.5) * Math.PI * 0.9;
+    const elev = Math.sin(t * Math.PI) * 78 * DEG;
+    const azi = (56 + (h - 12) * 15) * DEG;
     const ch = Math.cos(elev);
-    return new Vector3(ch * Math.sin(azi), Math.sin(elev), -ch * Math.cos(azi)).normalize();
+    return new Vector3(ch * Math.cos(azi), Math.sin(elev), ch * Math.sin(azi)).normalize();
+  }
+  // A track's sun direction in degrees (SunDirection.toDegrees) as an hour, 0 to 24.
+  function hourForSunDegrees(deg) {
+    return ((12 + (deg - 56) / 15) % 24 + 24) % 24;
   }
   function stop(sunC, sunI, skyC, grndC, hemiI, fogC, cloudC, sky) {
     return {
@@ -17585,11 +17590,7 @@ void main() {
       if (this.stars.parent !== scene) scene.add(this.stars);
       this.stars.position.copy(camera.position);
       this.starMat.opacity = nightF * 0.9;
-      if (!this._moonLightAdded) {
-        scene.add(this.moonLight);
-        scene.add(this.moonLight.target);
-        this._moonLightAdded = true;
-      }
+      this.keepMoon(scene);
       this.moonLight.position.copy(camera.position).addScaledVector(this.moonDir, 100);
       this.moonLight.target.position.copy(camera.position);
       this.moonLight.intensity = nightF * 0.35;
@@ -17640,11 +17641,7 @@ void main() {
       if (this.clouds.parent) this.clouds.parent.remove(this.clouds);
       if (this.moon.parent) this.moon.parent.remove(this.moon);
       if (this.stars.parent) this.stars.parent.remove(this.stars);
-      if (this._moonLightAdded) {
-        if (this.moonLight.parent) this.moonLight.parent.remove(this.moonLight);
-        if (this.moonLight.target.parent) this.moonLight.target.parent.remove(this.moonLight.target);
-        this._moonLightAdded = false;
-      }
+      this.moonLight.intensity = 0;
       if (this._nativeSky) this._nativeSky.visible = true;
       if (!this._origLights) return;
       for (const l of this._lights.dir) {
@@ -17666,6 +17663,13 @@ void main() {
         if (this._orig.fog) scene.fog.color.copy(this._orig.fog);
         if ("near" in scene.fog) scene.fog.near = this._orig.fogNear;
       }
+    }
+    // The moon light stays in the scene once Prism draws it, at 0 when it isn't night: three bakes the number of lights
+    // into every lit shader, so adding it when a time of day was picked recompiled the whole scene in one frame.
+    keepMoon(scene) {
+      if (this.moonLight.parent === scene) return;
+      scene.add(this.moonLight);
+      scene.add(this.moonLight.target);
     }
     _deactivate(scene) {
       this._retractVisuals(scene);
@@ -20282,11 +20286,14 @@ uniform float polyfxGlowIntensity;`
           this.lastTod = tod;
           this.hourOverride = null;
         }
-        const hour = this.hourOverride != null ? this.hourOverride : TOD_HOURS[tod];
+        let hour = this.hourOverride != null ? this.hourOverride : tod === TOD_HOURS.length - 1 && this.trackHour != null ? this.trackHour : TOD_HOURS[tod];
+        // A picked time of day waits for the sky's shaders, compiling in the background (see _skyReady).
+        if (hour != null && this.sky && !this._skyReady(renderer, scene, activeCamera)) hour = null;
         this.skyActive = !!(this.cfg && this.cfg.env) || hour != null || this.weather.cloudCover > 0.5 || this.weather.fogDensity > 0.01 || this.weather.rainRate > 0.01;
         this.skyHour = hour != null ? hour : 12;
         this.envOnly = hour == null;
         if (this.sky) {
+          this.sky.keepMoon(scene);
           this.sky.setState(this.skyActive, this.skyHour);
           this.sky.update(scene, activeCamera, this.envOnly);
         }
@@ -20375,7 +20382,7 @@ uniform float polyfxGlowIntensity;`
         }
         if (this.carLights) {
           const dusk = this.skyActive && !this.envOnly && this.sky && this.sky.sunDir.y < 0.1;
-          if (this.carLightsEnabled) this.carLights.update(scene, this.headlightsForce || this.weatherHeadlights || dusk, activeCamera);
+          if (this.carLightsEnabled) this.carLights.update(scene, this._headlightsReady(renderer, scene, activeCamera, this.headlightsForce || this.weatherHeadlights || dusk), activeCamera);
           else this.carLights.disableAll();
         }
         let underglowSetting = this.underglowOverride != null ? this.underglowOverride : 0;
@@ -20432,10 +20439,108 @@ uniform float polyfxGlowIntensity;`
     // stock brake input, even mid-air) recompiled the whole scene mid-race: ~50 ms on Photoreal, up
     // to seconds on Ultra. This compiles each spot-light count the car lights can reach in the
     // background (compileAsync) whenever the cars or the render settings change.
+    // The first frame of a picked time of day compiled the sky dome, clouds, stars and moon (~0.8 s on Ultra). They
+    // compile in the background the first time each scene is drawn; a time of day picked before they are done waits
+    // (2 s at most). A night track's first frames are the race loading, so it is night by the time the race shows.
+    _skyReady(renderer, scene, camera) {
+      const sky = this.sky;
+      if (sky._warmScene === scene) {
+        if (!sky._warmDone && this._programsReady(renderer)) sky._warmDone = true;
+        return sky._warmDone || performance.now() - sky._warmAt > 2e3;
+      }
+      sky._warmScene = scene;
+      sky._warmDone = false;
+      sky._warmAt = performance.now();
+      const parts = [sky.sky, sky.clouds, sky.moon, sky.stars].filter((o) => !o.parent);
+      if (!parts.length || typeof renderer.compileAsync !== "function") return sky._warmDone = true;
+      const holder = new Scene();
+      for (const o of parts) holder.add(o);
+      const target = renderer.getRenderTarget();
+      let job = null;
+      try {
+        renderer.setRenderTarget(this.composer.renderTarget1);
+        job = renderer.compileAsync(holder, camera, scene);
+      } catch (e) {
+        console.warn("[Prism] sky prewarm failed:", e);
+      } finally {
+        renderer.setRenderTarget(target);
+        for (const o of parts) holder.remove(o);
+      }
+      if (!job) sky._warmDone = true;
+      return sky._warmDone;
+    }
+    // Every shader program three has made is compiled (KHR_parallel_shader_compile status, which never waits).
+    // compileAsync's promise only looks at each material's last variant, so it settles while others still compile.
+    _programsReady(renderer) {
+      return renderer.info.programs.every((p) => typeof p.isReady !== "function" || p.isReady());
+    }
+    // Headlights come on (dusk, night tracks) once every spot light count they can bring is compiled in the
+    // background, a moment after they are asked for, instead of recompiling the scene in that frame.
+    _headlightsReady(renderer, scene, camera, want) {
+      const lights = this.carLights;
+      if (!want || !this.carLightsEnabled || !lights.cfg.enabled) {
+        this._headOn = false;
+        this._headWarm = null;
+        return false;
+      }
+      if (this._headOn) return true;
+      if (!this._headWarm) {
+        this._headWarm = { at: performance.now() };
+        if (!this._compileSpotCounts(renderer, scene, camera, true)) this._headOn = true;
+        return this._headOn;
+      }
+      if (this._programsReady(renderer) || performance.now() - this._headWarm.at > 3e3) this._headOn = true;
+      return this._headOn;
+    }
+    // Compiles every count of visible car spot lights (0 to MAX_CAR_SPOTS) the cars can reach, headlights included
+    // when asked, against the composer's target so the programs match the RenderPass. Resolves when all are ready.
+    _compileSpotCounts(renderer, scene, camera, headlights) {
+      const lights = this.carLights;
+      if (!lights || !lights.cars.size || typeof renderer.compileAsync !== "function") return null;
+      const cars = [...lights.cars.values()];
+      const spots = cars.map((c) => c.brakeSpot);
+      if (headlights) for (const c of cars) spots.push(c.headL.spot, c.headR.spot);
+      const visible = spots.map((s) => s.visible);
+      const current = visible.filter(Boolean).length;
+      const target = renderer.getRenderTarget();
+      const jobs = [];
+      // compile() leaves every material on the last variant it built. Lit materials pick their own again at the next
+      // render (the light count changed), unlit ones (sky, clouds, basic) don't and would wait for that variant's
+      // compile in the middle of a frame, so they get their program back.
+      const unlit = [];
+      scene.traverse((o) => {
+        for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) {
+          if (m.isMeshLambertMaterial || m.isMeshToonMaterial || m.isMeshPhongMaterial || m.isMeshStandardMaterial || m.isShadowMaterial || m.isShaderMaterial && m.lights === true) continue;
+          const p = renderer.properties.get(m);
+          if (p.currentProgram) unlit.push([p, p.currentProgram]);
+        }
+      });
+      renderer.setRenderTarget(this.composer.renderTarget1);
+      try {
+        for (let k = 0; k <= Math.min(spots.length, MAX_CAR_SPOTS); k++) {
+          if (k === current) continue;
+          spots.forEach((s, i) => s.visible = i < k);
+          jobs.push(renderer.compileAsync(scene, camera).catch(() => {
+          }));
+        }
+      } catch (e) {
+        console.warn("[Prism] light prewarm failed:", e);
+      } finally {
+        spots.forEach((s, i) => s.visible = visible[i]);
+        renderer.setRenderTarget(target);
+        for (const [p, program] of unlit) {
+          if (p.currentProgram !== program) {
+            p.currentProgram = program;
+            p.uniformsList = null;
+          }
+        }
+      }
+      return Promise.all(jobs);
+    }
     _prewarmLightVariants(renderer, scene, camera) {
       const lights = this.carLights;
       if (!lights || !lights.cars.size || typeof renderer.compileAsync !== "function") return;
-      const headlights = !!(this.carLightsEnabled && lights.cfg.enabled && (this.headlightsForce || this.weatherHeadlights || this.skyActive && !this.envOnly && this.sky && this.sky.sunDir.y < 0.1));
+      const headlights = !!(this.carLightsEnabled && lights.cfg.enabled && this._headOn);
       const sig = [lights.version, this.preset, this._appliedColorCorrect, this.photoWasActive, renderer.shadowMap.enabled, renderer.shadowMap.type, !!scene.fog, scene.environment ? scene.environment.uuid : "", headlights].join();
       if (sig === this._prewarmSig) return;
       // Cars join a race one a frame (a cup's bots): warm once they have settled, not once per car.
@@ -20447,27 +20552,7 @@ uniform float polyfxGlowIntensity;`
       }
       if (now - this._prewarmAt < 500) return;
       this._prewarmSig = sig;
-      const cars = [...lights.cars.values()];
-      const spots = cars.map((c) => c.brakeSpot);
-      if (headlights) for (const c of cars) spots.push(c.headL.spot, c.headR.spot);
-      const visible = spots.map((s) => s.visible);
-      const current = visible.filter(Boolean).length;
-      const target = renderer.getRenderTarget();
-      // The composer's target, so the programs match the ones the RenderPass will ask for.
-      renderer.setRenderTarget(this.composer.renderTarget1);
-      try {
-        for (let k = 0; k <= Math.min(spots.length, MAX_CAR_SPOTS); k++) {
-          if (k === current) continue;
-          spots.forEach((s, i) => s.visible = i < k);
-          renderer.compileAsync(scene, camera).catch(() => {
-          });
-        }
-      } catch (e) {
-        console.warn("[Prism] light prewarm failed:", e);
-      } finally {
-        spots.forEach((s, i) => s.visible = visible[i]);
-        renderer.setRenderTarget(target);
-      }
+      this._compileSpotCounts(renderer, scene, camera, headlights);
     }
     _ensure(renderer, scene, camera) {
       if (this.composer && this.builtFor === renderer) return;
@@ -20984,6 +21069,12 @@ uniform float polyfxGlowIntensity;`
     }
     setTimeOfDayOverride(n) {
       this.todOverride = n == null ? null : Number(n);
+    }
+    // A night track's own time, from its sun direction in degrees (null: the Night preset's 22:00).
+    setTrackSunDegrees(deg) {
+      const h = deg == null ? null : hourForSunDegrees(Number(deg));
+      // Night tracks from before the sun direction set the time keep 22:00 when their direction is a daytime one.
+      this.trackHour = h != null && (h >= 19 || h < 5) ? h : null;
     }
     setUnderglowOverride(n) {
       this.underglowOverride = n == null ? null : Number(n);

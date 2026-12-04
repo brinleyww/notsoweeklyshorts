@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.66",
+        "changes": [
+            "The freeze when the sky turns dark (night tracks, or an hour picked in Prism) is about half as long",
+            "Car headlights come on a moment after it gets dark instead of freezing the game",
+            "Night tracks take their time of day from the track's sun direction, so the moon and shadows come from that side",
+            "Prism's sun follows the same path as a track's sun direction"
+        ]
+    },
+    {
         "version": "v13.65",
         "changes": [
             "Savestates now show the race time they were placed at, next to their speed",

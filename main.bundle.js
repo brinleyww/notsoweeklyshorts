@@ -6178,9 +6178,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                         e(i.get(this, M, "f"));
                     i.get(this, y, "m", N).call(this),
                     i.get(this, y, "m", G).call(this);
-                    // Night tracks: moonlight and night fog here, the dark sky in the sky dome. Prism's own sky takes 22:00.
-                    const night = !0 === e.night;
-                    if (night !== this.nswsNight && (this.nswsNight = night,
+                    // Night tracks: moonlight and night fog here, the dark sky in the sky dome. Prism's own sky takes the time
+                    // the track's sun direction gives (Better Editor track settings), 22:00 for older night tracks.
+                    const night = !0 === e.night, nightDeg = night ? e.toDegrees?.() ?? -1 : null;
+                    if (nightDeg !== this.nswsNight && (this.nswsNight = nightDeg,
+                    window.__PolyFX?.setTrackSunDegrees?.(nightDeg != null && nightDeg >= 0 ? nightDeg : null),
                     window.__PolyFX?.setTimeOfDayOverride?.(night ? 7 : null)),
                     night || this.nswsNightLit) {
                         this.nswsNightLit = night;
@@ -37341,7 +37343,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                             morphTextureStride: I,
                             numDirLights: c.directional.length,
                             numPointLights: c.point.length,
-                            numSpotLights: c.spot.length,
+                            // Only lit materials read spot lights. Keyed by the count anyway, unlit ones (shadow depth, sky, stars) were
+                            // compiled again whenever a car's headlights or brake light came on, in the middle of a frame.
+                            numSpotLights: s.isMeshLambertMaterial || s.isMeshToonMaterial || s.isMeshPhongMaterial || s.isMeshStandardMaterial || s.isShadowMaterial || s.isShaderMaterial && !0 === s.lights ? c.spot.length : 0,
                             numSpotLightMaps: c.spotLightMap.length,
                             numRectAreaLights: c.rectArea.length,
                             numHemiLights: c.hemi.length,
