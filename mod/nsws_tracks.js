@@ -3228,16 +3228,21 @@ select.nt-select{padding-right:10px;cursor:pointer;}
     }
 
     // Share / export.
-    function openShare(items, name) {
+    async function openShare(items, name, opts = {}) {
         const tracks = (Array.isArray(items) ? items : items ? [items] : [])
             .map((t) => (typeof t === "string" ? { code: t } : t || {}))
             .map((t) => ({ id: t.id || null, code: clean(t.code), mode: normMode(t.mode), name: t.name || null, kind: t.kind || null, trackId: t.trackId || null, submitted: t.submitted || null, image: validImage(t.image) }))
             .filter((t) => t.code);
         if (!tracks.length) return alertBox("Pick at least one track to share.");
         const locked = tracks.filter((t) => t.submitted);
-        if (locked.length) {
+        if (locked.length && !opts.override) {
             const names = locked.slice(0, 5).map((t) => "\"" + (t.name || "Untitled track") + "\"").join(", ") + (locked.length > 5 ? " and " + (locked.length - 5) + " more" : "");
             const one = locked.length === 1;
+            const owner = await window.__nswsOwner?.token().catch(() => null);
+            if (owner) {
+                const go = await confirmBox(names + (one ? " was" : " were") + " submitted to Weekly Shorts. Players can't share submitted tracks, but your owner key can.", { title: "Already submitted", ok: "Share anyway" });
+                return go ? openShare(items, name, { override: true }) : undefined;
+            }
             return alertBox(
                 names + (one ? " was" : " were") + " submitted to Weekly Shorts" + (one && locked[0].submitted.at ? " on " + new Date(locked[0].submitted.at).toLocaleDateString() : "") + ", so " + (one ? "it" : "they") + " can't be shared any more. A submitted track that gets posted is disqualified." + (locked.length < tracks.length ? " Pick only the other tracks to share them." : ""),
                 "Already submitted"
