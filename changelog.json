@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.71",
+        "changes": [
+            "Lamp posts, house and tower windows and the lighthouse light up at night and light the road and ground around them",
+            "They start coming on as the sun gets low, before the sky turns to night",
+            "Prism adds a glow in the air around each light",
+            "Ray tracing adds shadows from the lights"
+        ]
+    },
+    {
         "version": "v13.70",
         "changes": [
             "Big tracks with lots of buried scenery skip the triangles you can never see, about half the triangles on the heaviest week tracks",

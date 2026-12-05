@@ -19462,6 +19462,95 @@ uniform float polyfxGlowIntensity;`
       gl_FragColor = vec4(mix(base.rgb, refl, clamp(amount * fade, 0.0, 0.6)), base.a);
     }`
   };
+  // Night lights (mod/nsws_nightlights.js): the lamps and lit windows nearest the camera. The block materials light the
+  // surfaces themselves; this pass adds what a material cannot: the glow of each lamp in the night air (the light
+  // scattered along the view ray up to whatever is in front of it), and with ray tracing on, shadows of the lamps' light,
+  // marched through the depth buffer. A shadow takes away only the share of a pixel that the lamps gave it.
+  var LAMP_MAX = 24;
+  var LampLightShader = {
+    uniforms: {
+      tDiffuse: { value: null },
+      tDepth: { value: null },
+      proj: { value: new Matrix4() },
+      projInv: { value: new Matrix4() },
+      texel: { value: new Vector2(1 / 1920, 1 / 1080) },
+      time: { value: 0 },
+      haze: { value: 0.05 },
+      shadows: { value: 0 },
+      count: { value: 0 },
+      lpos: { value: new Float32Array(LAMP_MAX * 4) },
+      lcol: { value: new Float32Array(LAMP_MAX * 4) },
+      lown: { value: new Float32Array(LAMP_MAX) }
+    },
+    vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+    fragmentShader: `
+    #define LAMP_MAX ${LAMP_MAX}
+    varying vec2 vUv; uniform sampler2D tDiffuse, tDepth; uniform mat4 proj, projInv; uniform vec2 texel; uniform float time, haze, shadows; uniform int count;
+    uniform vec4 lpos[LAMP_MAX]; uniform vec4 lcol[LAMP_MAX]; uniform float lown[LAMP_MAX];
+    float noise(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+    vec3 viewAt(vec2 uv){
+      float d = texture2D(tDepth, uv).x;
+      vec4 v = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+      return v.xyz / v.w;
+    }
+    void main(){
+      vec4 base = texture2D(tDiffuse, vUv);
+      vec3 col = base.rgb;
+      bool sky = texture2D(tDepth, vUv).x >= 0.99999;
+      vec3 p = viewAt(vUv);
+      vec3 rd = normalize(p);
+      float reach = sky ? 900.0 : length(p);
+      if (shadows > 0.0 && !sky) {
+        vec3 r1 = viewAt(vUv + vec2(texel.x, 0.0)) - p, l1 = p - viewAt(vUv - vec2(texel.x, 0.0));
+        vec3 u1 = viewAt(vUv + vec2(0.0, texel.y)) - p, d1 = p - viewAt(vUv - vec2(0.0, texel.y));
+        vec3 n = normalize(cross(abs(r1.z) < abs(l1.z) ? r1 : l1, abs(u1.z) < abs(d1.z) ? u1 : d1));
+        if (dot(n, rd) > 0.0) n = -n;
+        float jitter = noise(gl_FragCoord.xy + fract(time) * 71.0);
+        float given = 0.0, kept = 0.0;
+        for (int i = 0; i < LAMP_MAX; i++) {
+          if (i >= count) break;
+          vec3 to = lpos[i].xyz - p;
+          float d2 = dot(to, to), r = lpos[i].w;
+          if (d2 >= r * r || lown[i] <= 0.0) continue;
+          float a = 1.0 - d2 / (r * r), d = sqrt(d2);
+          vec3 ld = to / max(d, 1e-3);
+          float e = dot(lcol[i].rgb, vec3(0.3, 0.5, 0.2)) * lown[i] * a * a * (0.22 + 0.78 * max(dot(n, ld), 0.0)) / (1.0 + d2 * 0.008);
+          if (e < 0.015) continue;
+          given += e;
+          // Stops short of the lamp: its own head would shade everything it lights.
+          float len = max(d - 1.8, 0.0), dark = 0.0;
+          vec3 from = p + n * (0.05 + reach * 0.0025);
+          for (int k = 0; k < 14; k++) {
+            float t = (float(k) + jitter) / 14.0;
+            vec3 q = from + ld * (len * t * (0.35 + 0.65 * t));
+            if (q.z > -0.05) break;
+            vec4 c = proj * vec4(q, 1.0);
+            vec2 uv = c.xy / c.w * 0.5 + 0.5;
+            if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+            float behind = viewAt(uv).z - q.z;
+            if (behind > 0.06 + reach * 0.004 && behind < 1.6 + len * 0.06) { dark = 1.0; break; }
+          }
+          kept += e * (1.0 - 0.8 * dark);
+        }
+        col *= (1.0 + kept * 1.2) / (1.0 + given * 1.2);
+      }
+      vec3 glow = vec3(0.0);
+      for (int i = 0; i < LAMP_MAX; i++) {
+        if (i >= count) break;
+        vec3 L = lpos[i].xyz;
+        float along = dot(L, rd);
+        float r = lpos[i].w * 0.5;
+        float h = sqrt(max(dot(L, L) - along * along, 0.01));
+        if (h >= r || lcol[i].a <= 0.0) continue;
+        // The light scattered into the eye along the ray: 1 / distance squared from the lamp, summed from the eye to
+        // the first surface.
+        float sum = (atan((reach - along) / h) - atan(-along / h)) / h;
+        float w = 1.0 - h / r;
+        glow += lcol[i].rgb * (lcol[i].a * sum * w * w * min(1.0, h * 2.0 + 0.35));
+      }
+      gl_FragColor = vec4(col + glow * haze, base.a);
+    }`
+  };
   // Player effects (once the separate "Visual FX" popup): lens, colour, film and style effects on the
   // finished frame. Saved under the popup's old storage key, so earlier settings carry over.
   // Each entry: [key, label, min, max, default].
@@ -20164,6 +20253,40 @@ uniform float polyfxGlowIntensity;`
       this.userFxPass.render(renderer, null, rt);
       renderer.setRenderTarget(target);
     }
+    // Night lights: tells mod/nsws_nightlights.js how dark this sky is (a time of day chosen here lights the lamps on
+    // a daytime track too), and feeds the lamp pass the lamps near the camera, in view space.
+    _updateLamps(camera, guardLevel) {
+      const nl = window.NightLights;
+      if (!nl || !this.lamps) return;
+      const sky = this.sky;
+      nl.skyGlow = sky && sky.active && sky._fullEngaged ? MathUtils.clamp(0.5 - sky.sunDir.y * 4, 0, 1) : 0;
+      const depth = nl.count > 0 && nl.glow > 0 && guardLevel < 2 && this.n8ao && this.n8ao.enabled ? this.n8ao.beautyRenderTarget.depthTexture : null;
+      this.lamps.enabled = !!depth;
+      if (!depth) return;
+      const u = this.lamps.material.uniforms;
+      const rt = this.rayTracing && !window.__nswsUltraBlocked?.();
+      u.tDepth.value = depth;
+      u.proj.value.copy(camera.projectionMatrix);
+      u.projInv.value.copy(camera.projectionMatrixInverse);
+      u.texel.value.set(1 / Math.max(1, this.size.x), 1 / Math.max(1, this.size.y));
+      u.time.value = performance.now() / 1e3 % 1e3;
+      u.shadows.value = rt ? 1 : 0;
+      u.haze.value = (rt ? 0.075 : 0.05) * nl.glow;
+      const n = Math.min(nl.count, LAMP_MAX), e = camera.matrixWorldInverse.elements, N = nl.near, P = u.lpos.value, C = u.lcol.value, O = u.lown.value;
+      for (let i = 0; i < n; i++) {
+        const o = i * 9, x = N[o], y = N[o + 1], z = N[o + 2];
+        P[i * 4] = e[0] * x + e[4] * y + e[8] * z + e[12];
+        P[i * 4 + 1] = e[1] * x + e[5] * y + e[9] * z + e[13];
+        P[i * 4 + 2] = e[2] * x + e[6] * y + e[10] * z + e[14];
+        P[i * 4 + 3] = N[o + 3];
+        C[i * 4] = N[o + 4];
+        C[i * 4 + 1] = N[o + 5];
+        C[i * 4 + 2] = N[o + 6];
+        C[i * 4 + 3] = N[o + 7];
+        O[i] = N[o + 8];
+      }
+      u.count.value = n;
+    }
     _updateRay(camera, guardLevel) {
       const depth = this.rayTracing && guardLevel < 2 && this.n8ao && this.n8ao.enabled && !window.__nswsUltraBlocked?.() ? this.n8ao.beautyRenderTarget.depthTexture : null;
       this.rayTrace.enabled = !!depth && this.rayStrength > 0;
@@ -20421,6 +20544,7 @@ uniform float polyfxGlowIntensity;`
           u.warmth.value = lk ? 0.4 : 1;
         }
         this._updateLook(!!this._appliedLook, activeCamera, sunDir);
+        this._updateLamps(activeCamera, guardLevel);
         this._updateRay(activeCamera, guardLevel);
         this.userFxPass.enabled = this.userFx.active() && this._inGame();
         this.userFxPass.linearIn = false;
@@ -20584,9 +20708,12 @@ uniform float polyfxGlowIntensity;`
       this.finish = new FullscreenShaderPass(FinishShader);
       this.rayTrace = new FullscreenShaderPass(RayTraceShader);
       this.rayTrace.enabled = false;
+      this.lamps = new FullscreenShaderPass(LampLightShader);
+      this.lamps.enabled = false;
       this.userFxPass ??= new UserFxPass(this.userFx);
       this.composer.addPass(this.renderPass);
       this.composer.addPass(this.n8ao);
+      this.composer.addPass(this.lamps);
       this.composer.addPass(this.rayTrace);
       this.composer.addPass(this.lookAtmos);
       this.composer.addPass(this.bloom);

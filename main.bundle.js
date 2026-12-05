@@ -6270,6 +6270,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         const fog = i.get(this, T, "f").fog;
                         night && null != fog && !fog.fixedColor && (fog.color.setHex(FOG_COLORS.night), fog.fixedColor = !0)
                     }
+                    self.NightLights?.frame(i.get(this, M, "f"), e);
                     window.__PolyFX ? window.__PolyFX.render(i.get(this, k, "f"), i.get(this, T, "f"), i.get(this, M, "f"), undefined, i.get(this, I, "f")) : i.get(this, k, "f").render(i.get(this, T, "f"), i.get(this, M, "f"))
                 }
                 addMaterial(e) {
@@ -34033,7 +34034,12 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , y = new Map;
                     v.split = A,
                     v.span = span;
-                    const blocks = []
+                    const nlParts = []
+                        , nlAdd = (e, t) => {
+                          const g = e.type.colors.get(t)?.geometry;
+                          g?.userData?.nightLights && nlParts.push({ matrix: e.matrix, geometry: g })
+                      }
+                        , blocks = []
                       , group = (e, t) => {
                         let i = y.get(e.type);
                         null == i && y.set(e.type, i = new Map);
@@ -34044,8 +34050,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                     for (const e of m.get(this, l, "f")) {
                         let t = e.color;
                         t == TrackPartColorId.Default && (t = n),
-                        e.type.configuration.id == Part.Block ? blocks.push([e, t]) : group(e, t)
+                        e.type.configuration.id == Part.Block ? blocks.push([e, t]) : (group(e, t), e.type.configuration.tm && nlAdd(e, t))
                     }
+                    // Night lights: where this track's lamps and lit windows are (their parts' geometry knows them).
+                    self.NightLights && (self.NightLights.group(this, nlParts),
+                    self.NightLights.drawn = m.get(this, a, "f").getSettingBoolean(k.A.LowPerformanceMode) ? 4 : self.NightLights.MAX_DRAWN);
                     const blockType = blocks.length > 0 ? m.get(this, s, "f").getPart(Part.Block) : null
                       , merged = null == blockType ? null : blockMerge(this, blocks, blockType, Math.max(16, Math.floor(Math.min(64, span))), A ? span : 1 / 0, n);
                     if (null != merged)
@@ -34468,6 +34477,7 @@ window.__nswsAutoGhostNote = function(trackId) {
             u = new WeakMap,
             i = new WeakSet,
             p = function() {
+                self.NightLights?.group(this, null);
                 for (const e of m.get(this, u, "f"))
                     m.get(this, r, "f").scene.remove(e),
                     e.dispose?.();
@@ -42627,8 +42637,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                     s.set(this, g, new THREE.MeshLambertMaterial({
                         depthWrite: !1
                     }), "f"),
+                    self.NightLights?.patch(s.get(this, g, "f")),
                     e.addMaterial(s.get(this, g, "f")),
                     s.set(this, m, new THREE.MeshLambertMaterial, "f"),
+                    self.NightLights?.patch(s.get(this, m, "f")),
                     e.addMaterial(s.get(this, m, "f"));
                     s.set(this, A, new THREE.Mesh(new THREE.PlaneGeometry(6 * RenderManager.maxViewDistance,6 * RenderManager.maxViewDistance,10,10),s.get(this, g, "f")), "f"),
                     s.get(this, A, "f").rotation.x = -Math.PI / 2,
@@ -61503,6 +61515,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const s = new THREE.MeshLambertMaterial({
                     vertexColors: !0
                 });
+                // Night lights (mod/nsws_nightlights.js): lamps and lit windows glow and light the blocks after dark.
+                self.NightLights?.patch(s),
                 e.addMaterial(s),
                 this.__tmMaterial = s,
                 this.__tmRenderer = e;
@@ -61826,7 +61840,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         a.setAttribute("color", new THREE.BufferAttribute(r,3)),
                         a.computeVertexNormals();
                         // Water parts come with groups ([first vertex, count, material]) for tm_water.js's see-through material.
-                        const q = BufferGeometryUtils.mergeVertices(a)
+                        const q = self.NightLights ? self.NightLights.geometry(BufferGeometryUtils.mergeVertices(a), i, r, rgb) : BufferGeometryUtils.mergeVertices(a)
                           , water = g && self.TM.water && self.__nswsTMThree ? self.TM.water.material(self.__nswsTMThree) : null;
                         // Lit water joins the shadow cascades like every block material: left out, it took the sun once per
                         // cascade (five times over on Ultra shadows) and came out white. tm_water.js hands over the
