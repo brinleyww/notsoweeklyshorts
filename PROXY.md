@@ -725,7 +725,7 @@ belong to the account, not the device. `mod/nsws_tags.js` draws them; `TAGS` in
 - **Kinds of tag.** Shop tags are bought with points and kept for good. Reward
   tags (`RECRUITER`, `AMBASSADOR`, `HYPE TRAIN`) come free at 5, 15 and 30
   confirmed referrals. Discord tags (`NSWS WINNER`, `CLEAN SWEEP`,
-  `MAPPO BUILDER`, `YOUTUBER`, `AUTHOR TIME`, `OG`) only the owner gives, on Race
+  `MAPPO BUILDER`, `YOUTUBER`, `AUTHOR TIME`, `OG`, `FAN FAVORITE`) only the owner gives, on Race
   Control's Tags tab, by nickname; that tab can also add or take bonus points.
   Nothing syncs with Discord itself. The `DISCORD` tag is different: it comes by itself to players
   who connect Discord and are in the NSWS server (below, "Discord").
@@ -746,6 +746,29 @@ Owner endpoints (owner key as `token`): `/nsws/tagadmin`,
 or exact `nickname`), `/nsws/tagadmin/grant`, `/nsws/tagadmin/bonus`. Deploy
 the Worker before pushing the site; until then the Tags tab and Referrals window
 say they aren't switched on yet.
+
+## Best track votes
+
+Each account has one vote per NSWS week for that week's best track (`mod/nsws_vote.js`: a popup once
+the player has a time on every track of a week, and a line on the week's heading in the Play menu to
+vote or change the vote later). Votes live in the `Accounts` object (`track_votes`, one row per
+account and week, replaced by a new vote).
+
+- `POST /nsws/vote/cast` (`{userToken, week, track}`, `text/plain` JSON, site only). The week's
+  tracks are the anti-cheat's synced tracks for that week, minus boards in `wr_dropped`. Event weeks
+  and weeks after `CURRENT_WEEK` answer 409 `closed`. The first vote on a week asks Kodub for the
+  account's entry on every one of those boards (the secret id first from `HIDDEN_FROM_WEEK` on, then
+  the real one); any without a run answers 409 `{error: "unplayed", missing: [ids]}`. A pass is kept
+  in `vote_played`, so changing a vote costs no upstream requests. Banned accounts and addresses get
+  403. 60 casts per address per 10 minutes. The reply is `{votes, weeks}`.
+- `GET /nsws/vote/results` (site only): `{weeks: {<week>: {votes: {<track>: n}, total, star}}}`,
+  kept 30 s per Worker instance. `star` is the track with the most votes once the week has 3
+  (`VOTE_STAR_MIN`); a tie goes to the track that reached the count first. The page draws a star on
+  that track's tile for everyone. Counts in the vote window stay hidden until the player has voted.
+- `refer/me` returns the account's own votes as `votes` (`{<week>: <track>}`).
+- The `FAN FAVORITE` role (`favorite`) is an owner grant like the Discord roles: track authors are
+  free text in the week list ("Forty, Shovelfish, Hero", "person"), so nothing ties one to an
+  account safely. Give it on Race Control's Roles tab to whoever built the starred track.
 
 ## Competitions (Cuppa)
 

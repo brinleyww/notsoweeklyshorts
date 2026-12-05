@@ -55,6 +55,7 @@
         { id: "author", label: "AUTHOR TIME", group: "discord", need: "Set the Author Time medals for a week." },
         { id: "og", label: "OG", group: "discord", need: "Have played NSWS since the early weeks." },
         { id: "cupchamp", label: "CUP CHAMPION", group: "discord", need: "Given by the owner to cup winners." },
+        { id: "favorite", label: "FAN FAVORITE", group: "discord", need: "Build the track players voted the best of its week." },
         { id: "horseman", label: "HORSEMAN SLAYER", group: "halloween", need: "Beat the Headless Horseman's time on Haunted - Fall to Hell, Halloween 2026." },
         { id: "haunted", label: "HAUNTED", group: "halloween", haunted: true, need: "Get a bingo on the Halloween card, Halloween 2026." },
         { id: "pumpkin", label: "PUMPKIN", group: "halloween", pumpkin: true, need: "Refer a friend or join with a code during the Halloween event, 2026. Both of you get it once the new player uploads a run." },
@@ -91,6 +92,8 @@
 .nsws-tag.t-winner{background:linear-gradient(180deg,#ffe07a,#e0a400);color:#2b1d00;}
 .nsws-tag.t-sweep{background:linear-gradient(90deg,#5b21ff,#c43cff);text-shadow:0 0 6px rgba(255,255,255,.55);}
 .nsws-tag.t-builder{background:#2a9d4b;}
+.nsws-tag.t-favorite{background:#3a2a66;color:#ffd54a;}
+.nsws-tag.t-favorite::before{content:"";flex-shrink:0;width:.8em;height:.8em;background:currentColor;clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);}
 .nsws-tag.t-youtuber{background:#ff0033;}
 .nsws-tag.t-youtuber::before{content:"";flex-shrink:0;border-style:solid;border-width:.32em 0 .32em .52em;border-color:transparent transparent transparent #fff;}
 .nsws-tag.t-author{background:#103d3b;color:#5ff2d6;}

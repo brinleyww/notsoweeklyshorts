@@ -11848,6 +11848,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                         }
                     e.appendChild(c)
                 }
+                // For the best-track star (mod/nsws_vote.js).
+                c.dataset.nswsTrack = s;
                 const u = document.createElement("button");
                 u.className = "button",
                 u.addEventListener("click", ( () => {

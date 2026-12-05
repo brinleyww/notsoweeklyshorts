@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.72",
+        "changes": [
+            "Vote for the best track of a week once you have a time on all of its tracks",
+            "A popup asks when you finish the last one, and you can change your vote from the week's heading in the Play menu",
+            "The track with the most votes gets a star in the Play menu",
+            "New FAN FAVORITE role for whoever built a week's best track"
+        ]
+    },
+    {
         "version": "v13.71",
         "changes": [
             "Lamp posts, house and tower windows and the lighthouse light up at night and light the road and ground around them",

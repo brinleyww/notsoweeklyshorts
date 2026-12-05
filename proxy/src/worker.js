@@ -85,6 +85,7 @@ const IP_BANS_TTL_MS = 2 * 60_000;
 const OWNER_ROUTE = /^\/nsws\/(live|stats|anticheat|announce|tagadmin|ipban|tracks\/admin|feedback\/admin|crates\/admin)(\/|$)/;
 // A track the list doesn't have yet (a new week) is looked up again after this long.
 const TRACK_WEEKS_RETRY_MS = 60_000;
+const VOTE_RESULTS_TTL_MS = 30_000;
 const WR_SEEN_MAX = 2000;
 // KV (FALLBACK): [{from, to}] spells in which this Worker refused uploads for the daily limits. A run the
 // page kept and sent later counts as set when it says only if that moment is inside one of them, give or
@@ -1684,6 +1685,65 @@ async function handleAccounts(request, url, env, fromSite, origin, ipBan) {
     return json(result, origin);
 }
 
+// A week's boards as the anti-cheat has them. track: one the caller expects in the list, so a week synced a
+// moment ago is read again.
+async function weekTracks(env, week, track) {
+    const age = trackWeeks ? Date.now() - trackWeeks.at : Infinity;
+    if (age > TRACK_WEEKS_TTL_MS || (trackWeeks.map.get(track) !== week && age > TRACK_WEEKS_RETRY_MS)) {
+        const anti = antiCheat(env);
+        if (!anti) return [];
+        trackWeeks = { at: Date.now(), map: new Map(await anti.trackWeeks()) };
+    }
+    return [...trackWeeks.map].filter(([, w]) => w === week).map(([id]) => id);
+}
+
+async function hasRun(cfg, request, week, trackId, userId) {
+    const ids = [trackId];
+    if (cfg.trackSalt && cfg.hiddenFromWeek != null && week >= cfg.hiddenFromWeek) ids.unshift(await hiddenTrackId(cfg.trackSalt, week, trackId));
+    for (const id of ids) {
+        const entry = await fetchUpstreamJson(cfg, request, "/v6/leaderboardUserEntry", { version: DEFAULT_VERSION, trackId: id, userTokenHash: userId, onlyVerified: "false" });
+        if (Number.isSafeInteger(entry?.position)) return true;
+    }
+    return false;
+}
+
+let voteResults = null;
+
+// Best track of the week (PROXY.md "Best track votes"): GET vote/results for everyone, POST vote/cast with a token.
+async function handleVote(request, url, env, cfg, origin, ctx) {
+    const stub = accounts(env);
+    if (!stub) return plain(503, "Accounts are off", origin);
+    const path = url.pathname.slice(TRAFFIC_PREFIX.length);
+    if (path === "vote/results" && request.method === "GET") {
+        if (!voteResults || Date.now() - voteResults.at > VOTE_RESULTS_TTL_MS) voteResults = { at: Date.now(), weeks: await stub.voteResults() };
+        return withCors(cachedJson({ weeks: voteResults.weeks }, 30), origin);
+    }
+    if (path !== "vote/cast") return plain(404, "Not found", origin);
+    if (request.method !== "POST") return plain(405, "Method not allowed", origin);
+    const text = await readSmallBody(request, MAX_ACCOUNT_BODY);
+    let body = null;
+    try {
+        body = JSON.parse(text);
+    } catch {}
+    const week = body?.week;
+    if (!HEX64.test(body?.userToken ?? "") || !HEX64.test(body.track ?? "") || !Number.isSafeInteger(week)) return plain(400, "Bad request", origin);
+    if (week < 1 || week === HALLOWEEN.week || (cfg.currentWeek != null && week > cfg.currentWeek)) return json({ error: "closed" }, origin, 409);
+    if (writeFlood(request, "vote/cast", 60)) return plain(429, "Too many requests", origin);
+    const userId = await sha256Hex(body.userToken);
+    if (cfg.ipBan || await accountBanOf(userId, env)) return json({ error: "banned" }, origin, 403);
+    const tracks = await weekTracks(env, week, body.track);
+    let result = await stub.castVote(userId, week, body.track, tracks, false);
+    if (result.check) {
+        const played = await Promise.all(result.check.map((id) => hasRun(cfg, request, week, id, userId)));
+        const missing = result.check.filter((_, i) => !played[i]);
+        if (missing.length) return json({ error: "unplayed", missing }, origin, 409);
+        result = await stub.castVote(userId, week, body.track, tracks, true);
+    }
+    if (result.error) return plain(400, "Bad request", origin);
+    voteResults = { at: Date.now(), weeks: result.weeks };
+    return json(result, origin);
+}
+
 async function readSmallBody(request, limit) {
     const length = Number(request.headers.get("Content-Length"));
     if (length > limit) return null;
@@ -3014,6 +3074,18 @@ export default {
                     noteDoError(err);
                     console.error("accounts error:", err && err.message);
                     return doLimited() ? busy(requestOrigin) : plain(500, "Accounts failed", requestOrigin);
+                }
+            }
+            if (url.pathname.startsWith(TRAFFIC_PREFIX + "vote/")) {
+                if (!fromSite) return forbidden();
+                if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(requestOrigin) });
+                if (doLimited()) return busy(requestOrigin);
+                try {
+                    return await handleVote(request, url, env, cfg, requestOrigin, ctx);
+                } catch (err) {
+                    noteDoError(err);
+                    console.error("vote error:", err && err.message);
+                    return doLimited() ? busy(requestOrigin) : plain(err instanceof UpstreamError ? 502 : 500, "Vote failed", requestOrigin);
                 }
             }
             if (url.pathname === TRAFFIC_PREFIX + "late" && request.method === "GET") {

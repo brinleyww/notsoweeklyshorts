@@ -20,6 +20,8 @@ const CLIP_ID = /^[0-9a-f]{16}$/;
 const HEX64 = /^[0-9a-f]{64}$/;
 // A shorter list means the page's week list didn't load, not that the maps are gone.
 const MIN_KEPT_TRACKS = 20;
+// Votes a week needs before one of its tracks gets the star.
+const VOTE_STAR_MIN = 3;
 const MAX_KEPT_TRACKS = 5000;
 const TAG_COUNTS_MS = 6 * 3600_000;
 const DISCORD_STATE = /^[A-Za-z0-9]{32}$/;
@@ -119,6 +121,7 @@ export const TAGS = {
     author: { kind: "grant" },
     og: { kind: "grant" },
     cupchamp: { kind: "grant" },
+    favorite: { kind: "grant" },
     haunted: { kind: "haunted" },
     pumpkin: { kind: "pumpkin" },
     horseman: { kind: "grant" },
@@ -361,6 +364,13 @@ export class Accounts extends DurableObject {
         this.sql.exec(`CREATE TABLE IF NOT EXISTS chat_blocks (
             user_id TEXT NOT NULL, target TEXT NOT NULL, kind INTEGER NOT NULL, nick TEXT NOT NULL, ref TEXT NOT NULL,
             at INTEGER NOT NULL, PRIMARY KEY (user_id, target)) WITHOUT ROWID`);
+        // One vote per account and week for the week's best track; a new vote replaces it.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS track_votes (
+            user_id TEXT NOT NULL, week INTEGER NOT NULL, track TEXT NOT NULL, at INTEGER NOT NULL,
+            PRIMARY KEY (user_id, week)) WITHOUT ROWID`);
+        // Accounts the Worker found a run from on every track of the week, so changing a vote isn't checked again.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS vote_played (user_id TEXT NOT NULL, week INTEGER NOT NULL, PRIMARY KEY (user_id, week)) WITHOUT ROWID");
+        this.tally = null;
         this.top = null;
         this.wrs = null;
         this.king = null;
@@ -468,6 +478,7 @@ export class Accounts extends DurableObject {
         const gone = [...table.values()].filter((w) => !keep.has(w.track));
         if (!back.length && !gone.length) return { dropped: 0, retags: [] };
         const touched = new Set();
+        this.tally = null;
         this.ctx.storage.transactionSync(() => {
             for (const t of back) {
                 this.sql.exec("DELETE FROM wr_dropped WHERE track = ?", t);
@@ -482,6 +493,50 @@ export class Accounts extends DurableObject {
             }
         });
         return { dropped: gone.length, retags: touched.size ? this.crown(touched) : [] };
+    }
+
+    votesOf(userId) {
+        return Object.fromEntries(this.sql.exec("SELECT week, track FROM track_votes WHERE user_id = ?", userId).toArray().map((r) => [r.week, r.track]));
+    }
+
+    // { week: { votes: { track: n }, total, star } }. The star is the track with the most votes once the week has
+    // VOTE_STAR_MIN; a tie goes to the track that got there first.
+    voteResults() {
+        if (this.tally) return this.tally;
+        this.wrTable();
+        const weeks = {};
+        const last = {};
+        for (const r of this.sql.exec("SELECT week, track, COUNT(*) AS n, MAX(at) AS last FROM track_votes GROUP BY week, track")) {
+            if (this.dropped.has(r.track)) continue;
+            const w = weeks[r.week] ??= { votes: {}, total: 0, star: null };
+            w.votes[r.track] = r.n;
+            w.total += r.n;
+            last[r.track] = r.last;
+        }
+        for (const w of Object.values(weeks)) {
+            if (w.total < VOTE_STAR_MIN) continue;
+            for (const [track, n] of Object.entries(w.votes)) {
+                const top = w.star ? w.votes[w.star] : 0;
+                if (n > top || (n === top && last[track] < last[w.star])) w.star = track;
+            }
+        }
+        return this.tally = weeks;
+    }
+
+    // tracks: the week's boards, from the Worker (the anti-cheat's list). played: the Worker found a run from this
+    // account on each of them. Without it an account voting for the first time gets { check } back: the boards to look at.
+    castVote(userId, week, track, tracks, played) {
+        if (!HEX64.test(userId ?? "") || !Number.isSafeInteger(week) || !Array.isArray(tracks)) return { error: "bad" };
+        this.wrTable();
+        const live = tracks.filter((t) => HEX64.test(t) && !this.dropped.has(t));
+        if (live.length < 2 || !live.includes(track)) return { error: "bad" };
+        if (!this.sql.exec("SELECT 1 FROM vote_played WHERE user_id = ? AND week = ?", userId, week).toArray().length) {
+            if (played !== true) return { check: live };
+            this.sql.exec("INSERT OR IGNORE INTO vote_played (user_id, week) VALUES (?, ?)", userId, week);
+        }
+        this.sql.exec("INSERT OR REPLACE INTO track_votes (user_id, week, track, at) VALUES (?, ?, ?, ?)", userId, week, track, Date.now());
+        this.tally = null;
+        return { votes: this.votesOf(userId), weeks: this.voteResults() };
     }
 
     // Most WRs wins. A tie keeps the current King; with no King among the tied, whoever got there first.
@@ -840,6 +895,7 @@ export class Accounts extends DurableObject {
             referredBy: by ? { nickname: this.nicknameOf(by) || "a player" } : null,
             top: this.topRecruiters(),
             discord: this.discordOf(userId),
+            votes: this.votesOf(userId),
         };
     }
 
