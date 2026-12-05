@@ -6021,6 +6021,81 @@ window.__nswsAutoGhostNote = function(trackId) {
                 sand: 15322010,
                 night: 1778229
             };
+            // Low performance mode lowers the render resolution by itself while frames stay slow (a weak GPU is limited by
+            // pixels), down to half, and tries a step back up now and then. Frames come at the screen's refresh rate or a
+            // whole fraction of it, so one step often shows nothing: it keeps going down, and only when half the
+            // resolution isn't faster either is it all undone and the scaling rests (the limit there is the CPU).
+            const autoScale = {
+                factor: 1,
+                times: [],
+                last: 0,
+                checked: 0,
+                before: 0,
+                from: 1,
+                raised: !1,
+                restUntil: 0,
+                rest: 12e4,
+                retryAt: 0,
+                retry: 1e4
+            };
+            function autoScaleStep(on, now) {
+                const a = autoScale;
+                if (!on || "visible" != document.visibilityState)
+                    return on || (a.factor = 1,
+                    a.before = 0),
+                    a.times.length = 0,
+                    a.last = 0,
+                    a.factor;
+                const dt = now - a.last;
+                if (dt < 1)
+                    return a.factor;
+                a.last = now;
+                if (dt > 1e3)
+                    return a.times.length = 0,
+                    a.factor;
+                a.times.push(dt);
+                if (a.times.length < 120 || now - a.checked < 3e3)
+                    return a.times.length > 120 && a.times.shift(),
+                    a.factor;
+                a.checked = now;
+                // The mean without the slowest tenth: a median can't tell 40 fps from 30 on a 60 Hz screen.
+                const sorted = a.times.slice().sort((e, t) => e - t)
+                  , kept = Math.floor(.9 * sorted.length);
+                let med = 0;
+                for (let e = 0; e < kept; e++)
+                    med += sorted[e];
+                med /= kept,
+                a.times.length = 0;
+                if (a.before > 0) {
+                    if (med < .93 * a.before)
+                        a.before = 0,
+                        a.rest = 12e4;
+                    else {
+                        if (a.factor > .5)
+                            return a.factor = Math.max(.5, .85 * a.factor);
+                        return a.before = 0,
+                        a.factor = a.from,
+                        a.restUntil = now + a.rest,
+                        a.rest = Math.min(2 * a.rest, 96e4),
+                        a.factor
+                    }
+                }
+                if (med > 22.5) {
+                    if (a.factor > .5 && now >= a.restUntil)
+                        a.raised && (a.retry = Math.min(2 * a.retry, 3e5)),
+                        a.before = med,
+                        a.from = a.factor,
+                        a.factor = Math.max(.5, .85 * a.factor),
+                        a.retryAt = now + a.retry;
+                    a.raised = !1
+                } else
+                    a.raised && (a.retry = 1e4),
+                    a.raised = !1,
+                    a.factor < 1 && now >= a.retryAt && med < 20 && (a.factor = Math.min(1, a.factor / .85),
+                    a.raised = !0,
+                    a.retryAt = now + a.retry);
+                return a.factor
+            }
             class RenderManager {
                 constructor(canvas, settings, fogOverride=null) {
                     y.add(this),
@@ -6076,6 +6151,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         const gl = i.get(this, k, "f").getContext()
                           , dbg = gl.getExtension("WEBGL_debug_renderer_info")
                           , gpu = String(gl.getParameter(dbg ? dbg.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || "").toLowerCase();
+                        this.nswsGpu = gpu;
                         /swiftshader|llvmpipe|softpipe|software|basic render|warp/.test(gpu) ? i.set(this, E, !0, "f") : i.get(this, E, "f") && /nvidia|geforce|quadro|radeon|\bamd\b|intel|apple|adreno|mali/.test(gpu) && i.set(this, E, !1, "f")
                     } catch (e) {}
                     i.get(this, E, "f") && (window.__nswsSoftwareGL = !0);
@@ -6176,6 +6252,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     }
                     for (const e of this.trackCullers)
                         e(i.get(this, M, "f"));
+                    autoScaleStep(!this.sizeOverride && (i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1), performance.now()),
                     i.get(this, y, "m", N).call(this),
                     i.get(this, y, "m", G).call(this);
                     // Night tracks: moonlight and night fog here, the dark sky in the sky dome. Prism's own sky takes the time
@@ -6406,7 +6483,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 // Low performance mode draws at most one pixel per CSS pixel: a phone's 3x screen is 9x the GPU work.
                 const n = i.get(this, k, "f").getPixelRatio()
                   , a = Math.min(i.get(this, k, "f").capabilities.maxTextureSize / window.innerWidth, i.get(this, k, "f").capabilities.maxTextureSize / window.innerHeight, i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ? 1 : 1 / 0)
-                  , s = fixed ? 1 : Math.min(e * t, a);
+                  , s = fixed ? 1 : Math.min(e * t, a) * autoScale.factor;
                 n != s && i.get(this, k, "f").setPixelRatio(s)
             }
             ,
@@ -32983,12 +33060,14 @@ window.__nswsAutoGhostNote = function(trackId) {
             // a track with a lot of different scenery was 150+ draws a frame, and a type with under 24k triangles was one
             // chunk as wide as the track, drawn whenever any of it was in view. Parts are grouped by where they are, so
             // the camera skips what it can't see. A type and colour with over BAKE_DRAW_TRIS triangles on the track stays instanced.
+            // Up to BAKE_LOOSE_TRIS in all there is nothing worth skipping, and each material is one chunk.
             const partBakes = new WeakMap
               , partBaked = new WeakSet
               , BAKE_DRAW_TRIS = 8e3
               , BAKE_TOTAL_TRIS = 3e5
               , BAKE_CHUNK_TRIS = 16e3
               , BAKE_CHUNK_TILES = 48
+              , BAKE_LOOSE_TRIS = 6e4
               , BAKE_MIN_SAVED = 4
               , BAKE_EDIT_WAIT_MS = 1200;
             function bakeable(mesh) {
@@ -32997,7 +33076,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 return !Array.isArray(mesh.material) && !mesh.material.transparent && null != g?.index && 3 == a.position?.itemSize && a.position.array instanceof Float32Array && a.normal?.array instanceof Float32Array && a.color?.array instanceof Float32Array && 3 == a.color.itemSize && a.normal.count == a.position.count && a.color.count == a.position.count && !(mesh.userData?.tufts?.geometry?.attributes?.position?.count > 0)
             }
             // draws: [mesh, parts][]. Returns { chunks: [{material, pos, nor, col, index}], rest: draws left instanced }, or null.
-            function bakePartsOf(draws, span) {
+            // masks: the sealed triangles of some parts (sealedCull), which are left out.
+            function bakePartsOf(draws, span, masks) {
                 const sized = draws.map(d => ({ d, tris: d[0].geometry.index.count / 3 * d[1].length })).sort((a, b) => a.tris - b.tris)
                   , rest = []
                   , byMaterial = new Map;
@@ -33016,6 +33096,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         list.push({ p, g: d[0].geometry })
                 }
                 const maxSpan = Math.min(span, BAKE_CHUNK_TILES)
+                  , loose = total <= BAKE_LOOSE_TRIS
                   , leaves = [];
                 for (const [material, all] of byMaterial) {
                     const stack = [all];
@@ -33028,7 +33109,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             x0 = Math.min(x0, p.x), y0 = Math.min(y0, p.y), z0 = Math.min(z0, p.z),
                             x1 = Math.max(x1, p.x), y1 = Math.max(y1, p.y), z1 = Math.max(z1, p.z);
                         const wide = Math.max(x1 - x0, y1 - y0, z1 - z0);
-                        if (items.length < 2 || tris <= BAKE_CHUNK_TRIS && (wide <= maxSpan || tris <= BAKE_CHUNK_TRIS / 8)) {
+                        if (items.length < 2 || loose || tris <= BAKE_CHUNK_TRIS && (wide <= maxSpan || tris <= BAKE_CHUNK_TRIS / 8)) {
                             leaves.push({ material, items });
                             continue
                         }
@@ -33070,27 +33151,577 @@ window.__nswsAutoGhostNote = function(trackId) {
                             nor[k + 2] = m[2] * a + m[6] * b + m[10] * c
                         }
                         col.set(g.attributes.color.array, 3 * v);
-                        for (let i = 0; i < I.length; i++)
-                            index[o + i] = I[i] + v;
-                        v += n,
-                        o += I.length
+                        const mask = masks?.get(p);
+                        if (mask instanceof Uint8Array)
+                            for (let i = 0; i < I.length; i += 3)
+                                mask[i / 3 >> 3] & 1 << (i / 3 & 7) || (index[o++] = I[i] + v,
+                                index[o++] = I[i + 1] + v,
+                                index[o++] = I[i + 2] + v);
+                        else {
+                            for (let i = 0; i < I.length; i++)
+                                index[o + i] = I[i] + v;
+                            o += I.length
+                        }
+                        v += n
                     }
-                    chunks.push({ material, pos, nor, col, index })
+                    chunks.push({ material, pos, nor, col, index: o < index.length ? index.slice(0, o) : index })
                 }
                 return { chunks, rest }
             }
-            function bakeParts(track, draws, span, color) {
-                const key = span + "|" + color + "|" + draws.map(d => d[0].geometry.id + ":" + d[1].length).join();
+            function bakeParts(track, draws, span, color, masks) {
+                const key = span + "|" + color + "|" + (masks?.size ?? -1) + "|" + draws.map(d => d[0].geometry.id + ":" + d[1].length).join();
                 let c = partBakes.get(track);
                 if (null != c && c.key == key)
                     return c.result;
                 let result = null;
                 try {
-                    result = bakePartsOf(draws, span)
+                    result = bakePartsOf(draws, span, masks)
                 } catch (e) {
                     console.error(e)
                 }
                 return partBakes.set(track, c = {key, result}), partBaked.add(track), result
+            }
+            // Sealed triangles: a triangle whose front side lies wholly inside another part's closed, opaque shell can't be
+            // seen from outside it, so it isn't drawn. A worker tests every part triangle against the closed shells of
+            // the other parts; a track is only changed when enough of its part triangles (Blocks aside) can be left out (SEALED_MIN_SHARE). Parts with every
+            // triangle hidden are left out, parts with some are drawn from baked meshes without them. Drawing only:
+            // the track's parts, the editor and the physics are untouched.
+            const sealedCulls = new WeakMap
+              , sealedDone = new WeakSet
+              , sealedJobs = new Map
+              , SEALED_MIN_TRIS = 6e4
+              , SEALED_MIN_HIDDEN = 2e4
+              , SEALED_MIN_SHARE = .3
+              , SEALED_EDIT_WAIT_MS = 3e3;
+            let sealedWorker, sealedJobId = 0;
+            function sealedSolidMesh(mesh) {
+                const m = mesh?.material
+                  , p = mesh?.geometry?.attributes?.position;
+                return null != m && !Array.isArray(m) && !m.transparent && 0 == m.side && !(m.alphaTest > 0) && !1 !== m.depthWrite && !1 !== m.visible && p?.array instanceof Float32Array && 3 == p.itemSize && !p.isInterleavedBufferAttribute
+            }
+            function sealedTargetMesh(mesh) {
+                const m = mesh?.material
+                  , p = mesh?.geometry?.attributes?.position;
+                return null != m && !Array.isArray(m) && !m.transparent && 0 == m.side && p?.array instanceof Float32Array && 3 == p.itemSize && !p.isInterleavedBufferAttribute
+            }
+            // d: { geoms: [{pos, index}], solidGeom, solidMat, targetGeom, targetMat, targetSolid }. Runs in the worker.
+            function sealedCullOf(d) {
+                const EPS = .01, SHRINK = .01, AMB = 1e-7, CELL = 20;
+                const G = d.geoms.map(g => ({ pos: g.pos, index: g.index, n: (g.index ? g.index.length : g.pos.length / 3) / 3 | 0, solid: void 0, box: null }));
+                // The closed shells of a mesh: connected pieces where every edge has exactly one opposite twin.
+                const solidOf = g => {
+                    if (void 0 !== g.solid)
+                        return g.solid;
+                    g.solid = null;
+                    const P = g.pos, I = g.index, n = g.n, ids = new Map, vid = new Int32Array(3 * n);
+                    let nv = 0;
+                    for (let i = 0; i < 3 * n; i++) {
+                        const v = I ? I[i] : i
+                          , k = Math.round(1024 * P[3 * v]) + "," + Math.round(1024 * P[3 * v + 1]) + "," + Math.round(1024 * P[3 * v + 2]);
+                        let id = ids.get(k);
+                        void 0 === id && ids.set(k, id = nv++),
+                        vid[i] = id
+                    }
+                    const par = new Int32Array(nv);
+                    for (let i = 0; i < nv; i++)
+                        par[i] = i;
+                    const find = a => {
+                        for (; par[a] != a; )
+                            a = par[a] = par[par[a]];
+                        return a
+                    }
+                      , edges = new Map
+                      , dead = new Uint8Array(n)
+                      , bad = new Set;
+                    for (let t = 0; t < n; t++) {
+                        const a = vid[3 * t], b = vid[3 * t + 1], c = vid[3 * t + 2];
+                        if (a == b || b == c || c == a) {
+                            dead[t] = 1;
+                            continue
+                        }
+                        par[find(a)] = find(b),
+                        par[find(b)] = find(c);
+                        for (const k of [a * nv + b, b * nv + c, c * nv + a])
+                            edges.set(k, (edges.get(k) || 0) + 1)
+                    }
+                    for (const [k,c] of edges) {
+                        const a = Math.floor(k / nv), b = k - a * nv;
+                        1 == c && 1 == edges.get(b * nv + a) || bad.add(find(a))
+                    }
+                    const tris = [];
+                    for (let t = 0; t < n; t++)
+                        dead[t] || bad.has(find(vid[3 * t])) || tris.push(t);
+                    const m = tris.length;
+                    if (0 == m)
+                        return null;
+                    const T = new Float64Array(9 * m), B = new Float64Array(6 * m), min = [1 / 0, 1 / 0, 1 / 0], max = [-1 / 0, -1 / 0, -1 / 0];
+                    for (let j = 0; j < m; j++) {
+                        for (let c = 0; c < 3; c++)
+                            B[6 * j + c] = 1 / 0,
+                            B[6 * j + 3 + c] = -1 / 0;
+                        for (let k = 0; k < 3; k++) {
+                            const v = I ? I[3 * tris[j] + k] : 3 * tris[j] + k;
+                            for (let c = 0; c < 3; c++) {
+                                const x = P[3 * v + c];
+                                T[9 * j + 3 * k + c] = x,
+                                x < B[6 * j + c] && (B[6 * j + c] = x),
+                                x > B[6 * j + 3 + c] && (B[6 * j + 3 + c] = x),
+                                x < min[c] && (min[c] = x),
+                                x > max[c] && (max[c] = x)
+                            }
+                        }
+                    }
+                    const N = Math.max(1, Math.min(64, Math.ceil(Math.sqrt(m / 2))));
+                    // Bins over two of the axes: u, w are coordinate indices.
+                    const bins = (u, w) => {
+                        const su = N / Math.max(max[u] - min[u], 1e-9), sw = N / Math.max(max[w] - min[w], 1e-9)
+                          , at = (x, c, s) => Math.max(0, Math.min(N - 1, Math.floor((x - min[c]) * s)))
+                          , count = new Int32Array(N * N + 1);
+                        for (let pass = 0, list = null; pass < 2; pass++) {
+                            for (let j = 0; j < m; j++) {
+                                const u0 = at(B[6 * j + u], u, su), u1 = at(B[6 * j + 3 + u], u, su), w0 = at(B[6 * j + w], w, sw), w1 = at(B[6 * j + 3 + w], w, sw);
+                                for (let a = u0; a <= u1; a++)
+                                    for (let b = w0; b <= w1; b++)
+                                        0 == pass ? count[a + N * b + 1]++ : list[count[a + N * b]++] = j
+                            }
+                            if (0 == pass) {
+                                for (let i = 0; i < N * N; i++)
+                                    count[i + 1] += count[i];
+                                list = new Int32Array(count[N * N])
+                            } else {
+                                for (let i = N * N; i > 0; i--)
+                                    count[i] = count[i - 1];
+                                return count[0] = 0,
+                                { start: count, list, su, sw, at }
+                            }
+                        }
+                    }
+                    ;
+                    return g.solid = { T, B, m, min, max, N, xz: bins(0, 2), yz: bins(1, 2), stamp: new Int32Array(m), tick: 0 }
+                }
+                ;
+                // Crossings of the ray from p along +h (the axis that isn't u or w): 1 inside, 0 outside, -1 can't tell.
+                const parity = (s, grid, u, w, h, p) => {
+                    const pu = p[u], pw = p[w], ph = p[h];
+                    if (pu < s.min[u] || pu > s.max[u] || pw < s.min[w] || pw > s.max[w] || ph < s.min[h] || ph > s.max[h])
+                        return 0;
+                    const T = s.T, cell = grid.at(pu, u, grid.su) + s.N * grid.at(pw, w, grid.sw);
+                    let count = 0;
+                    for (let i = grid.start[cell], e = grid.start[cell + 1]; i < e; i++) {
+                        const o = 9 * grid.list[i]
+                          , au = T[o + u], aw = T[o + w], bu = T[o + 3 + u], bw = T[o + 3 + w], cu = T[o + 6 + u], cw = T[o + 6 + w]
+                          , area = (bu - au) * (cw - aw) - (bw - aw) * (cu - au);
+                        if (area > -1e-12 && area < 1e-12)
+                            continue;
+                        const e0 = ((bu - au) * (pw - aw) - (bw - aw) * (pu - au)) / area
+                          , e1 = ((cu - bu) * (pw - bw) - (cw - bw) * (pu - bu)) / area
+                          , e2 = 1 - e0 - e1;
+                        if (e0 < -AMB || e1 < -AMB || e2 < -AMB)
+                            continue;
+                        if (e0 < AMB || e1 < AMB || e2 < AMB)
+                            return -1;
+                        // e0 weighs c, e1 weighs a, e2 weighs b.
+                        const hh = e1 * T[o + h] + e2 * T[o + 3 + h] + e0 * T[o + 6 + h];
+                        if (hh > ph - 1e-6 && hh < ph + 1e-6)
+                            return -1;
+                        hh > ph && count++
+                    }
+                    return 1 & count
+                }
+                ;
+                // Segment p-q against triangle o of T, touching counts.
+                const segTri = (A, p, q, T, o) => {
+                    const dx = A[q] - A[p], dy = A[q + 1] - A[p + 1], dz = A[q + 2] - A[p + 2]
+                      , ax = T[o], ay = T[o + 1], az = T[o + 2]
+                      , e1x = T[o + 3] - ax, e1y = T[o + 4] - ay, e1z = T[o + 5] - az, e2x = T[o + 6] - ax, e2y = T[o + 7] - ay, e2z = T[o + 8] - az
+                      , hx = dy * e2z - dz * e2y, hy = dz * e2x - dx * e2z, hz = dx * e2y - dy * e2x
+                      , det = e1x * hx + e1y * hy + e1z * hz;
+                    if (det > -1e-14 && det < 1e-14)
+                        return !1;
+                    const inv = 1 / det, sx = A[p] - ax, sy = A[p + 1] - ay, sz = A[p + 2] - az
+                      , u = inv * (sx * hx + sy * hy + sz * hz);
+                    if (u < -1e-6 || u > 1 + 1e-6)
+                        return !1;
+                    const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x
+                      , v = inv * (dx * qx + dy * qy + dz * qz);
+                    if (v < -1e-6 || u + v > 1 + 1e-6)
+                        return !1;
+                    const t = inv * (e2x * qx + e2y * qy + e2z * qz);
+                    return t >= -1e-6 && t <= 1 + 1e-6
+                }
+                  // Signed distances of triangle a's corners (in A at o) from the plane of triangle b (in T at q): 1 all on
+                  // one side, 0 in the plane, -1 across it.
+                  , sides = (A, o, T, q) => {
+                    const ax = T[q], ay = T[q + 1], az = T[q + 2]
+                      , ux = T[q + 3] - ax, uy = T[q + 4] - ay, uz = T[q + 5] - az, vx = T[q + 6] - ax, vy = T[q + 7] - ay, vz = T[q + 8] - az;
+                    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    const l = Math.hypot(nx, ny, nz);
+                    if (l < 1e-12)
+                        return -1;
+                    nx /= l, ny /= l, nz /= l;
+                    const d0 = nx * (A[o] - ax) + ny * (A[o + 1] - ay) + nz * (A[o + 2] - az)
+                      , d1 = nx * (A[o + 3] - ax) + ny * (A[o + 4] - ay) + nz * (A[o + 5] - az)
+                      , d2 = nx * (A[o + 6] - ax) + ny * (A[o + 7] - ay) + nz * (A[o + 8] - az);
+                    return d0 > 1e-5 && d1 > 1e-5 && d2 > 1e-5 || d0 < -1e-5 && d1 < -1e-5 && d2 < -1e-5 ? 1 : Math.abs(d0) <= 1e-5 && Math.abs(d1) <= 1e-5 && Math.abs(d2) <= 1e-5 ? 0 : -1
+                }
+                  // Does the triangle in L (shell space) stay clear of the shell's surface?
+                  , clear = (s, L) => {
+                    const lo = [Math.min(L[0], L[3], L[6]), Math.min(L[1], L[4], L[7]), Math.min(L[2], L[5], L[8])]
+                      , hi = [Math.max(L[0], L[3], L[6]), Math.max(L[1], L[4], L[7]), Math.max(L[2], L[5], L[8])]
+                      , g = s.xz, T = s.T, B = s.B
+                      , u0 = g.at(lo[0], 0, g.su), u1 = g.at(hi[0], 0, g.su), w0 = g.at(lo[2], 2, g.sw), w1 = g.at(hi[2], 2, g.sw)
+                      , tick = ++s.tick;
+                    for (let a = u0; a <= u1; a++)
+                        for (let b = w0; b <= w1; b++)
+                            for (let i = g.start[a + s.N * b], e = g.start[a + s.N * b + 1]; i < e; i++) {
+                                const j = g.list[i];
+                                if (s.stamp[j] == tick)
+                                    continue;
+                                s.stamp[j] = tick;
+                                const k = 6 * j;
+                                if (B[k] > hi[0] + 1e-6 || B[k + 3] < lo[0] - 1e-6 || B[k + 1] > hi[1] + 1e-6 || B[k + 4] < lo[1] - 1e-6 || B[k + 2] > hi[2] + 1e-6 || B[k + 5] < lo[2] - 1e-6)
+                                    continue;
+                                const o = 9 * j, sa = sides(L, 0, T, o);
+                                if (1 == sa)
+                                    continue;
+                                if (0 == sa)
+                                    return !1;
+                                if (1 == sides(T, o, L, 0))
+                                    continue;
+                                if (segTri(L, 0, 3, T, o) || segTri(L, 3, 6, T, o) || segTri(L, 6, 0, T, o) || segTri(T, o, o + 3, L, 0) || segTri(T, o + 3, o + 6, L, 0) || segTri(T, o + 6, o, L, 0))
+                                    return !1
+                            }
+                    return !0
+                }
+                ;
+                // Solid instances: world box, inverse matrix, and a grid of them.
+                const nS = d.solidGeom.length, SM = d.solidMat, sBox = new Float64Array(6 * nS), sInv = new Float64Array(12 * nS), sOk = new Uint8Array(nS), grid = new Map, big = [];
+                const corners = (min, max, M, o, out, k) => {
+                    for (let c = 0; c < 3; c++)
+                        out[k + c] = 1 / 0,
+                        out[k + 3 + c] = -1 / 0;
+                    for (let i = 0; i < 8; i++) {
+                        const x = 1 & i ? max[0] : min[0], y = 2 & i ? max[1] : min[1], z = 4 & i ? max[2] : min[2];
+                        for (let c = 0; c < 3; c++) {
+                            const v = M[o + c] * x + M[o + 4 + c] * y + M[o + 8 + c] * z + M[o + 12 + c];
+                            v < out[k + c] && (out[k + c] = v),
+                            v > out[k + 3 + c] && (out[k + 3 + c] = v)
+                        }
+                    }
+                }
+                ;
+                for (let i = 0; i < nS; i++) {
+                    const s = solidOf(G[d.solidGeom[i]]);
+                    if (null == s)
+                        continue;
+                    const o = 16 * i
+                      , a = SM[o], b = SM[o + 4], c = SM[o + 8], e = SM[o + 1], f = SM[o + 5], g = SM[o + 9], h = SM[o + 2], k = SM[o + 6], l = SM[o + 10]
+                      , det = a * (f * l - g * k) - b * (e * l - g * h) + c * (e * k - f * h);
+                    if (Math.abs(det) < 1e-9)
+                        continue;
+                    const q = 12 * i, r = 1 / det;
+                    sInv[q] = (f * l - g * k) * r, sInv[q + 1] = (c * k - b * l) * r, sInv[q + 2] = (b * g - c * f) * r,
+                    sInv[q + 3] = (g * h - e * l) * r, sInv[q + 4] = (a * l - c * h) * r, sInv[q + 5] = (c * e - a * g) * r,
+                    sInv[q + 6] = (e * k - f * h) * r, sInv[q + 7] = (b * h - a * k) * r, sInv[q + 8] = (a * f - b * e) * r,
+                    sInv[q + 9] = SM[o + 12], sInv[q + 10] = SM[o + 13], sInv[q + 11] = SM[o + 14],
+                    corners(s.min, s.max, SM, o, sBox, 6 * i),
+                    sOk[i] = 1;
+                    const x0 = Math.floor(sBox[6 * i] / CELL), x1 = Math.floor(sBox[6 * i + 3] / CELL), y0 = Math.floor(sBox[6 * i + 1] / CELL), y1 = Math.floor(sBox[6 * i + 4] / CELL), z0 = Math.floor(sBox[6 * i + 2] / CELL), z1 = Math.floor(sBox[6 * i + 5] / CELL);
+                    if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4096) {
+                        big.push(i);
+                        continue
+                    }
+                    for (let x = x0; x <= x1; x++)
+                        for (let y = y0; y <= y1; y++)
+                            for (let z = z0; z <= z1; z++) {
+                                const key = x + 8192 * (y + 8192 * z), cell = grid.get(key);
+                                null == cell ? grid.set(key, [i]) : cell.push(i)
+                            }
+                }
+                const L = new Float64Array(9), cen = [0, 0, 0], W2 = new Float64Array(9);
+                // 2 the triangle W (world) is wholly inside solid i, 1 only its middle is, 0 neither.
+                const within = (i, W) => {
+                    const s = G[d.solidGeom[i]].solid, q = 12 * i;
+                    for (let k = 0; k < 9; k += 3) {
+                        const x = W[k] - sInv[q + 9], y = W[k + 1] - sInv[q + 10], z = W[k + 2] - sInv[q + 11];
+                        L[k] = sInv[q] * x + sInv[q + 1] * y + sInv[q + 2] * z,
+                        L[k + 1] = sInv[q + 3] * x + sInv[q + 4] * y + sInv[q + 5] * z,
+                        L[k + 2] = sInv[q + 6] * x + sInv[q + 7] * y + sInv[q + 8] * z
+                    }
+                    cen[0] = (L[0] + L[3] + L[6]) / 3, cen[1] = (L[1] + L[4] + L[7]) / 3, cen[2] = (L[2] + L[5] + L[8]) / 3;
+                    if (1 != parity(s, s.xz, 0, 2, 1, cen) || 1 != parity(s, s.yz, 1, 2, 0, cen))
+                        return 0;
+                    for (let k = 0; k < 9; k++)
+                        if (L[k] < s.min[k % 3] || L[k] > s.max[k % 3])
+                            return 1;
+                    return clear(s, L) ? 2 : 1
+                }
+                ;
+                let cand = [], tests = 0;
+                const hidden = (ax, ay, az, bx, by, bz, cx, cy, cz, depth) => {
+                    let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay), ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az), nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+                    const l = Math.hypot(nx, ny, nz);
+                    if (l < 1e-8)
+                        return !1;
+                    nx *= EPS / l, ny *= EPS / l, nz *= EPS / l;
+                    const gx = (ax + bx + cx) / 3, gy = (ay + by + cy) / 3, gz = (az + bz + cz) / 3
+                      , W = new Float64Array(9)
+                      , put = (k, x, y, z) => {
+                        const dx = gx - x, dy = gy - y, dz = gz - z, dl = Math.hypot(dx, dy, dz), f = dl > 3 * SHRINK ? SHRINK / dl : .3;
+                        W[k] = x + f * dx + nx, W[k + 1] = y + f * dy + ny, W[k + 2] = z + f * dz + nz
+                    }
+                    ;
+                    put(0, ax, ay, az), put(3, bx, by, bz), put(6, cx, cy, cz);
+                    const px = gx + nx, py = gy + ny, pz = gz + nz;
+                    let any = !1;
+                    for (const i of cand) {
+                        const k = 6 * i;
+                        if (px < sBox[k] || px > sBox[k + 3] || py < sBox[k + 1] || py > sBox[k + 4] || pz < sBox[k + 2] || pz > sBox[k + 5])
+                            continue;
+                        tests++;
+                        const r = within(i, W);
+                        if (2 == r)
+                            return !0;
+                        1 == r && (any = !0)
+                    }
+                    if (!any || depth >= 2 || Math.max(Math.hypot(bx - ax, by - ay, bz - az), Math.hypot(cx - bx, cy - by, cz - bz), Math.hypot(ax - cx, ay - cy, az - cz)) < 4)
+                        return !1;
+                    const mx = (ax + bx) / 2, my = (ay + by) / 2, mz = (az + bz) / 2, ox = (bx + cx) / 2, oy = (by + cy) / 2, oz = (bz + cz) / 2, qx = (cx + ax) / 2, qy = (cy + ay) / 2, qz = (cz + az) / 2;
+                    return hidden(ax, ay, az, mx, my, mz, qx, qy, qz, depth + 1) && hidden(mx, my, mz, bx, by, bz, ox, oy, oz, depth + 1) && hidden(qx, qy, qz, ox, oy, oz, cx, cy, cz, depth + 1) && hidden(mx, my, mz, ox, oy, oz, qx, qy, qz, depth + 1)
+                }
+                ;
+                const nT = d.targetGeom.length, TM = d.targetMat, state = new Uint8Array(nT), counts = new Int32Array(nT), masks = [], seen = new Int32Array(nS).fill(-1), tBox = new Float64Array(6);
+                let hiddenTris = 0, tris = 0;
+                for (let k = 0; k < nT; k++) {
+                    const g = G[d.targetGeom[k]], o = 16 * k, M = TM;
+                    tris += g.n;
+                    const det = M[o] * (M[o + 5] * M[o + 10] - M[o + 9] * M[o + 6]) - M[o + 4] * (M[o + 1] * M[o + 10] - M[o + 9] * M[o + 2]) + M[o + 8] * (M[o + 1] * M[o + 6] - M[o + 5] * M[o + 2]);
+                    if (!(det > 1e-9))
+                        continue;
+                    if (null == g.box) {
+                        const min = [1 / 0, 1 / 0, 1 / 0], max = [-1 / 0, -1 / 0, -1 / 0], P = g.pos;
+                        for (let i = 0; i < P.length; i++)
+                            P[i] < min[i % 3] && (min[i % 3] = P[i]),
+                            P[i] > max[i % 3] && (max[i % 3] = P[i]);
+                        g.box = [min, max]
+                    }
+                    corners(g.box[0], g.box[1], M, o, tBox, 0);
+                    cand = [];
+                    const own = d.targetSolid[k]
+                      , take = i => {
+                        seen[i] != k && (seen[i] = k,
+                        i != own && sOk[i] && !(sBox[6 * i] > tBox[3] + .05 || sBox[6 * i + 3] < tBox[0] - .05 || sBox[6 * i + 1] > tBox[4] + .05 || sBox[6 * i + 4] < tBox[1] - .05 || sBox[6 * i + 2] > tBox[5] + .05 || sBox[6 * i + 5] < tBox[2] - .05) && cand.push(i))
+                    }
+                    ;
+                    const x0 = Math.floor((tBox[0] - .05) / CELL), x1 = Math.floor((tBox[3] + .05) / CELL), y0 = Math.floor((tBox[1] - .05) / CELL), y1 = Math.floor((tBox[4] + .05) / CELL), z0 = Math.floor((tBox[2] - .05) / CELL), z1 = Math.floor((tBox[5] + .05) / CELL);
+                    for (let x = x0; x <= x1; x++)
+                        for (let y = y0; y <= y1; y++)
+                            for (let z = z0; z <= z1; z++) {
+                                const cell = grid.get(x + 8192 * (y + 8192 * z));
+                                if (null != cell)
+                                    for (const i of cell)
+                                        take(i)
+                            }
+                    for (const i of big)
+                        take(i);
+                    if (0 == cand.length)
+                        continue;
+                    const P = g.pos, I = g.index;
+                    let mask = null, count = 0;
+                    for (let t = 0; t < g.n; t++) {
+                        for (let c = 0; c < 3; c++) {
+                            const v = 3 * (I ? I[3 * t + c] : 3 * t + c), x = P[v], y = P[v + 1], z = P[v + 2];
+                            W2[3 * c] = M[o] * x + M[o + 4] * y + M[o + 8] * z + M[o + 12],
+                            W2[3 * c + 1] = M[o + 1] * x + M[o + 5] * y + M[o + 9] * z + M[o + 13],
+                            W2[3 * c + 2] = M[o + 2] * x + M[o + 6] * y + M[o + 10] * z + M[o + 14]
+                        }
+                        hidden(W2[0], W2[1], W2[2], W2[3], W2[4], W2[5], W2[6], W2[7], W2[8], 0) && (mask ?? (mask = new Uint8Array(g.n + 7 >> 3)),
+                        mask[t >> 3] |= 1 << (7 & t),
+                        count++)
+                    }
+                    0 != count && (hiddenTris += count,
+                    counts[k] = count,
+                    count == g.n ? state[k] = 1 : (state[k] = 2,
+                    masks.push([k, mask])))
+                }
+                let solids = 0;
+                for (let i = 0; i < nS; i++)
+                    solids += sOk[i];
+                return { state, counts, masks, hiddenTris, tris, solids, tests }
+            }
+            // input: { targets: [part, mesh][], solids: [part, mesh][], tris }. done({ hidden: Map(part -> 1 | mask), hiddenTris }) or done(null).
+            // Returns true while the worker has it.
+            function runSealedCull(input, done) {
+                if (void 0 === sealedWorker)
+                    try {
+                        const e = sealedCullOf + "\nonmessage = e => { const d = e.data; let out; try { const t = performance.now(); out = sealedCullOf(d); out.ms = performance.now() - t } catch (err) { out = { error: String(err && err.stack || err) } } postMessage({ id: d.id, out }) }";
+                        sealedWorker = new Worker(URL.createObjectURL(new Blob([e],{
+                            type: "text/javascript"
+                        }))),
+                        sealedWorker.onmessage = e => {
+                            const t = sealedJobs.get(e.data.id);
+                            if (sealedJobs.delete(e.data.id), null == t)
+                                return;
+                            const o = e.data.out;
+                            if (null == o?.state)
+                                return console.error("Sealed cull:", o?.error), t.done(null);
+                            const hidden = new Map
+                              , masks = new Map(o.masks);
+                            // A part with only some triangles hidden is drawn without them only if it can be baked.
+                            let hiddenTris = 0;
+                            for (let i = 0; i < o.state.length; i++)
+                                1 == o.state[i] ? (hidden.set(t.targets[i][0], 1),
+                                hiddenTris += o.counts[i]) : 2 == o.state[i] && bakeable(t.targets[i][1]) && (hidden.set(t.targets[i][0], masks.get(i)),
+                                hiddenTris += o.counts[i]);
+                            t.done({hidden, hiddenTris, stats: {hidden: hiddenTris, found: o.hiddenTris, tested: o.tris, solids: o.solids, tests: o.tests, ms: Math.round(o.ms)}})
+                        }
+                        ,
+                        sealedWorker.onerror = () => {
+                            sealedWorker = null;
+                            const e = [...sealedJobs.values()];
+                            sealedJobs.clear();
+                            for (const t of e)
+                                t.done(null)
+                        }
+                    } catch {
+                        sealedWorker = null
+                    }
+                if (null == sealedWorker)
+                    return !1;
+                const geomAt = new Map
+                  , geoms = []
+                  , geomOf = g => {
+                    let i = geomAt.get(g);
+                    return null == i && (geomAt.set(g, i = geoms.length),
+                    geoms.push({pos: g.attributes.position.array, index: null != g.index ? g.index.array : null})),
+                    i
+                }
+                  , pack = list => {
+                    const geom = new Int32Array(list.length)
+                      , mat = new Float64Array(16 * list.length);
+                    for (let i = 0; i < list.length; i++)
+                        geom[i] = geomOf(list[i][1].geometry),
+                        mat.set(list[i][0].matrix.elements, 16 * i);
+                    return [geom, mat]
+                }
+                  , [solidGeom,solidMat] = pack(input.solids)
+                  , [targetGeom,targetMat] = pack(input.targets)
+                  , solidAt = new Map(input.solids.map((e, i) => [e[0], i]))
+                  , targetSolid = Int32Array.from(input.targets, e => solidAt.get(e[0]) ?? -1)
+                  , id = ++sealedJobId;
+                sealedJobs.set(id, {targets: input.targets, done});
+                try {
+                    sealedWorker.postMessage({id, geoms, solidGeom, solidMat, targetGeom, targetMat, targetSolid}, [solidGeom.buffer, solidMat.buffer, targetGeom.buffer, targetMat.buffer, targetSolid.buffer])
+                } catch (e) {
+                    return sealedJobs.delete(id), console.error(e), !1
+                }
+                return !0
+            }
+            // Cached per track until a part changes. A track that changed after its first try (an edit, or parts that
+            // loaded later) is only tried again with again set: generateMeshes does that once the changes pause.
+            function sealedCull(track, key, input, again) {
+                if (self.__nswsSealedOff || "undefined" == typeof Worker)
+                    return null;
+                let c = sealedCulls.get(track);
+                if (null != c && c.key == key)
+                    return c;
+                if (null == c && sealedDone.has(track) && !again)
+                    return null;
+                sealedCulls.set(track, c = {key, result: null, pending: !1, chunks: null, chunksKey: null}),
+                sealedDone.add(track);
+                let d = null;
+                try {
+                    d = input()
+                } catch (e) {
+                    console.error(e)
+                }
+                if (null == d || d.tris < SEALED_MIN_TRIS || 0 == d.targets.length || 0 == d.solids.length)
+                    return c;
+                c.pending = runSealedCull(d, r => {
+                    c.pending = !1;
+                    if (null == r)
+                        return;
+                    r.stats.tris = d.tris,
+                    r.stats.used = r.hiddenTris >= SEALED_MIN_HIDDEN && r.hiddenTris >= SEALED_MIN_SHARE * d.tris,
+                    self.__nswsSealedStats = r.stats,
+                    r.stats.used && sealedCulls.get(track) === c && (c.result = r.hidden,
+                    trackRenderStates.get(track)?.sealedSwap?.())
+                });
+                return c
+            }
+            // items: [{p, g, material, mask}]. World-space meshes of the triangles the masks leave, grouped by material and place.
+            function sealedChunksOf(items, span) {
+                const byMaterial = new Map
+                  , maxSpan = Math.min(span, BAKE_CHUNK_TILES)
+                  , chunks = [];
+                let total = 0;
+                for (const e of items) {
+                    let n = 0;
+                    for (let t = 0, T = e.g.index.count / 3; t < T; t++)
+                        e.mask[t >> 3] & 1 << (7 & t) || n++;
+                    e.tris = n,
+                    total += n;
+                    const list = byMaterial.get(e.material);
+                    null == list ? byMaterial.set(e.material, [e]) : list.push(e)
+                }
+                for (const [material,all] of byMaterial) {
+                    const stack = [all];
+                    for (; stack.length > 0; ) {
+                        const list = stack.pop();
+                        let tris = 0, verts = 0
+                          , x0 = 1 / 0, y0 = 1 / 0, z0 = 1 / 0, x1 = -1 / 0, y1 = -1 / 0, z1 = -1 / 0;
+                        for (const {p, g, tris: n} of list)
+                            tris += n,
+                            verts += g.attributes.position.count,
+                            x0 = Math.min(x0, p.x), y0 = Math.min(y0, p.y), z0 = Math.min(z0, p.z),
+                            x1 = Math.max(x1, p.x), y1 = Math.max(y1, p.y), z1 = Math.max(z1, p.z);
+                        const wide = Math.max(x1 - x0, y1 - y0, z1 - z0);
+                        if (list.length > 1 && total > BAKE_LOOSE_TRIS && (tris > BAKE_CHUNK_TRIS || wide > maxSpan && tris > BAKE_CHUNK_TRIS / 8)) {
+                            const axis = x1 - x0 >= z1 - z0 && x1 - x0 >= y1 - y0 ? "x" : z1 - z0 >= y1 - y0 ? "z" : "y";
+                            list.sort((a, b) => a.p[axis] - b.p[axis]);
+                            const half = list.length >> 1;
+                            stack.push(list.slice(0, half), list.slice(half));
+                            continue
+                        }
+                        const pos = new Float32Array(3 * verts)
+                          , nor = new Float32Array(3 * verts)
+                          , col = new Float32Array(3 * verts)
+                          , index = new Uint32Array(3 * tris);
+                        let v = 0
+                          , o = 0;
+                        for (const {p, g, mask} of list) {
+                            const m = p.matrix.elements
+                              , P = g.attributes.position.array
+                              , N = g.attributes.normal.array
+                              , C = g.attributes.color.array
+                              , I = g.index.array
+                              , at = new Int32Array(g.attributes.position.count).fill(-1);
+                            for (let t = 0, T = I.length / 3; t < T; t++) {
+                                if (mask[t >> 3] & 1 << (7 & t))
+                                    continue;
+                                for (let c = 0; c < 3; c++) {
+                                    const j = I[3 * t + c];
+                                    let k = at[j];
+                                    if (k < 0) {
+                                        k = at[j] = v++;
+                                        const x = P[3 * j], y = P[3 * j + 1], z = P[3 * j + 2]
+                                          , a = N[3 * j], b = N[3 * j + 1], e = N[3 * j + 2];
+                                        pos[3 * k] = m[0] * x + m[4] * y + m[8] * z + m[12],
+                                        pos[3 * k + 1] = m[1] * x + m[5] * y + m[9] * z + m[13],
+                                        pos[3 * k + 2] = m[2] * x + m[6] * y + m[10] * z + m[14],
+                                        nor[3 * k] = m[0] * a + m[4] * b + m[8] * e,
+                                        nor[3 * k + 1] = m[1] * a + m[5] * b + m[9] * e,
+                                        nor[3 * k + 2] = m[2] * a + m[6] * b + m[10] * e,
+                                        col[3 * k] = C[3 * j], col[3 * k + 1] = C[3 * j + 1], col[3 * k + 2] = C[3 * j + 2]
+                                    }
+                                    index[o++] = k
+                                }
+                            }
+                        }
+                        0 != o && chunks.push({material, pos: pos.slice(0, 3 * v), nor: nor.slice(0, 3 * v), col: col.slice(0, 3 * v), index: v > 65535 ? index : Uint16Array.from(index)})
+                    }
+                }
+                return chunks
             }
             // Chunk width in 5 m tiles (5/3 of the cull distance), so far chunks drop out instead of staying drawn for one close part.
             function trackChunkSpan(e) {
@@ -33113,6 +33744,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     blockMeshes: [],
                     blockSwap: null,
                     coplanarSwap: null,
+                    sealedSwap: null,
+                    sealedTimer: null,
                     bakeTimer: null,
                     flatMaterial: null,
                     cull: null,
@@ -33229,7 +33862,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     m.set(this, o, e.clone(), "f")
                 }
                 clear() {
-                    blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this),
+                    blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this),
                     m.get(this, l, "f").length = 0,
                     m.get(this, c, "f").clear(),
                     m.get(this, h, "f").clear(),
@@ -33277,7 +33910,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , g = new THREE.Vector3(e * M.partSize,t * M.partSize,n * M.partSize)
                       , v = (new THREE.Matrix4).compose(g, f, new THREE.Vector3(1,1,1))
                       , y = new T(e,t,n,r,a,o,p,v,d,u);
-                    if (blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this),
+                    if (blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this),
                     m.get(this, l, "f").push(y),
                     t + lowestTileY(p.configuration.tiles, r, a) < 0)
                         throw new Error("Track part below ground");
@@ -33511,6 +34144,72 @@ window.__nswsAutoGhostNote = function(trackId) {
                         v.coplanarSwap = null,
                         list.length > 0 && this.generateMeshes()
                     } : null;
+                    // Sealed triangles (sealedCull), once the coplanar merge has settled.
+                    const meshOf = new Map
+                      , fullMesh = (e, t) => {
+                        let i = meshOf.get(e);
+                        null == i && meshOf.set(e, i = new Map);
+                        let n = i.get(t);
+                        return void 0 === n && i.set(t, n = e.colors.get(t) ?? null),
+                        n
+                    }
+                      , sealedKey = (A ? span : 1 / 0) + "|" + n + "|" + (coplanar?.involved.size ?? -1)
+                      , sealedInput = () => {
+                        const targets = []
+                          , solids = []
+                          , count = g => (null != g.index ? g.index.count : g.attributes.position.count) / 3;
+                        let tris = 0;
+                        for (const [e,t] of blocks) {
+                            const n = fullMesh(blockType, t);
+                            sealedSolidMesh(n) && solids.push([e, n])
+                        }
+                        for (const [e,byColor] of y)
+                            if (e != blockType)
+                                for (const [t,parts] of byColor) {
+                                    const n = fullMesh(e, t);
+                                    if (null == n)
+                                        continue;
+                                    const solid = sealedSolidMesh(n)
+                                      , rest = null != coplanar && parts.some(p => coplanar.involved.has(p)) ? restOfMesh(n) : null;
+                                    for (const p of parts) {
+                                        solid && solids.push([p, n]);
+                                        const d = null != coplanar && coplanar.involved.has(p) ? rest : n;
+                                        null != d && (tris += count(d.geometry),
+                                        sealedTargetMesh(d) && targets.push([p, d]))
+                                    }
+                                }
+                        return {targets, solids, tris}
+                    }
+                      , sealedWait = job => {
+                        v.sealedSwap = job?.pending ? () => {
+                            v.sealedSwap = null,
+                            list.length > 0 && this.generateMeshes()
+                        } : null
+                    }
+                      , sealedJob = null != v.coplanarSwap ? null : sealedCull(this, sealedKey, sealedInput, !1)
+                      , sealed = sealedJob?.result ?? null
+                      , sealedItems = []
+                      , sealedDrop = parts => null == sealed ? parts : parts.filter(p => 1 !== sealed.get(p))
+                      , sealedInstanced = (mesh, parts, out) => {
+                        const k = null == sealed ? parts : parts.filter(p => {
+                            const h = sealed.get(p);
+                            return void 0 === h || (sealedItems.push({p, g: mesh.geometry, material: mesh.material, mask: h}),
+                            !1)
+                        });
+                        k.length > 0 && addInstanced(mesh, k, out)
+                    }
+                    ;
+                    // Tried later when the coplanar merge is still out (it may end without a rebuild) or the track changed.
+                    const sealedLater = ms => {
+                        v.sealedTimer = setTimeout(( () => {
+                            v.sealedTimer = null,
+                            0 == list.length || (coplanarMerges.get(this)?.pending ? sealedLater(500) : sealedWait(sealedCull(this, sealedKey, sealedInput, !0)))
+                        }
+                        ), ms)
+                    }
+                    ;
+                    sealedWait(sealedJob),
+                    null == sealedJob && (null != v.coplanarSwap || !sealedCulls.has(this) && sealedDone.has(this)) && sealedLater(sealedDone.has(this) ? SEALED_EDIT_WAIT_MS : 500);
                     const small = [];
                     for (const e of m.get(this, s, "f").getAllParts())
                         for (const t of e.colors.keys()) {
@@ -33522,12 +34221,19 @@ window.__nswsAutoGhostNote = function(trackId) {
                                 throw new Error("Mesh is not loaded");
                             if (null != coplanar && i.some(e => coplanar.involved.has(e))) {
                                 const rest = restOfMesh(n);
-                                null != rest && addInstanced(rest, i.filter(e => coplanar.involved.has(e)), null),
+                                null != rest && sealedInstanced(rest, sealedDrop(i.filter(e => coplanar.involved.has(e))), null),
                                 i = i.filter(e => !coplanar.involved.has(e));
                                 if (0 == i.length)
                                     continue
                             }
-                            e != blockType && bakeable(n) ? small.push([n, i]) : addInstanced(n, i, e == blockType ? v.blockMeshes : null)
+                            if (e == blockType) {
+                                addInstanced(n, i, v.blockMeshes);
+                                continue
+                            }
+                            i = sealedDrop(i);
+                            if (0 == i.length)
+                                continue;
+                            bakeable(n) ? small.push([n, i]) : addInstanced(n, i, null)
                         }
                     // An edited track (the editor rebuilds its meshes on every edit) is baked once the edits pause.
                     let baked = null;
@@ -33535,7 +34241,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         const cached = partBakes.get(this);
                         clearTimeout(v.bakeTimer),
                         v.bakeTimer = null,
-                        null != cached || !partBaked.has(this) || v.bakeNow ? baked = bakeParts(this, small, A ? span : 1 / 0, n) : v.bakeTimer = setTimeout(( () => {
+                        null != cached || !partBaked.has(this) || v.bakeNow ? baked = bakeParts(this, small, A ? span : 1 / 0, n, sealed) : v.bakeTimer = setTimeout(( () => {
                             v.bakeTimer = null;
                             if (list.length > 0 && !partBakes.has(this)) {
                                 v.bakeNow = !0;
@@ -33549,7 +34255,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         ), BAKE_EDIT_WAIT_MS)
                     }
                     for (const [e,t] of null != baked ? baked.rest : small)
-                        addInstanced(e, t, null);
+                        sealedInstanced(e, t, null);
                     if (null != baked)
                         for (const e of baked.chunks) {
                             const a = new THREE.BufferGeometry;
@@ -33579,6 +34285,25 @@ window.__nswsAutoGhostNote = function(trackId) {
                             t.setMatrixAt(0, identity[0]),
                             addMesh(a, t, identity, null)
                         }
+                    if (sealedItems.length > 0) {
+                        const key = A ? span : 1 / 0;
+                        null != sealedJob.chunks && sealedJob.chunksKey == key || (sealedJob.chunks = sealedChunksOf(sealedItems, key),
+                        sealedJob.chunksKey = key);
+                        for (const e of sealedJob.chunks) {
+                            const a = new THREE.BufferGeometry;
+                            a.setAttribute("position", new THREE.BufferAttribute(e.pos,3)),
+                            a.setAttribute("normal", new THREE.BufferAttribute(e.nor,3)),
+                            a.setAttribute("color", new THREE.BufferAttribute(e.col,3)),
+                            a.setIndex(new THREE.BufferAttribute(e.index,1)),
+                            a.name = "sealed",
+                            a.computeBoundingBox(),
+                            a.computeBoundingSphere(),
+                            v.ownGeometries.push(a);
+                            const t = new THREE.InstancedMesh(a,e.material,1);
+                            t.setMatrixAt(0, identity[0]),
+                            addMesh(a, t, identity, null)
+                        }
+                    }
                     null != merged?.chunks ? addMerged(merged.chunks, v.blockMeshes) : null != merged && (v.blockSwap = chunks => {
                         v.blockSwap = null;
                         const old = new Set;
@@ -33728,6 +34453,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     }
                     )),
                     partBaked.delete(this),
+                    sealedDone.delete(this),
                     !0
                 }
             }
@@ -33756,6 +34482,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e.blockMeshes = [],
                 e.blockSwap = null,
                 e.coplanarSwap = null,
+                e.sealedSwap = null,
+                clearTimeout(e.sealedTimer),
+                e.sealedTimer = null,
                 clearTimeout(e.bakeTimer),
                 e.bakeTimer = null,
                 e.meshes = [],
@@ -33768,7 +34497,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e < 0 || e >= m.get(this, l, "f").length)
                     throw new Error("Track part index out of bounds");
                 const t = m.get(this, l, "f")[e];
-                blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this),
+                blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this),
                 m.get(this, l, "f").splice(e, 1);
                 t.type.configuration.tiles.rotated(t.rotation, t.rotationAxis).forEach(( (e, n, i) => {
                     const r = (t.x + e).toString() + "|" + (t.y + n).toString() + "|" + (t.z + i).toString()
@@ -55335,12 +56064,19 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         // navigator.deviceMemory is rounded to a power of two and missing outside Chromium. Android
         // Chrome stops at 8, so every Android phone counts as under 16 GB.
+        // Graphics built into the processor (Intel other than Arc, AMD's "Radeon Graphics" and Vega) share the
+        // computer's memory and are several times slower than a graphics card.
+        function isIntegratedGpu(name) {
+            const gpu = String(name || "").toLowerCase();
+            return /intel/.test(gpu) && !/\barc\b/.test(gpu) || /radeon(\(tm\))? (r\d )?graphics|radeon(\(tm\))? vega|radeon\(tm\) \d{3}m\b/.test(gpu);
+        }
         function autoPickDevicePreset(renderer, settings, meshes) {
-            const memory = navigator.deviceMemory;
-            if ("number" != typeof memory || !(memory > 0) || memory >= 16)
+            const memory = navigator.deviceMemory
+              , small = "number" == typeof memory && memory > 0 && memory < 16;
+            if (!small && !isIntegratedGpu(renderer.nswsGpu))
                 return !1;
             applyDevicePreset(DEVICE_PRESETS[0], renderer, settings, meshes);
-            showGraphicsNote("Graphics are set to Low End Device because this device has less than 16 GB of memory. You can change it at the top of Settings.");
+            showGraphicsNote("Graphics are set to Low End Device because this device has " + (small ? "less than 16 GB of memory" : "integrated graphics") + ". You can change it at the top of Settings.");
             return !0;
         }
         // Anything above High End Device (Medium shadows or more, PolyFX Enhanced or more) can freeze a weak

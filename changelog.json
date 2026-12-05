@@ -1,5 +1,14 @@
 [
     {
+        "version": "v13.70",
+        "changes": [
+            "Big tracks with lots of buried scenery skip the triangles you can never see, about half the triangles on the heaviest week tracks",
+            "Small tracks are drawn in fewer pieces",
+            "Low performance mode lowers the resolution by itself when the frame rate stays low, and raises it again when it can",
+            "New players on integrated graphics start on Low End Device"
+        ]
+    },
+    {
         "version": "v13.69",
         "changes": [
             "New Music button on the main menu: pick which song plays, make playlists, shuffle and repeat",
