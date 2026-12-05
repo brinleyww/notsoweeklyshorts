@@ -313,7 +313,7 @@ window.__nswsAutoGhostNote = function(trackId) {
         return modifiers.map(m => KEY_MODIFIER_LABELS[m] ?? m).concat(formatKey(code)).join(" + ");
     }
     function isKeyBindingInUse(binding) {
-        const all = (keyBindSettings?.getAllKeyBindings() ?? []).concat(getClipKeyBind(), getVisualFxKeyBind(), getGhostsKeyBind(), getCupChatKeyBind(), CUP_KEYS.map(k => k.get()), POLYFX_KEYBINDS.map(([storageKey, defaultCode]) => getPolyFxKeyBind(storageKey, defaultCode)), window.__nswsRocket?.allKeys() ?? [], window.__nswsAto?.key(), window.__nswsDebug?.key(), window.__nswsGreenTimer?.key());
+        const all = (keyBindSettings?.getAllKeyBindings() ?? []).concat(getClipKeyBind(), getVisualFxKeyBind(), getGhostsKeyBind(), getCupChatKeyBind(), CUP_KEYS.map(k => k.get()), POLYFX_KEYBINDS.map(([storageKey, defaultCode]) => getPolyFxKeyBind(storageKey, defaultCode)), window.__nswsRocket?.allKeys() ?? [], window.__nswsAto?.key(), window.__nswsDebug?.key(), window.__nswsGreenTimer?.key(), window.__nswsMusic?.keys() ?? []);
         return all.some(b => null != b && sameKeyBinding(b, binding));
     }
     // What each key last went down as, so its release matches the same bindings
@@ -42485,6 +42485,15 @@ window.__nswsAutoGhostNote = function(trackId) {
         }
         ,
         M = function(e, t) {
+            // mod/nsws_music.js: while the player has its own song on (or is paused), the theme stays silent.
+            // Races pass t = false, since the theme is for the menu only; the player's songs go by the menu's
+            // Music switch alone, so they keep playing in a race.
+            if (window.__nswsMusic) {
+                const on = !1 !== $c && C.get(this, A, "f").hasLoaded();
+                const vol = Math.min(Math.max(C.get(this, v, "f").getSettingFloat(R.A.MusicVolume), 0), 1) || 0;
+                const master = !this.isAppActive || P.ip() || P.g_() ? 0 : Math.min(Math.max(C.get(this, v, "f").getSettingFloat(R.A.MasterVolume), 0), 1) || 0;
+                window.__nswsMusic.frame(this, on, vol, master) && (t = !1);
+            }
             if (t && C.get(this, A, "f").hasLoaded()) {
                 if (null == C.get(this, b, "f")) {
                     const e = this.getBuffer("music");
@@ -59010,6 +59019,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 ));
                 C.get(this, Bc, "f").appendChild(bingoBtn);
                 C.get(this, Gc, "f").push(bingoBtn);
+            }
+            if (window.__nswsMusic) {
+                const musicBtn = document.createElement("button");
+                musicBtn.className = "button";
+                window.__nswsMusic.mountButton(musicBtn);
+                musicBtn.addEventListener("click", ( () => {
+                    n.playUIClick();
+                    window.__nswsMusic.open();
+                }
+                ));
+                C.get(this, Bc, "f").appendChild(musicBtn);
+                C.get(this, Gc, "f").push(musicBtn);
             }
             if (window.__nswsChangelog) {
                 const changelogBtn = document.createElement("button");

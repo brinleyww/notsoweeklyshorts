@@ -1,5 +1,13 @@
 [
     {
+        "version": "v13.69",
+        "changes": [
+            "New Music button on the main menu: pick which song plays, make playlists, shuffle and repeat",
+            "Add your own music files (they stay in your browser) or paste a YouTube video or playlist link",
+            "Songs you pick keep playing while you race, with keys for play / pause (M), next (.) and previous (,)"
+        ]
+    },
+    {
         "version": "v13.68",
         "changes": [
             "Cup runs count as soon as you finish instead of waiting for a replay check",

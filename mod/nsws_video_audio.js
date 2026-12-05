@@ -256,6 +256,15 @@
                 decoded.delete(id);
                 await tx("readwrite", (st) => st.delete(id));
             },
+            // Where a song streams from, for the music player: { url, revoke } or null.
+            async source(id) {
+                const preset = PRESETS.find((p) => p.id === id);
+                if (preset) return { url: "audio/songs/" + preset.file, revoke() {} };
+                const row = await tx("readonly", (st) => st.get(id));
+                if (!row?.data) return null;
+                const url = URL.createObjectURL(row.data);
+                return { url, revoke: () => URL.revokeObjectURL(url) };
+            },
             // { name, by, start, buffer } or null.
             async load(id) {
                 const preset = PRESETS.find((p) => p.id === id);
