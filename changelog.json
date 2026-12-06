@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.2",
+        "changes": [
+            "No more gray ring on the ground around your car on Ultra",
+            "Car shadows on High End are sharper with a smooth edge"
+        ]
+    },
+    {
         "version": "v14.1",
         "changes": [
             "The new short popup shows the short's picture again instead of a gray box"

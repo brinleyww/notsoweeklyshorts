@@ -18840,7 +18840,7 @@ uniform float polyfxGlowIntensity;`
   function cfgFor(preset) {
     switch (preset) {
       // AO radii are world units (a track tile is 5); a screen-space radius of a few pixels was
-      // invisible. `ao.auto` turns AO on with the preset (NSWS has no PolyModLoader AO setting).
+      // invisible. Kept under 1: at 2 a car's body drew a gray ring on the ground around it. `ao.auto` turns AO on with the preset (NSWS has no PolyModLoader AO setting).
       case PRESET.VERY_LOW:
         return {
           composer: true,
@@ -18861,7 +18861,7 @@ uniform float polyfxGlowIntensity;`
           tone: NoToneMapping,
           exposure: 1,
           env: false,
-          ao: { aoRadius: 2, distanceFalloff: 1, intensity: 3.5, halfRes: true, screenSpaceRadius: false, aoSamples: 8, denoiseSamples: 4, denoiseRadius: 8 },
+          ao: { aoRadius: 0.8, distanceFalloff: 0.5, intensity: 2, halfRes: true, screenSpaceRadius: false, aoSamples: 8, denoiseSamples: 4, denoiseRadius: 8 },
           bloom: { strength: 0.06, radius: 0.45, threshold: 1.8 },
           smaa: true,
           ssr: null,
@@ -18876,7 +18876,7 @@ uniform float polyfxGlowIntensity;`
           exposure: 1,
           env: true,
           envIntensity: 0.3,
-          ao: { auto: true, aoRadius: 2, distanceFalloff: 1, intensity: 4, halfRes: true, screenSpaceRadius: false, aoSamples: 12, denoiseSamples: 8, denoiseRadius: 10 },
+          ao: { auto: true, aoRadius: 0.8, distanceFalloff: 0.5, intensity: 2.2, halfRes: true, screenSpaceRadius: false, aoSamples: 12, denoiseSamples: 8, denoiseRadius: 10 },
           bloom: { strength: 0.08, radius: 0.5, threshold: 1.7 },
           smaa: true,
           ssr: null,
@@ -18891,7 +18891,7 @@ uniform float polyfxGlowIntensity;`
           exposure: 1,
           env: true,
           envIntensity: 0.4,
-          ao: { auto: true, aoRadius: 2, distanceFalloff: 1, intensity: 4.5, halfRes: false, screenSpaceRadius: false, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 12 },
+          ao: { auto: true, aoRadius: 0.8, distanceFalloff: 0.5, intensity: 2.4, halfRes: false, screenSpaceRadius: false, aoSamples: 16, denoiseSamples: 8, denoiseRadius: 12 },
           bloom: { strength: 0.1, radius: 0.55, threshold: 1.6 },
           smaa: true,
           ssr: null,
@@ -18907,7 +18907,7 @@ uniform float polyfxGlowIntensity;`
           exposure: 1,
           env: true,
           envIntensity: 0.5,
-          ao: { auto: true, aoRadius: 2.2, distanceFalloff: 1, intensity: 5, halfRes: false, screenSpaceRadius: false, aoSamples: 24, denoiseSamples: 12, denoiseRadius: 12 },
+          ao: { auto: true, aoRadius: 0.8, distanceFalloff: 0.5, intensity: 2.5, halfRes: false, screenSpaceRadius: false, aoSamples: 24, denoiseSamples: 12, denoiseRadius: 12 },
           bloom: { strength: 0.12, radius: 0.6, threshold: 1.5 },
           smaa: true,
           // SSR and AO both need to own RenderPass and don't compose, so presets leave SSR off
