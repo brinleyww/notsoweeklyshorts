@@ -29,6 +29,8 @@ SHARE_SITE = "https://notweeklyshorts.github.io/"
 DISCORD_CLIENT_ID = "1569192426030112810"
 DISCORD_GUILD_ID = "1519748614681923685"
 DISCORD_INVITE = "https://discord.gg/v5xrXSfvtE"
+# Pinned to the address registered with Discord, so connecting also works on the nsws-api alias.
+DISCORD_REDIRECT = "https://pt-leaderboard-proxy.bringleyw.workers.dev/nsws/discord/callback"
 
 # Cup car states over WebRTC go through this TURN server (ExpressTURN free plan); its login is the
 # secrets TURN_STATIC_USER and TURN_STATIC_PASS. PROXY.md, "Competitions".

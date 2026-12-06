@@ -924,6 +924,17 @@ there is no Kodub matchmaking and nothing peer to peer. `competitions/README.md`
   Cup finishes are checked on the organizer's page instead: each racer's finish carries its replay,
   which the organizer runs through the game's own physics (`competitions/README.md`).
 
+## Second hostname for blocked networks
+
+Securly (school filter) blocks `pt-leaderboard-proxy.bringleyw.workers.dev` by category. `proxy/alias` is
+a separate Worker, `nsws-api`, that forwards every request (WebSockets too) to this one over a service
+binding, so all state stays here. Deploy it from `proxy/alias` with `npx wrangler deploy`; pushes don't
+deploy it. The inline script in `index.html` probes the old host on every load
+(`/be@000…/ok`, a 404 with no DO or upstream call). If that fails and `nsws-api` answers, it stores
+`_nswsApiAlt` for 7 days and reloads once on the alias. A later load that reaches the old host clears it.
+Only blocked players use the alias, because the free plan may count forwarded requests twice.
+`DISCORD_REDIRECT` pins Discord's callback to the old host, the address registered with Discord.
+
 ## HTTPS fallback for sockets
 
 School and work firewalls often block WebSockets but let ordinary HTTPS through (that is why the

@@ -15,7 +15,7 @@
     const BE_REPO = "brinleyww/Better-Editor-PT";
     const BE_DEPLOYS_KEY = "_nswsChangelogBEDeploys";
     const BE_SITE = "https://brinleyww.github.io/Better-Editor-PT/";
-    const BE_MIRROR = "https://pt-leaderboard-proxy.bringleyw.workers.dev/be/";
+    const BE_MIRROR = (window.__nswsApiBase || "https://pt-leaderboard-proxy.bringleyw.workers.dev/") + "be/";
     // Better Editor deploys from before its changelog started.
     const BE_LOG_START = Date.parse("2026-11-21T20:00:00Z");
     // Enough bytes for the newest entry, for the dot.

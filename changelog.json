@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.9",
+        "changes": [
+            "Leaderboards, chat and cups now connect on school networks that blocked them"
+        ]
+    },
+    {
         "version": "v14.8",
         "changes": [
             "Author Times now show to the thousandth and Gold, Silver and Bronze to the hundredth",
