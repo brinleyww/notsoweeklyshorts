@@ -66935,12 +66935,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         return pending;
     }
 
+    // Formula weeks show the Author Time to the thousandth and the other medals to the hundredth, rounded up so the
+    // run a cutoff came from still earns it.
+    function hundredthsUp(frames) {
+        return Math.ceil(frames / 10) / 100;
+    }
+
     // Seconds for each medal, null when the track has none yet, or FETCH_FAILED.
     function fetchMedalTimes(trackId) {
         if (usesMedalFormula(trackId)) {
             return fetchFormulaMedals(trackId).then(function (m) {
                 if (m === FETCH_FAILED || m == null || !Array.isArray(m.frames) || m.frames.length !== 4) return m === FETCH_FAILED ? m : null;
-                return { author: m.frames[0] / 1000, gold: m.frames[1] / 1000, silver: m.frames[2] / 1000, bronze: m.frames[3] / 1000, byAuthor: !!m.author };
+                return { author: m.frames[0] / 1000, gold: hundredthsUp(m.frames[1]), silver: hundredthsUp(m.frames[2]), bronze: hundredthsUp(m.frames[3]), byAuthor: !!m.author, hundredths: true };
             });
         }
         return fetchBenchmarkAT(trackId).then(function (at) {
@@ -66958,8 +66964,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         // rounding, and a tie with the AT must still earn the Author tier.
         var EPS = 0.001;
         if (finishSeconds <= times.author + EPS) return AUTHOR_TIER;
-        // Formula medals are other players' board times, and a run that ties one earns it too.
-        var slack = usesMedalFormula(trackId) ? EPS : 0;
+        // Formula cutoffs are whole hundredths; this only absorbs float error in the PB.
+        var slack = usesMedalFormula(trackId) ? 0.0005 : 0;
         if (finishSeconds <= times.gold + slack) return TIERS[0];
         if (finishSeconds <= times.silver + slack) return TIERS[1];
         if (finishSeconds <= times.bronze + slack) return TIERS[2];
@@ -67119,6 +67125,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         return sec == null ? "--" : sec.toFixed(2) + "s";
     }
 
+    function formatAuthorTime(sec, trackId) {
+        return sec != null && usesMedalFormula(trackId) ? sec.toFixed(3) + "s" : formatSeconds(sec);
+    }
+
     function injectCSS() {
         if (document.getElementById("_nsws-medal-css")) return;
         var style = document.createElement("style");
@@ -67173,7 +67183,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             return "Beat the Author Time" + (finishSeconds != null ? " \u2022 " + formatSeconds(finishSeconds) : "");
         }
         if (finishSeconds != null && at != null) {
-            return "Time: " + formatSeconds(finishSeconds) + " \u2022 Author Time: " + formatSeconds(at);
+            return "Time: " + formatSeconds(finishSeconds) + " \u2022 Author Time: " + formatAuthorTime(at, currentTrackId);
         }
         return "";
     }
@@ -67299,9 +67309,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             title.textContent = (tier ? tier.label : record.tier) + " Medal";
             title.style.color = tier ? tier.color : "";
             if (record.tier === "author") {
-                detail.textContent = "Time: " + formatSeconds(record.time) + (record.at != null ? " \u2022 Author: " + formatSeconds(record.at) : "");
+                detail.textContent = "Time: " + formatSeconds(record.time) + (record.at != null ? " \u2022 Author: " + formatAuthorTime(record.at, trackId) : "");
             } else {
-                detail.textContent = "Time: " + formatSeconds(record.time) + (record.at != null ? " \u2022 Author Time: " + formatSeconds(record.at) : "");
+                detail.textContent = "Time: " + formatSeconds(record.time) + (record.at != null ? " \u2022 Author Time: " + formatAuthorTime(record.at, trackId) : "");
             }
         } else {
             el.classList.add("no-medal");
@@ -67341,7 +67351,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 };
                 var store = loadStore();
                 var prev = store[trackId];
-                // Formula medal times move every day, but a medal once earned is kept.
+                // The first day's medal times give way to the formula ones, but a medal once earned is kept.
                 if (prev && usesMedalFormula(trackId) && (!tier || TIER_RANK[prev.tier] > TIER_RANK[tier.id])) return false;
                 if (!tier) {
                     // A failed scan doesn't mean there is no Author Time: keep the

@@ -200,7 +200,7 @@
             target: () => all(".track-info-ui .personal-best-title", ".track-info-ui .personal-best"),
             title: "Medals",
             text: () => window.__nswsCurrentWeek >= 14
-                ? "On a week's first day the medal times come from one fast driver. After that they follow how everyone drives, updated once a day. Your best run earns:"
+                ? "On a week's first day the medal times come from one fast driver. After that they're set once from how everyone drives. Your best run earns:"
                 : "Each week's tracks get an Author Time from one fast driver. Your best run earns:",
             body: medalList
         },

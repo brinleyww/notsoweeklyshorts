@@ -1,5 +1,13 @@
 [
     {
+        "version": "v14.8",
+        "changes": [
+            "Author Times now show to the thousandth and Gold, Silver and Bronze to the hundredth",
+            "Really slow runs, like a crash-filled first try, no longer make the medal times easier",
+            "From week 14, medal times are set once, a day after the week starts or when a track reaches 30 players, and then never change"
+        ]
+    },
+    {
         "version": "v14.7",
         "changes": [
             "New Author, Gold, Silver and Bronze medals"

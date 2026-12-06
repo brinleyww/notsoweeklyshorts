@@ -36,11 +36,11 @@
         return e;
     }
 
-    function runTime(seconds) {
+    function runTime(seconds, digits = 3) {
         const frames = Math.round(seconds * 1000);
         const m = Math.floor(frames / 60000);
         const s = (frames % 60000) / 1000;
-        return m ? m + ":" + s.toFixed(3).padStart(6, "0") : s.toFixed(3);
+        return m ? m + ":" + s.toFixed(digits).padStart(digits + 3, "0") : s.toFixed(digits);
     }
 
     function enabled() {
@@ -130,7 +130,7 @@
             for (const m of MEDALS) {
                 const t = data.medals[m.id];
                 const got = pb != null && pb <= t + (m.id === "author" ? 0.001 : 0);
-                rows.push(["m" + (got ? " got" : ""), m.label, m.color], ["mt" + (got ? " got" : ""), runTime(t)]);
+                rows.push(["m" + (got ? " got" : ""), m.label, m.color], ["mt" + (got ? " got" : ""), runTime(t, data.medals.hundredths && m.id !== "author" ? 2 : 3)]);
             }
         }
         const key = JSON.stringify(rows);
