@@ -18,7 +18,7 @@
 #nsws-rec-hud>.top{grid-column:1/-1;text-align:left;font-size:.84em;color:rgba(255,255,255,.8);}
 #nsws-rec-hud>.rule{grid-column:1/-1;height:1px;margin:.2em 0;background:rgba(255,255,255,.3);}
 #nsws-rec-hud>.m{text-align:left;opacity:.55;}
-#nsws-rec-hud>.m::before{content:"";display:inline-block;width:.62em;height:.62em;margin-right:.45em;border-radius:50%;background:var(--m);vertical-align:.05em;}
+#nsws-rec-hud>.m::before{content:"";display:inline-block;width:1em;height:1em;margin-right:.35em;background:var(--mi) center/contain no-repeat;vertical-align:-.16em;}
 #nsws-rec-hud>.m.got{opacity:1;color:var(--m);}
 #nsws-rec-hud>.mt{opacity:.55;}
 #nsws-rec-hud>.mt.got{opacity:1;}
@@ -130,15 +130,16 @@
             for (const m of MEDALS) {
                 const t = data.medals[m.id];
                 const got = pb != null && pb <= t + (m.id === "author" ? 0.001 : 0);
-                rows.push(["m" + (got ? " got" : ""), m.label, m.color], ["mt" + (got ? " got" : ""), runTime(t, data.medals.hundredths && m.id !== "author" ? 2 : 3)]);
+                rows.push(["m" + (got ? " got" : ""), m.label, m.color, m.id], ["mt" + (got ? " got" : ""), runTime(t, data.medals.hundredths && m.id !== "author" ? 2 : 3)]);
             }
         }
         const key = JSON.stringify(rows);
         if (hud.dataset.key === key) return;
         hud.dataset.key = key;
-        hud.replaceChildren(...rows.map(([cls, text, color]) => {
+        hud.replaceChildren(...rows.map(([cls, text, color, medal]) => {
             const e = el("span", cls || null, text);
             if (color) e.style.setProperty("--m", color);
+            if (medal) e.style.setProperty("--mi", 'url("images/medals/' + medal + '_small.svg")');
             return e;
         }));
     }
