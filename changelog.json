@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.12",
+        "changes": [
+            "Your ghosts come with you into practice, and they go back in time with you when you drop in",
+            "Effects like reactor boost keep the time they had left when you drop in, instead of running out during Get ready"
+        ]
+    },
+    {
         "version": "v14.11",
         "changes": [
             "Cinematic Watch works again on 4 seasons and other tracks with parts far apart"

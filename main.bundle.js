@@ -10431,8 +10431,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 // A drop reaches the screen a few frames later: the camera jumps to cam on the first frame the car is at,
                 // and the skid marks (spaced by frame number, which may have gone back) start over.
-                nswsCameraOnArrival(cam, at, kmh, vehicle) {
-                    this.__pracCam = { cam, at, near: 4 + (kmh ?? 0) / 3.6 * .12, until: performance.now() + 1500, vehicle }
+                nswsCameraOnArrival(cam, at, kmh, vehicle, hud) {
+                    this.__pracCam = { cam, at, near: 4 + (kmh ?? 0) / 3.6 * .12, until: performance.now() + 1500, vehicle, hud }
                 }
                 start() {
                     null != l.get(this, ne, "f") && l.get(this, Z, "f")?.startCar(l.get(this, ne, "f"), null)
@@ -10667,6 +10667,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                             this.__pracCam = null,
                             // The look follows gates on its own: the states held at the drop carry the saved vehicle.
                             p.vehicle && (this.__pracVehicle = { v: p.vehicle, until: performance.now() + 800 }),
+                            // The HUD started over when the clock went back: its effects as they were at the savestate.
+                            p.hud && self.TM?.hud?.load?.(this, p.hud),
                             p.cam && (l.get(this, X, "f").nswsSetState(p.cam.orbit),
                             l.get(this, X, "f").update(0, this.getPosition(), this.getQuaternion(), e.speedKmh),
                             l.get(this, Y, "f").update(this.getPosition(), this.getQuaternion(), e.speedKmh)),
@@ -48440,6 +48442,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 null == C.get(this, Sa, "f") && (this.nswsGhostsNext = e,
                 C.get(this, wa, "f").hasStarted() || C.get(this, _r, "m", Ya).call(this))
             }
+            // The ghosts this race has (or is about to swap in), for a practice race of the same track.
+            nswsGhostList() {
+                return null != C.get(this, Sa, "f") ? [] : (this.nswsGhostsNext ?? C.get(this, xa, "f").map((e => e.settings))).slice()
+            }
             // A PB the board has that this device doesn't (its replay isn't here yet).
             nswsBoardRecord(e, t) {
                 const n = C.get(this, Ua, "f");
@@ -48485,6 +48491,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     C.get(this, Fa, "f")?.updateCar(C.get(this, wa, "f"));
                     for (const e of C.get(this, xa, "f"))
                         if (null != e.car) {
+                            // The race clock went back (a practice drop, mod/nsws_practice.js): the ghost goes back with it.
+                            const back = C.get(this, wa, "f").getTime().numberOfFrames;
+                            if (back < e.car.getTime().numberOfFrames) {
+                                const s = e.replay?.replay.getFrame(back);
+                                null != s && (e.hasEnded = !1,
+                                e.car.setCarState(s, !0))
+                            }
                             if (!e.hasEnded) {
                                 const t = C.get(this, wa, "f").getTime().numberOfFrames;
                                 for (let n = e.car.getTime().numberOfFrames + 1; n <= t; n++) {
@@ -66134,6 +66147,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             // A tutorial race: nothing is saved, uploaded or counted.
             window.__nswsPractice = (meta, data, onExit, ghosts) => !!data?.hasStartingPoint?.() && (W(meta, data, "practice", ghosts ?? [], null, onExit),
             !0);
+            window.__nswsRaceGhosts = () => Q instanceof ts ? Q.nswsGhostList() : null;
             let lastSolo = null;
             window.__nswsPlayRegular = trackId => null != lastSolo && lastSolo.n.getId() === trackId && (W(lastSolo.t, lastSolo.n, lastSolo.i, lastSolo.a, null, lastSolo.onExit),
             !0);

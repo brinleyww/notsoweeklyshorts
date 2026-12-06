@@ -130,7 +130,8 @@
             let s = saves.get(r.track);
             if (!s) saves.set(r.track, s = { list: [], sel: -1 });
             if (s.list.length >= MAX_SAVES) return say("That's " + MAX_SAVES + " savestates: delete one first");
-            s.list.push({ pose: res.pose, clock: res.clock, kmh, cam: r.car.nswsCamera?.() ?? null });
+            // hud: Better Editor's effect chips and wheel jets for the car (the physics keeps its own copy in clock.tm).
+            s.list.push({ pose: res.pose, clock: res.clock, kmh, cam: r.car.nswsCamera?.() ?? null, hud: window.TM?.hud?.save?.(r.car) ?? null });
             s.sel = s.list.length - 1;
             say("Savestate " + s.list.length + " placed");
             paint(true);
@@ -163,7 +164,7 @@
         holdUntil = performance.now() + HOLD_MS;
         r.car.nswsPractice("drop", save.pose, kmh, save.clock, HOLD_MS).then((res) => {
             if (live !== r || !res) return;
-            r.car.nswsCameraOnArrival?.(save.cam, save.cam?.at ?? res.pose.slice(12, 15), kmh, save.clock?.tm?.vehicle);
+            r.car.nswsCameraOnArrival?.(save.cam, save.cam?.at ?? res.pose.slice(12, 15), kmh, save.clock?.tm?.vehicle, save.hud);
             ready();
         });
     }
@@ -206,7 +207,8 @@
         if (!s) return;
         started = s.track;
         window.__nswsTutorial?.notLesson?.();
-        if (!window.__nswsPractice?.(s.meta, s.data, null, [])) started = null;
+        // The solo race's ghosts come along; they go back in time with the car at every drop.
+        if (!window.__nswsPractice?.(s.meta, s.data, null, window.__nswsRaceGhosts?.() ?? [])) started = null;
     }
 
     function toolbarButton() {

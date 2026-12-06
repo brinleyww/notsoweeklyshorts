@@ -14026,6 +14026,8 @@
                             pose: m.pose.slice(0, 16),
                             vel: __mul(fwd, v),
                             frames: okClock ? c.frames : null,
+                            // Better Editor's effects (reactor, turbo, no grip...) as saved: put back every held frame, so the wait doesn't use them up.
+                            tm: okClock && null != c.tm && "object" == typeof c.tm && __tmActive.has(m.carId) && "function" == typeof self.TM?.fxLoad ? c.tm : null,
                             left: Math.max(0, Math.min(3e3, Math.round(+m.hold || 0)))
                         };
                         if (okClock) {
@@ -14043,14 +14045,14 @@
                                 Object.assign(car.userControls, { up: b.up, right: b.right, down: b.down, left: b.left, reset: b.reset, rocket: b.rocket });
                             car.userControls.buffer.length = 0
                         }
-                        __practicePlace(ptr, R, hold, 0 == hold.left || null == car),
+                        __practicePlace(ptr, R, hold, 0 == hold.left || null == car, m.carId),
                         null != car && (car.__pracHold = hold.left > 0 ? hold : null),
                         pose = m.pose
                     }
                 }
                 postMessage({ messageType: 18, reqId: m.reqId, pose, clock })
             }
-            function __practicePlace(ptr, R, h, go) {
+            function __practicePlace(ptr, R, h, go, id) {
                 const F = t.HEAPF32
                   , U = new Int32Array(t.HEAPU8.buffer);
                 for (let k = 0; k < 16; k++)
@@ -14060,7 +14062,8 @@
                     F[(R + 328 >> 2) + j] = F[(R + 148 >> 2) + j] = 0;
                 if (null != h.frames)
                     for (const o of __PRAC_FRAMES)
-                        U[ptr + o >> 2] = h.frames
+                        U[ptr + o >> 2] = h.frames;
+                null != h.tm && self.TM.fxLoad(id, h.tm)
             }
             // A held car steps (so the page gets its state) and goes straight back to the drop spot and time.
             function __practiceHold(car) {
@@ -14069,7 +14072,7 @@
                   , R = 0 == ptr ? 0 : new Uint32Array(t.HEAPU8.buffer)[ptr + 36 >> 2];
                 h.left--,
                 (0 == R || h.left <= 0) && (car.__pracHold = null),
-                0 != R && __practicePlace(ptr, R, h, h.left <= 0)
+                0 != R && __practicePlace(ptr, R, h, h.left <= 0, car.id)
             }
             function __collideImpulse(m) {
                 const c = __collide.get(m.carId);
