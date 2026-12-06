@@ -29,6 +29,7 @@
 .nsws-vid.short>div{top:50%;transform:translate(-50%,-50%);width:520px;max-height:calc(100% - 20px);overflow-y:auto;}
 .nsws-vid .poster{display:block;margin:0 auto 10px auto;height:min(62vh,560px);aspect-ratio:9/16;max-width:100%;background:#000;}
 .nsws-vid .poster img{display:block;width:100%;height:100%;object-fit:cover;}
+.nsws-vid .poster img.hidden{visibility:hidden;}
 @media (max-width:420px){.nsws-vid .card img{width:112px;height:63px;}}
 `;
 
@@ -136,11 +137,18 @@
             poster.title = info.title;
             const img = el("img");
             img.alt = info.title;
-            // oardefault is the full vertical frame; older uploads may only have the 4:3 one.
-            img.addEventListener("error", () => {
-                if (!img.src.endsWith("/hqdefault.jpg")) img.src = "https://i.ytimg.com/vi/" + upload.id + "/hqdefault.jpg";
+            // A missing thumbnail still loads: YouTube answers 404 with a 120x90 gray placeholder.
+            const names = ["oardefault", "oar2", "hqdefault"];
+            const next = () => {
+                if (names.length) img.src = "https://i.ytimg.com/vi/" + upload.id + "/" + names.shift() + ".jpg";
+            };
+            img.addEventListener("error", next);
+            img.addEventListener("load", () => {
+                img.classList.toggle("hidden", img.naturalWidth <= 120);
+                if (img.naturalWidth <= 120) next();
             });
-            img.src = "https://i.ytimg.com/vi/" + upload.id + "/oardefault.jpg";
+            img.classList.add("hidden");
+            next();
             poster.appendChild(img);
             poster.addEventListener("click", () => {
                 window.__nswsUIClick?.();

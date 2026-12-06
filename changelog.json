@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.1",
+        "changes": [
+            "The new short popup shows the short's picture again instead of a gray box"
+        ]
+    },
+    {
         "version": "v14.0",
         "changes": [
             "Week 14 is out: Winding Prospect, Stick drift, All Cars All Surfaces, Blue Winter World, where are we",
