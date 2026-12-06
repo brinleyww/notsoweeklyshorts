@@ -338,6 +338,8 @@ export class Accounts extends DurableObject {
             frames INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID`);
         // Boards taken out of every week (a map swapped out), whose WRs no longer count (keepWrs).
         this.sql.exec("CREATE TABLE IF NOT EXISTS wr_dropped (track TEXT PRIMARY KEY) WITHOUT ROWID");
+        // Every board in a week, as the owner's page last sent it (keepWrs). wr_dropped only has boards that had a WR.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS wr_kept (track TEXT PRIMARY KEY) WITHOUT ROWID");
         this.sql.exec("CREATE TABLE IF NOT EXISTS tag_counts (id INTEGER PRIMARY KEY CHECK (id = 0), at INTEGER NOT NULL, data TEXT NOT NULL)");
         // The one NSWS King. before only holds a tag for a King crowned when the crown was still put
         // on for them; they get it back when they lose the crown.
@@ -399,6 +401,8 @@ export class Accounts extends DurableObject {
             for (const r of this.sql.exec("SELECT track, week, user_id, nickname, frames, at FROM wrs")) this.wrs.set(r.track, r);
             this.king = this.sql.exec("SELECT user_id, since, before FROM wr_king WHERE id = 0").toArray()[0] ?? null;
             this.dropped = new Set(this.sql.exec("SELECT track FROM wr_dropped").toArray().map((r) => r.track));
+            const kept = this.sql.exec("SELECT track FROM wr_kept").toArray().map((r) => r.track);
+            this.kept = kept.length ? new Set(kept) : null;
         }
         return this.wrs;
     }
@@ -474,6 +478,13 @@ export class Accounts extends DurableObject {
         }
         const keep = new Set(tracks);
         const table = this.wrTable();
+        if (keep.size !== this.kept?.size || tracks.some((t) => !this.kept.has(t))) {
+            this.ctx.storage.transactionSync(() => {
+                this.sql.exec("DELETE FROM wr_kept");
+                for (const t of keep) this.sql.exec("INSERT INTO wr_kept (track) VALUES (?)", t);
+            });
+            this.kept = keep;
+        }
         const back = [...this.dropped].filter((t) => keep.has(t));
         const gone = [...table.values()].filter((w) => !keep.has(w.track));
         if (!back.length && !gone.length) return { dropped: 0, retags: [] };
@@ -528,7 +539,8 @@ export class Accounts extends DurableObject {
     castVote(userId, week, track, tracks, played) {
         if (!HEX64.test(userId ?? "") || !Number.isSafeInteger(week) || !Array.isArray(tracks)) return { error: "bad" };
         this.wrTable();
-        const live = tracks.filter((t) => HEX64.test(t) && !this.dropped.has(t));
+        // A map swapped out of the week stays in the anti-cheat's list, so only boards still in a week count.
+        const live = tracks.filter((t) => HEX64.test(t) && !this.dropped.has(t) && (!this.kept || this.kept.has(t)));
         if (live.length < 2 || !live.includes(track)) return { error: "bad" };
         if (!this.sql.exec("SELECT 1 FROM vote_played WHERE user_id = ? AND week = ?", userId, week).toArray().length) {
             if (played !== true) return { check: live };

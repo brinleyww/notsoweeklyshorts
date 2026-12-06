@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.4",
+        "changes": [
+            "Best track votes no longer ask for a time on maps that were swapped out of a week"
+        ]
+    },
+    {
         "version": "v14.3",
         "changes": [
             "The owner can post files up to 100 MB in chat"
