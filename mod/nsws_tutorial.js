@@ -658,11 +658,11 @@
 .tut-key{display:inline-block;min-width:1.5em;margin:0 .12em;padding:0 .35em;box-sizing:border-box;background-color:var(--button-color,#112052);box-shadow:inset 0 -2px 0 rgba(255,255,255,.55);color:var(--text-color,#fff);text-align:center;white-space:nowrap;font-style:normal;}
 .tut-key>img{width:.9em;height:.9em;vertical-align:-.08em;}
 .tut-key.down{background-color:#7272c2;box-shadow:inset 0 2px 0 rgba(0,0,0,.3);}
-.tut-medal{display:inline-block;width:.8em;height:.8em;margin-right:.3em;border-radius:50%;vertical-align:-.05em;}
-.tut-medal.author{border-radius:0;background:url("images/medals/author.png") center/contain no-repeat;}
-.tut-medal.gold{background-color:#ffd54a;}
-.tut-medal.silver{background-color:#d9d9e3;}
-.tut-medal.bronze{background-color:#d08a4a;}
+.tut-medal{display:inline-block;width:.9em;height:.9em;margin-right:.3em;vertical-align:-.1em;background:center/contain no-repeat;}
+.tut-medal.author{background-image:url("images/medals/author_small.svg");}
+.tut-medal.gold{background-image:url("images/medals/gold_small.svg");}
+.tut-medal.silver{background-image:url("images/medals/silver_small.svg");}
+.tut-medal.bronze{background-image:url("images/medals/bronze_small.svg");}
 
 .nsws-tut-coach{position:absolute;left:50%;top:10px;transform:translateX(-50%);z-index:1;box-sizing:border-box;width:min(620px,calc(100% - 20px));padding:6px 16px 8px;background-color:var(--surface-color,#28346a);color:var(--text-color,#fff);border-top:4px solid #7272c2;pointer-events:none;}
 .nsws-tut-coach.hidden{display:none;}

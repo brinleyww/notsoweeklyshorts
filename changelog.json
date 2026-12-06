@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.7",
+        "changes": [
+            "New Author, Gold, Silver and Bronze medals"
+        ]
+    },
+    {
         "version": "v14.6",
         "changes": [
             "Medium shadows are sharper and sit closer to the car",

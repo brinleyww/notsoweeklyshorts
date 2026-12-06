@@ -66750,7 +66750,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
     ];
     var TIER_RANK = { author: 4, gold: 3, silver: 2, bronze: 1 };
 
-    var AUTHOR_MEDAL_IMAGE_PATH = "images/medals/author.png";
+    var MEDAL_IMAGE_DIR = "images/medals/";
 
     // Changing this wipes every stored medal record (all profile slots) once, on next load.
     var STORAGE_SCHEMA_VERSION = "2";
@@ -67131,7 +67131,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             ".nsws-medal-popup{position:fixed;left:0;top:44%;width:100%;margin:0;padding:10px 0;box-sizing:border-box;text-align:center;pointer-events:none;opacity:0;z-index:9999;font-family:ForcedSquare,Arial,sans-serif;}",
             ".nsws-medal-popup.show{animation:0.25s ease-out 0s 1 normal forwards running nsws-medal-record-animation;}",
             ".nsws-medal-popup>.tier{margin:0;font-size:56px;font-weight:bold;text-shadow:3px 3px 0 #000,0 0 3px #000;}",
-            ".nsws-medal-popup>.tier>img.tier-icon{height:0.5em;vertical-align:middle;margin-right:6px;filter:drop-shadow(3px 3px 0 #000);}",
+            ".nsws-medal-popup>.tier>img.tier-icon{height:0.9em;vertical-align:middle;margin-right:6px;filter:drop-shadow(3px 3px 0 #000);}",
             ".time-announcer-ui>.record>img.tier-icon{height:1em;vertical-align:middle;margin-right:6px;filter:drop-shadow(2px 2px 0 #000);}",
             ".nsws-medal-popup>.sub{margin:2px 0 0 0;font-size:22px;color:#fff;text-shadow:2px 2px 0 #000,0 0 3px #000;opacity:0.9;}",
             ".nsws-medal-popup>.badge{margin:2px 0 0 0;font-size:15px;color:#fff;text-shadow:1px 1px 0 #000;opacity:0.7;font-style:italic;}",
@@ -67148,23 +67148,21 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         document.head.appendChild(style);
     }
 
-    function buildMedalIconNode(tierId) {
-        if (tierId === "author") {
-            var img = document.createElement("img");
-            img.className = "tier-icon";
-            img.src = AUTHOR_MEDAL_IMAGE_PATH;
-            img.alt = "Author medal";
-            img.onerror = function () {
-                this.style.display = "none";
-            };
-            return img;
-        }
-        var span = document.createElement("span");
-        span.textContent = medalEmoji(tierId);
-        return span;
+    function buildMedalIconNode(tierId, small) {
+        var img = document.createElement("img");
+        img.className = "tier-icon";
+        img.src = MEDAL_IMAGE_DIR + tierId + (small ? "_small" : "") + ".svg";
+        img.alt = tierId + " medal";
+        img.onerror = function () {
+            var span = document.createElement("span");
+            span.textContent = medalEmoji(tierId);
+            this.replaceWith(span);
+        };
+        return img;
     }
 
     function medalEmoji(tierId) {
+        if (tierId === "author") return "\uD83D\uDC8E";
         if (tierId === "gold") return "\uD83E\uDD47";
         if (tierId === "silver") return "\uD83E\uDD48";
         return "\uD83E\uDD49";
