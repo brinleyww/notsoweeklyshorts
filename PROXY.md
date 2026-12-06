@@ -515,6 +515,17 @@ uses WebSocket hibernation, so idle players cost nothing, and it keeps the last 
   is far smaller), 5 uploads a minute and 40 a day per player, 200 a day per network. Uploads
   live in the main room; a cup chat room asks it to check an attachment (`cupMedia` over RPC), which
   also keeps that upload for a day.
+- **Owner's big files:** the owner can post files that aren't images (GIFs stay at 10 MB) up to 100 MB.
+  Anything over 10 MB goes up in 8 MB pieces, one `/chat/upload` request each and one at a time
+  (`header.big = { size, at, id }`, `ChatRoom.uploadBig`), so the Worker's 10 MB body cap stays and
+  neither it nor the room holds more than a piece. The first piece gets the name and program checks
+  (`checkFileStart`; a big zip's names aren't listed) and a random id; the parts land in
+  `file_parts` while `big_uploads` tracks the half-sent file, which becomes a `files` row with the
+  last piece. A half-sent file with no piece for 10 minutes is dropped, a new one replaces the
+  owner's old one, and big files together (posted plus half-sent) stay under 1 GB: the owner is
+  told to delete an old one. A piece that doesn't start where the last ended is skipped and the
+  answer's `got` says where to go on. Every file is now served as a stream one 1 MB part at a time
+  (`partStream`), and at most 16 big-file streams run at once (`503` + `Retry-After` past that).
 - **Checking uploads** (`proxy/src/chatmedia.js`, Workers AI binding `AI`): Clef-flash rates
   nudity/sexual content, hate symbols and gore, and Moondream reads out any text, which goes
   through the chat's slur filter (Clef doesn't flag slurs written in an image). A GIF is decoded

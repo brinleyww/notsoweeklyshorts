@@ -93,3 +93,13 @@ export function checkFile(bytes, rawName) {
     if (inside?.some((n) => blockedName(n))) return { error: "That zip has a program or script in it." };
     return { type: playable(bytes) ?? "application/octet-stream", name };
 }
+
+// checkFile for the owner's big uploads, from the first piece only: a zip's list of names sits at its
+// end, so it isn't read.
+export function checkFileStart(bytes, rawName) {
+    const name = fileName(rawName);
+    const blocked = blockedName(name);
+    if (blocked) return { error: blocked };
+    if (isProgram(bytes)) return { error: "Programs and scripts can't be posted." };
+    return { type: playable(bytes) ?? "application/octet-stream", name };
+}

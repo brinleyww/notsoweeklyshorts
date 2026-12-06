@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.3",
+        "changes": [
+            "The owner can post files up to 100 MB in chat"
+        ]
+    },
+    {
         "version": "v14.2",
         "changes": [
             "No more gray ring on the ground around your car on Ultra",

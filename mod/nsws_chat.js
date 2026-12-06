@@ -33,6 +33,9 @@
     // other files only for programs (proxy/src/chatfiles.js).
     const FILE_URL = API + "nsws/chat/file/";
     const MAX_UPLOAD = 10 * 1024 * 1024;
+    // The owner's files (not images) can be bigger. They go up in pieces, one at a time (ChatRoom.uploadBig).
+    const OWNER_MAX_UPLOAD = 100 * 1024 * 1024;
+    const BIG_PIECE = 8000000;
     // Other images are redrawn as WebP at most this many pixels across, which also drops their metadata.
     const STILL_SIDE = 1600;
     // GIF search comes from KLIPY, called straight from the page as their terms require. The key
@@ -1398,9 +1401,12 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
     // images are redrawn as a still WebP, which also strips metadata such as where a photo was
     // taken. Anything else goes up as it is, with its name: { blob, name }.
     async function prepareUpload(file) {
-        if (file.size > MAX_UPLOAD) throw new Error("Files can be up to 10 MB.");
+        if (file.size > (me?.owner ? OWNER_MAX_UPLOAD : MAX_UPLOAD)) throw new Error("Files can be up to " + (me?.owner ? OWNER_MAX_UPLOAD : MAX_UPLOAD) / 1024 / 1024 + " MB.");
         const head = new Uint8Array(await file.slice(0, 6).arrayBuffer());
-        if (String.fromCharCode(...head.slice(0, 4)) === "GIF8") return { blob: file };
+        if (String.fromCharCode(...head.slice(0, 4)) === "GIF8") {
+            if (file.size > MAX_UPLOAD) throw new Error("GIFs can be up to 10 MB.");
+            return { blob: file };
+        }
         const name = file.name || "file";
         let bitmap = null;
         if (/^image\//.test(file.type)) {
@@ -1428,10 +1434,25 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         return { blob };
     }
 
-    // A text/plain body, like the chat's other requests, so there is no CORS preflight.
-    async function uploadBlob(blob, name) {
+    // A text/plain body, like the chat's other requests, so there is no CORS preflight. Files over
+    // MAX_UPLOAD (the owner's) go up BIG_PIECE at a time; `progress` hears the share sent so far and
+    // `wanted` stops it when the attachment is gone.
+    async function uploadBlob(blob, name, progress, wanted) {
+        if (blob.size <= MAX_UPLOAD) return (await uploadPiece(blob, name)).file;
+        let big = { size: blob.size, at: 0 };
+        for (;;) {
+            if (wanted && !wanted()) throw new Error("Cancelled");
+            const data = await uploadPiece(blob.slice(big.at, big.at + BIG_PIECE), name, big);
+            if (data.file) return data.file;
+            big = { size: blob.size, at: data.got, id: data.upload };
+            progress?.(data.got / blob.size);
+        }
+    }
+
+    async function uploadPiece(blob, name, big) {
         const head = { v: visitorId() };
         if (name != null) head.name = name;
+        if (big) head.big = big;
         const key = await ownerKey();
         if (key) head.key = key;
         const header = new TextEncoder().encode(JSON.stringify(head));
@@ -1455,8 +1476,8 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
             throw new Error("Uploads are paused until " + (window.__nswsBusy?.label() ?? "later") + ".");
         }
         if (data?.error) throw new Error(data.error);
-        if (!res.ok || !data?.file) throw new Error("Couldn't upload that. Try again.");
-        return data.file;
+        if (!res.ok || !(data?.file || (big && Number.isSafeInteger(data?.got)))) throw new Error("Couldn't upload that. Try again.");
+        return data;
     }
 
     async function attachFile(file) {
@@ -1476,7 +1497,10 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
                 item.plain = true;
                 updateAttachBar();
             }
-            item.file = await uploadBlob(blob, name);
+            item.file = await uploadBlob(blob, name, (share) => {
+                item.progress = share;
+                if (attachment === item) updateAttachBar();
+            }, () => attachment === item);
             if (attachment !== item) return;
             item.state = "ready";
         } catch (err) {
@@ -1508,7 +1532,8 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         state.classList.toggle("bad", attachment.state === "bad");
         state.textContent = attachment.state === "bad" ? attachment.error
             : attachment.state === "ready" ? "Ready to send"
-                : attachment.send ? "Uploading... it sends when it's ready" : attachment.plain ? "Uploading..." : "Uploading and checking...";
+                : (attachment.send ? "Uploading... it sends when it's ready" : attachment.plain ? "Uploading..." : "Uploading and checking...")
+                    + (attachment.progress != null ? " " + Math.floor(attachment.progress * 100) + "%" : "");
     }
 
     // Sends a GIF on its own, like Discord, leaving whatever is typed in the box.

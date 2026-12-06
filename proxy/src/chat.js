@@ -7,7 +7,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { censor, cleanText } from "./chatfilter.js";
 import { sniffImage, moderate } from "./chatmedia.js";
-import { checkFile, MAX_FILE_NAME } from "./chatfiles.js";
+import { checkFile, checkFileStart, MAX_FILE_NAME } from "./chatfiles.js";
 import { IP_BAN_DAYS, readBanReason } from "./traffic.js";
 
 const HISTORY = 60;
@@ -105,6 +105,16 @@ const PENDING_MS = 15 * 60_000;
 const UPLOADS_PER_MINUTE = 5;
 const UPLOADS_PER_DAY = 40;
 const UPLOADS_PER_IP_DAY = 200;
+// The owner can post files (not images) up to OWNER_MAX_UPLOAD. They go up in BIG_PIECE pieces, one
+// request each and one at a time, so neither the Worker nor this object holds more than a piece. All
+// big files together (posted and half-sent) stay under BIG_STORAGE, and a half-sent one is dropped
+// after BIG_IDLE_MS without a piece. At most BIG_STREAMS of them are sent out at once.
+const OWNER_MAX_UPLOAD = 100 * 1024 * 1024;
+const BIG_PIECE = 8 * PART;
+const BIG_STORAGE = 1024 * 1024 * 1024;
+const BIG_IDLE_MS = 10 * 60_000;
+const BIG_STREAMS = 16;
+const BIG_STREAM_MS = 30 * 60_000;
 // Model checks a day for the whole chat, to stay inside the free Workers AI allowance.
 const AI_CHECKS_PER_DAY = 300;
 // A verdict is remembered by the file's hash, so posting the same file again costs no check.
@@ -219,6 +229,8 @@ export class ChatRoom extends DurableObject {
             // Already there.
         }
         this.sql.exec("CREATE TABLE IF NOT EXISTS file_parts (id TEXT NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (id, part))");
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS big_uploads (id TEXT PRIMARY KEY, uid TEXT NOT NULL, type TEXT NOT NULL,
+            name TEXT NOT NULL, size INTEGER NOT NULL, got INTEGER NOT NULL, at INTEGER NOT NULL)`);
         this.sql.exec("CREATE TABLE IF NOT EXISTS verdicts (hash TEXT PRIMARY KEY, ok INTEGER NOT NULL, why TEXT, at INTEGER NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS uploads (at INTEGER NOT NULL, uid TEXT NOT NULL, ip TEXT NOT NULL)");
         this.sql.exec("CREATE INDEX IF NOT EXISTS uploads_uid ON uploads (uid, at)");
@@ -576,13 +588,48 @@ export class ChatRoom extends DurableObject {
                 return new Response(null, { status: 416, headers: { ...headers, "Content-Range": "bytes */" + row.size } });
             }
         }
-        const first = Math.floor(start / PART);
-        const last = Math.floor(end / PART);
-        const parts = this.sql.exec("SELECT data FROM file_parts WHERE id = ? AND part BETWEEN ? AND ? ORDER BY part", id, first, last)
-            .toArray().map((r) => new Uint8Array(r.data));
-        if (start === 0 && end === row.size - 1) return new Response(new Blob(parts), { headers });
-        const body = new Blob(parts).slice(start - first * PART, end + 1 - first * PART);
-        return new Response(body, { status: 206, headers: { ...headers, "Content-Range": "bytes " + start + "-" + end + "/" + row.size } });
+        const big = row.size > MAX_UPLOAD;
+        if (big) {
+            // A stream that never closed (a lost connection) stops counting after BIG_STREAM_MS.
+            this.bigStreams ??= new Map();
+            for (const [key, at] of this.bigStreams) if (Date.now() - at > BIG_STREAM_MS) this.bigStreams.delete(key);
+            if (this.bigStreams.size >= BIG_STREAMS) {
+                return new Response("Busy", { status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "10" } });
+            }
+        }
+        const status = start === 0 && end === row.size - 1 ? 200 : 206;
+        if (status === 206) headers["Content-Range"] = "bytes " + start + "-" + end + "/" + row.size;
+        const sized = new FixedLengthStream(end - start + 1);
+        this.partStream(id, start, end, big).pipeTo(sized.writable).catch(() => {});
+        return new Response(sized.readable, { status, headers });
+    }
+
+    // Bytes start..end of a stored file, read one part at a time as the reader takes them, so a big
+    // file never sits in memory whole.
+    partStream(id, start, end, big) {
+        let at = start;
+        const key = {};
+        if (big) this.bigStreams.set(key, Date.now());
+        const close = () => this.bigStreams?.delete(key);
+        return new ReadableStream({
+            pull: (controller) => {
+                const part = Math.floor(at / PART);
+                const row = this.sql.exec("SELECT data FROM file_parts WHERE id = ? AND part = ?", id, part).toArray()[0];
+                if (!row) {
+                    close();
+                    return controller.error(new Error("file gone"));
+                }
+                const data = new Uint8Array(row.data);
+                const stop = Math.min(end + 1, (part + 1) * PART);
+                controller.enqueue(data.slice(at - part * PART, stop - part * PART));
+                at = stop;
+                if (at > end) {
+                    close();
+                    controller.close();
+                }
+            },
+            cancel: close,
+        }, { highWaterMark: 0 });
     }
 
     // POST /upload: [4-byte little-endian header length][header JSON: v, key, name][file bytes].
@@ -616,6 +663,7 @@ export class ChatRoom extends DurableObject {
             const timeout = this.sql.exec("SELECT until FROM timeouts WHERE uid = ?", me.uid).toArray()[0];
             if (timeout && timeout.until > now) return jsonReply({ error: "You're timed out for " + duration(timeout.until - now) + "." });
         }
+        if (header.big != null) return this.uploadBig(me, header, bytes, now);
         let info = sniffImage(bytes);
         if (info) {
             if (info.animated && info.type !== "image/gif") return jsonReply({ error: "Animated images have to be GIFs." });
@@ -674,6 +722,63 @@ export class ChatRoom extends DurableObject {
             }
         }
         return jsonReply({ file: fileMedia({ id, type: info.type, w: info.w, h: info.h, name: info.name ?? null, size: bytes.length }) });
+    }
+
+    // One piece of the owner's big upload. header.big is { size, at, id }: the whole file's size, where
+    // this piece starts, and (after the first piece) the id the first answer gave. Answers
+    // { upload: id, got } until the last piece, then { file: fileMedia(...) }. A piece that doesn't
+    // start where the last one ended is skipped, and `got` says where to go on from.
+    uploadBig(me, header, bytes, now) {
+        if (!me.owner) return jsonReply({ error: "That file is too big (10 MB at most)." }, 413);
+        const big = header.big;
+        this.dropBigUploads(now);
+        let row;
+        if (big.id == null) {
+            if (!Number.isSafeInteger(big.size) || big.size <= MAX_UPLOAD || big.size > OWNER_MAX_UPLOAD || big.at !== 0) {
+                return jsonReply({ error: "Files can be up to " + OWNER_MAX_UPLOAD / 1024 / 1024 + " MB." });
+            }
+            if (bytes.length !== BIG_PIECE) return jsonReply({ error: "Bad request" }, 400);
+            if (sniffImage(bytes)) return jsonReply({ error: "Images can be up to 10 MB." });
+            if (typeof header.name !== "string") return jsonReply({ error: "Bad request" }, 400);
+            const checked = checkFileStart(bytes, censor(cleanText(header.name, MAX_FILE_NAME)));
+            if (checked.error) return jsonReply({ error: checked.error });
+            // One at a time: a new one replaces any half-sent one.
+            for (const old of this.sql.exec("SELECT id FROM big_uploads WHERE uid = ?", me.uid).toArray()) this.dropBigUpload(old.id);
+            const used = this.sql.exec("SELECT COALESCE(SUM(size), 0) AS n FROM files WHERE size > ?", MAX_UPLOAD).one().n
+                + this.sql.exec("SELECT COALESCE(SUM(size), 0) AS n FROM big_uploads").one().n;
+            if (used + big.size > BIG_STORAGE) {
+                return jsonReply({ error: "Big files already take " + Math.round(used / 1024 / 1024) + " MB of the " + BIG_STORAGE / 1024 / 1024 + " MB. Delete an old one first." });
+            }
+            const id = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+            this.sql.exec("INSERT INTO big_uploads (id, uid, type, name, size, got, at) VALUES (?, ?, ?, ?, ?, 0, ?)", id, me.uid, checked.type, checked.name, big.size, now);
+            row = { id, type: checked.type, name: checked.name, size: big.size, got: 0 };
+        } else {
+            row = FILE_ID.test(big.id ?? "") ? this.sql.exec("SELECT id, type, name, size, got FROM big_uploads WHERE id = ? AND uid = ?", big.id, me.uid).toArray()[0] : null;
+            if (!row) return jsonReply({ error: "That upload took too long. Attach it again." });
+        }
+        if (big.at !== row.got) return jsonReply({ upload: row.id, got: row.got });
+        if (bytes.length !== Math.min(BIG_PIECE, row.size - row.got)) return jsonReply({ error: "Bad request" }, 400);
+        for (let i = 0; i < bytes.length; i += PART) {
+            this.sql.exec("INSERT OR REPLACE INTO file_parts (id, part, data) VALUES (?, ?, ?)", row.id, (row.got + i) / PART, bytes.slice(i, i + PART).buffer);
+        }
+        const got = row.got + bytes.length;
+        if (got < row.size) {
+            this.sql.exec("UPDATE big_uploads SET got = ?, at = ? WHERE id = ?", got, now, row.id);
+            return jsonReply({ upload: row.id, got });
+        }
+        this.sql.exec("DELETE FROM big_uploads WHERE id = ?", row.id);
+        this.sql.exec("INSERT INTO files (id, hash, type, w, h, size, at, name) VALUES (?, ?, ?, 0, 0, ?, ?, ?)", row.id, row.id, row.type, row.size, now, row.name);
+        return jsonReply({ file: fileMedia({ id: row.id, type: row.type, w: 0, h: 0, name: row.name, size: row.size }) });
+    }
+
+    // Half-sent big uploads that stopped getting pieces.
+    dropBigUploads(now) {
+        for (const { id } of this.sql.exec("SELECT id FROM big_uploads WHERE at < ?", now - BIG_IDLE_MS).toArray()) this.dropBigUpload(id);
+    }
+
+    dropBigUpload(id) {
+        this.sql.exec("DELETE FROM file_parts WHERE id = ?", id);
+        this.sql.exec("DELETE FROM big_uploads WHERE id = ?", id);
     }
 
     // Drops files that no message shows: all of them, or only those in `ids`. Unless `now` is null,
