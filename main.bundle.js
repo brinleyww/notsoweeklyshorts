@@ -67167,7 +67167,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             ".nsws-medal-badge>.text>.title{font-size:20px;font-weight:bold;color:var(--text-color);}",
             ".nsws-medal-badge>.text>.detail{font-size:15px;opacity:0.7;color:var(--text-color);}",
             ".nsws-medal-badge.no-medal{opacity:0.5;}",
-            ".nsws-medal-badge.no-medal>.text>.title{font-weight:normal;font-style:italic;}"
+            ".nsws-medal-badge.no-medal>.text>.title{font-weight:normal;font-style:italic;}",
+            ".track-selection-ui .track>.nsws-tile-medal{position:absolute;right:22px;top:54px;height:30px;filter:drop-shadow(0 0 3px #000);pointer-events:none;}",
+            ".track-selection-ui .track>.nsws-tile-medal>img.tier-icon{display:block;height:100%;}",
+            ".track-selection-ui .track>.nsws-tile-medal>span{font-size:26px;line-height:30px;}"
         ].join("");
         document.head.appendChild(style);
     }
@@ -67440,6 +67443,30 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         var record = loadStore()[trackId];
         return record ? record.tier : null;
     };
+
+    // Your medal on each week track's tile, top right of its image, across from the best-track star (mod/nsws_vote.js).
+    function paintTileMedals() {
+        var menu = document.querySelector(".track-selection-ui:not(.hidden)");
+        if (!menu) return;
+        var tiles = menu.querySelectorAll(".track[data-nsws-track]");
+        if (!tiles.length) return;
+        injectCSS();
+        var store = loadStore();
+        tiles.forEach(function (tile) {
+            var id = tile.dataset.nswsTrack;
+            var tier = enabled && store[id] && hasMedals(id) ? store[id].tier : "";
+            var badge = tile.querySelector(":scope > .nsws-tile-medal");
+            if ((badge ? badge.dataset.tier : "") === tier) return;
+            if (badge) badge.remove();
+            if (!tier) return;
+            badge = document.createElement("span");
+            badge.className = "nsws-tile-medal";
+            badge.dataset.tier = tier;
+            badge.appendChild(buildMedalIconNode(tier, true));
+            tile.appendChild(badge);
+        });
+    }
+    setInterval(paintTileMedals, 500);
     // The medal one run earns, for the weekly bingo: a tier id, null, or "failed" when the Author Time couldn't be read.
     window.__nswsMedalForTime = function (trackId, seconds) {
         if (!hasMedals(trackId)) return Promise.resolve(null);

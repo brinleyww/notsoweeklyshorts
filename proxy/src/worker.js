@@ -642,8 +642,9 @@ function shield(entry, position, callerHashValue, cfg) {
 
 // Medal times from MEDAL_FORMULA_FROM_WEEK on (PROXY.md "Medal times"). On a week's first day the owner's run is
 // the Author Time and Gold/Silver/Bronze are 5/10/20% slower, as every earlier week works. After that, once the
-// track has MEDAL_MIN_PLAYERS, each medal is set once to the time at its share of the board, so about 5% of players
-// hold Author, 10% Gold, 20% Silver and 40% Bronze (twice as many each step down), and never changes again.
+// track has MEDAL_MIN_PLAYERS, each medal is retaken once a day as the time at its share of the board, so about 5%
+// of players hold Author, 10% Gold, 20% Silver and 40% Bronze (twice as many each step down). A retake never makes a
+// medal slower, and the last times stay for good once the week ends.
 const MEDAL_FORMULA_FROM_WEEK = 14;
 const MEDAL_SHARES = [0.05, 0.15, 0.35, 0.75];
 const MEDAL_AUTHOR_MULTIPLIERS = [1, 1.05, 1.1, 1.2];
@@ -655,6 +656,7 @@ const MEDAL_KV_RETRY_MS = 5 * 60_000;
 const weekStartKey = (week) => "week-start:" + week;
 const medalsKey = (week, trackId) => "medals:" + week + ":" + trackId;
 const medalKv = new Map();
+const medalDay = (value) => (value == null ? -1 : typeof value === "object" ? value.day ?? 0 : 0);
 
 function rememberMedalKv(key, entry) {
     medalKv.delete(key);
@@ -662,15 +664,15 @@ function rememberMedalKv(key, entry) {
     if (medalKv.size > BOARD_CACHE_MAX) medalKv.delete(medalKv.keys().next().value);
 }
 
-// KV reads count against the free plan's 100k a day, so a value read back from KV is never read again. A value this
-// instance wrote itself is checked once more: if another instance set the same key first, its value wins everywhere.
-async function readMedalKv(env, key, fresh = false) {
+// KV reads count against the free plan's 100k a day, so a value `keep` accepts is never read again. A value this
+// instance wrote itself is checked once more: KV's value wins unless it is from an earlier day.
+async function readMedalKv(env, key, keep, fresh = false) {
     const hit = medalKv.get(key);
-    if (hit && !fresh && ((hit.value != null && !hit.own) || Date.now() - hit.at < MEDAL_KV_RETRY_MS)) return { ok: true, value: hit.value };
+    if (hit && !fresh && ((keep(hit.value) && !hit.own) || Date.now() - hit.at < MEDAL_KV_RETRY_MS)) return { ok: true, value: hit.value };
     try {
         const stored = await env.FALLBACK.get(key, "json");
-        const own = stored == null && !!hit?.own;
-        const value = stored ?? (own ? hit.value : null);
+        const own = !!hit?.own && medalDay(stored) < medalDay(hit.value);
+        const value = own ? hit.value : stored;
         rememberMedalKv(key, { at: Date.now(), value, own });
         return { ok: true, value };
     } catch (err) {
@@ -686,7 +688,7 @@ function writeMedalKv(env, ctx, key, value) {
 
 // The first time this Worker serves week N as the current week counts as its release.
 async function weekStart(env, ctx, week) {
-    const read = await readMedalKv(env, weekStartKey(week));
+    const read = await readMedalKv(env, weekStartKey(week), (v) => v != null);
     if (!read.ok || read.value != null) return read.value;
     const now = Date.now();
     writeMedalKv(env, ctx, weekStartKey(week), now);
@@ -708,24 +710,29 @@ async function medalTimes(env, ctx, cfg, track, view, ranked) {
     const authorRun = ranked.find((e) => cfg.ownerUserIds.includes(e.userId));
     const byAuthor = authorRun ? { frames: MEDAL_AUTHOR_MULTIPLIERS.map((m) => Math.floor(authorRun.frames * m)), author: true } : null;
     if (!env.FALLBACK || cfg.currentWeek == null || track.week > cfg.currentWeek) return byAuthor;
+    let day = null;
     if (track.week === cfg.currentWeek) {
         const start = await weekStart(env, ctx, track.week);
-        if (start == null || Date.now() - start < MEDAL_DAY_MS) return byAuthor;
+        if (start == null) return byAuthor;
+        day = Math.floor((Date.now() - start) / MEDAL_DAY_MS);
+        if (day < 1) return byAuthor;
     }
+    // During the week a day's times are kept that day; once it ends, the last ones for good.
+    const keep = (v) => (day == null ? v != null : v?.day === day);
     const key = medalsKey(track.week, track.trackId);
-    const saved = await readMedalKv(env, key);
-    if (saved.value || !saved.ok) return saved.value ?? byAuthor;
+    const saved = await readMedalKv(env, key, keep);
+    if (keep(saved.value) || !saved.ok) return saved.value ?? byAuthor;
     const field = ranked.length ? withoutOutliers(ranked) : ranked;
-    if (!view.complete || cfg.blockedFallback || field.length < MEDAL_MIN_PLAYERS) return byAuthor;
-    // Set only once, so ask KV itself before setting them: another instance may have just done it.
-    const latest = await readMedalKv(env, key, true);
-    if (latest.value || !latest.ok) return latest.value ?? byAuthor;
+    if (!view.complete || cfg.blockedFallback || field.length < MEDAL_MIN_PLAYERS) return saved.value ?? byAuthor;
+    // Once a day only, so ask KV itself first: another instance may have just retaken them.
+    const latest = await readMedalKv(env, key, keep, true);
+    if (keep(latest.value) || !latest.ok) return latest.value ?? byAuthor;
     let last = 0;
     const frames = MEDAL_SHARES.map((share, i) => {
         last = Math.max(last, Math.ceil(field.length * share) - 1, i === 0 ? 1 : 0);
-        return field[last].frames;
+        return Math.min(field[last].frames, latest.value?.frames?.[i] ?? Infinity);
     });
-    const value = { frames, players: field.length, left: ranked.length - field.length, setAt: Date.now() };
+    const value = { frames, day, players: field.length, left: ranked.length - field.length, setAt: Date.now() };
     writeMedalKv(env, ctx, key, value);
     return value;
 }

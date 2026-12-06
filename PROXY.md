@@ -74,30 +74,35 @@ bronze]}`, or `null` when there are none yet.
   the week at all): the owner's run (`OWNER_USER_IDS`, Cookedbyapringle) is the
   Author Time, with the old 5/10/20% steps (`author: true`). No owner run, no
   medals.
-- **After that, set once:** the first board read after the first day on which
-  the track has 30 players (after the outliers below) sets the medal times, and
-  they never change again, during the week or after it. Until then the owner's
-  times stay. Each medal is the time at a share of the board as players see it
+- **After that, retaken once a day:** on day N (N x 24 hours after the
+  release), the first board read on which the track has 30 players (after the
+  outliers below) retakes the medal times, and they hold for the rest of that
+  day. A retake never makes a medal slower than the day before's (each is the
+  faster of the two), so they only get harder through the week. Until a track
+  first reaches 30 players the owner's times stay; on a day it can't be retaken,
+  the last times stay. Each medal is the time at a share of the board as players see it
   (bans and anti-cheat hides taken out), after dropping runs far slower than
   most: anything over Q3 x (Q3/Q1)^1.5 (a Tukey fence on log times; about 8% of
   runs on weeks 2-12, `left` in the saved value). Author top 5%, Gold top 15%,
   Silver top 35%, Bronze top 75% of what is left. That is about 5% / 10% / 20% /
   40% of players holding each one, twice as many each step down, and a quarter
   with none. The Author Time is never the record itself (rank 2 at least).
-- Saved in KV as `medals:<week>:<trackId>` (`{frames, players, left, setAt}`).
-  Not set from a board read only in part or while the anti-cheat is on its
-  fallback verdicts. Before setting them, an instance rereads KV; an instance
-  that set them itself checks KV once more later, and the value KV holds wins.
-  To redo a track's times, delete its key.
-- A week that ends before a track reaches 30 players keeps the owner's times
-  until it does.
+- Saved in KV as `medals:<week>:<trackId>` (`{frames, day, players, left,
+  setAt}`). Not retaken from a board read only in part or while the anti-cheat
+  is on its fallback verdicts. Before retaking them, an instance rereads KV; an
+  instance that retook them itself checks KV once more later, and the value KV
+  holds wins unless it is from an earlier day. To redo a track's times, delete
+  its key (that also drops the never-slower floor).
+- Once the week ends, the last saved times are kept for good. A week that ends
+  before a track reaches 30 players keeps the owner's times until it does, then
+  gets them once.
 - The page keeps the best medal a player has earned on these weeks, so a faster
   board never takes one away. It shows the Author Time to the thousandth and the
   others to the hundredth, rounded up (so the run a cutoff came from still
   earns it).
 
 Four times on the board of a week in progress (the times at those ranks) are
-public through this once they are set. Nothing says whose they are.
+public through this, once a day. Nothing says whose they are.
 
 To test: `../medal-test/` (`upstream.mjs` fake Kodub, `runw.sh <current week>`,
 `q.mjs <week> <hex char>`, `page.mjs` in headless Chrome on CDP 9471 with

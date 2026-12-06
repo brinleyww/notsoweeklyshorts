@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.13",
+        "changes": [
+            "Medal times are worked out again every day from how everyone drives, and they only get harder through the week",
+            "Track tiles show the medal you have, top right of the picture"
+        ]
+    },
+    {
         "version": "v14.12",
         "changes": [
             "Your ghosts come with you into practice, and they go back in time with you when you drop in",
