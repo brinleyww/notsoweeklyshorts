@@ -2086,10 +2086,14 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
         // move, so their bounding spheres go into a grid once and a ray only tests the parts it passes.
         buildGrid(instanced) {
             const T = this.T;
-            const CELL = 24;
+            const CELL = 24, BIG = 4 * CELL;
             const m4 = new T.Matrix4(), sphere = new T.Sphere();
             const cells = new Map();
-            const items = [];
+            const items = [], wide = [];
+            const add = (key, id) => {
+                const list = cells.get(key);
+                list ? list.push(id) : cells.set(key, [id]);
+            };
             for (const obj of instanced) {
                 const g = obj.geometry;
                 if (null == g.boundingSphere) g.computeBoundingSphere();
@@ -2099,24 +2103,62 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                     m4.premultiply(obj.matrixWorld);
                     sphere.copy(g.boundingSphere).applyMatrix4(m4);
                     const { x, y, z } = sphere.center, r = sphere.radius;
+                    if (r <= BIG) {
+                        const id = items.length;
+                        items.push({ obj, i, x, y, z, r, mark: 0 });
+                        const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
+                        const y0 = Math.floor((y - r) / CELL), y1 = Math.floor((y + r) / CELL);
+                        const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
+                        for (let a = x0; a <= x1; a++)
+                            for (let b = y0; b <= y1; b++)
+                                for (let c = z0; c <= z1; c++) add(a + "," + b + "," + c, id);
+                        continue;
+                    }
+                    // A baked chunk can join parts thousands of units apart, so its sphere could cover millions of cells.
+                    const keys = this.triangleCells(g, m4, CELL);
+                    if (null == keys || cells.size + keys.size > 1 << 23) {
+                        wide.push({ obj, i });
+                        continue;
+                    }
                     const id = items.length;
-                    items.push({ obj, i, x, y, z, r, mark: 0 });
-                    const x0 = Math.floor((x - r) / CELL), x1 = Math.floor((x + r) / CELL);
-                    const y0 = Math.floor((y - r) / CELL), y1 = Math.floor((y + r) / CELL);
-                    const z0 = Math.floor((z - r) / CELL), z1 = Math.floor((z + r) / CELL);
-                    for (let a = x0; a <= x1; a++)
-                        for (let b = y0; b <= y1; b++)
-                            for (let c = z0; c <= z1; c++) {
-                                const key = a + "," + b + "," + c;
-                                const list = cells.get(key);
-                                list ? list.push(id) : cells.set(key, [id]);
-                            }
+                    items.push({ obj, i, x, y, z, r: Infinity, mark: 0 });
+                    for (const key of keys) add(key, id);
                 }
             }
             this.instanced = instanced;
             this.instancedCounts = instanced.map((m) => m.count);
-            this.grid = { CELL, cells, items, stamp: 0 };
+            this.grid = { CELL, cells, items, wide, stamp: 0 };
             this.probeMatrix ??= new T.Matrix4();
+        }
+
+        // Cells touched by the instance's triangles, or null when a triangle is too big to file (tested on every ray instead).
+        triangleCells(g, m4, CELL) {
+            const pos = g.attributes.position, index = g.index;
+            const v = (this.cellVec ??= new this.T.Vector3());
+            const w = new Float64Array(3 * pos.count);
+            for (let k = 0; k < pos.count; k++) {
+                v.fromBufferAttribute(pos, k).applyMatrix4(m4);
+                w[3 * k] = v.x / CELL;
+                w[3 * k + 1] = v.y / CELL;
+                w[3 * k + 2] = v.z / CELL;
+            }
+            const keys = new Set();
+            const n = index ? index.count : pos.count;
+            for (let t = 0; t + 2 < n; t += 3) {
+                const a = 3 * (index ? index.getX(t) : t), b = 3 * (index ? index.getX(t + 1) : t + 1), c = 3 * (index ? index.getX(t + 2) : t + 2);
+                const x0 = Math.floor(Math.min(w[a], w[b], w[c])), x1 = Math.floor(Math.max(w[a], w[b], w[c]));
+                const y0 = Math.floor(Math.min(w[a + 1], w[b + 1], w[c + 1])), y1 = Math.floor(Math.max(w[a + 1], w[b + 1], w[c + 1]));
+                const z0 = Math.floor(Math.min(w[a + 2], w[b + 2], w[c + 2])), z1 = Math.floor(Math.max(w[a + 2], w[b + 2], w[c + 2]));
+                const size = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+                // A ray can't hit a triangle with a NaN corner.
+                if (Number.isNaN(size)) continue;
+                if (!(size <= 4096)) return null;
+                for (let p = x0; p <= x1; p++)
+                    for (let q = y0; q <= y1; q++)
+                        for (let s = z0; s <= z1; s++) keys.add(p + "," + q + "," + s);
+                if (keys.size > 1 << 20) return null;
+            }
+            return keys;
         }
 
         // Nearest hit along from -> to, ignoring the last `slack` units (the car itself), or null.
@@ -2147,6 +2189,14 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             }
             const grid = this.grid;
             if (!grid) return best;
+            for (const it of grid.wide) {
+                this.probe.geometry = it.obj.geometry;
+                it.obj.getMatrixAt(it.i, this.probeMatrix);
+                this.probe.matrixWorld.multiplyMatrices(it.obj.matrixWorld, this.probeMatrix);
+                this.probe.raycast(ray, this.hits);
+                take();
+                if (any && null != best) return best;
+            }
             const stamp = ++grid.stamp;
             const o = ray.ray.origin, d = ray.ray.direction, len = ray.far;
             const step = grid.CELL / 3;

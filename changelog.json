@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.11",
+        "changes": [
+            "Cinematic Watch works again on 4 seasons and other tracks with parts far apart"
+        ]
+    },
+    {
         "version": "v14.10",
         "changes": [
             "The records panel in races shows the new medals"
