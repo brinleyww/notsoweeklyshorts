@@ -1,5 +1,11 @@
 [
     {
+        "version": "v13.74",
+        "changes": [
+            "Better Editor tracks with blocks turned 45 degrees now load and race"
+        ]
+    },
+    {
         "version": "v13.72",
         "changes": [
             "Vote for the best track of a week once you have a time on all of its tracks",

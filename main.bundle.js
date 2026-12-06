@@ -26451,7 +26451,10 @@ window.__nswsAutoGhostNote = function(trackId) {
             var THREE = n(4922)
               , TrackPartRotationAxis = n(8566).A;
             const a = [[new THREE.Quaternion(0,0,0,1), new THREE.Quaternion(0,.7071067811865475,0,.7071067811865476), new THREE.Quaternion(0,1,0,0), new THREE.Quaternion(0,.7071067811865476,0,-.7071067811865475)], [new THREE.Quaternion(0,0,1,0), new THREE.Quaternion(.7071067811865475,0,.7071067811865476,0), new THREE.Quaternion(1,0,0,0), new THREE.Quaternion(.7071067811865476,0,-.7071067811865475,0)], [new THREE.Quaternion(0,0,-.7071067811865477,.7071067811865475), new THREE.Quaternion(.5,.5,-.5,.5), new THREE.Quaternion(.7071067811865475,.7071067811865477,0,0), new THREE.Quaternion(.5,.5,.5,-.5)], [new THREE.Quaternion(0,0,.7071067811865475,.7071067811865476), new THREE.Quaternion(.5,-.5,.5,.5), new THREE.Quaternion(.7071067811865476,-.7071067811865475,0,0), new THREE.Quaternion(.5,-.5,-.5,-.5)], [new THREE.Quaternion(.7071067811865475,0,0,.7071067811865476), new THREE.Quaternion(.5,.5,.5,.5), new THREE.Quaternion(0,.7071067811865476,.7071067811865475,0), new THREE.Quaternion(-.5,.5,.5,-.5)], [new THREE.Quaternion(-.7071067811865477,0,0,.7071067811865475), new THREE.Quaternion(-.5,-.5,.5,.5), new THREE.Quaternion(0,-.7071067811865475,.7071067811865477,0), new THREE.Quaternion(.5,-.5,.5,-.5)]];
+            // Better Editor parts turned by 45 degrees: rotation 0.5, 1.5, 2.5 or 3.5 (only its codes carry them).
             function rotationAndAxisToQuaternion(e, t) {
+                if (e % 1 != 0)
+                    return null != self.TM?.quat ? new THREE.Quaternion(...self.TM.quat(e, t)) : a[t][Math.floor(e)].clone();
                 return a[t][e].clone()
             }
             function rotatePartGridPosition(e, t, n, i, a) {
@@ -28651,6 +28654,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                     r.set(this, i, t, "f")
                 }
                 rotated(e, t) {
+                    if (e % 1 != 0 && null != self.TM?.turnTiles)
+                        return new s(self.TM.turnTiles(r.get(this, i, "f"), e, t));
+                    e = Math.floor(e);
                     return new s(r.get(this, i, "f").map(( ([n,i,r]) => TrackPartTransform.rotatePartGridPosition(n, i, r, e, t))))
                 }
                 forEach(e) {
@@ -31346,7 +31352,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         if (1 == g ? e.push(255 & a) : 2 == g ? e.push(255 & a, a >>> 8 & 255) : 3 == g ? e.push(255 & a, a >>> 8 & 255, a >>> 16 & 255) : 4 == g && e.push(255 & a, a >>> 8 & 255, a >>> 16 & 255, a >>> 24 & 255),
                         1 == m ? e.push(255 & o) : 2 == m ? e.push(255 & o, o >>> 8 & 255) : 3 == m ? e.push(255 & o, o >>> 8 & 255, o >>> 16 & 255) : 4 == m && e.push(255 & o, o >>> 8 & 255, o >>> 16 & 255, o >>> 24 & 255),
                         1 == A ? e.push(255 & l) : 2 == A ? e.push(255 & l, l >>> 8 & 255) : 3 == A ? e.push(255 & l, l >>> 8 & 255, l >>> 16 & 255) : 4 == A && e.push(255 & l, l >>> 8 & 255, l >>> 16 & 255, l >>> 24 & 255),
-                        e.push(255 & (3 & s.rotation | (7 & s.rotationAxis) << 2), 255 & s.color),
+                        e.push(255 & (3 & s.rotation | (7 & s.rotationAxis) << 2 | (s.rotation % 1 != 0 ? self.TM?.HALF_TURN ?? 0 : 0)), 255 & s.color),
                         TrackPartManager.checkpointPartIds.includes(r)) {
                             if (null == s.checkpointOrder)
                                 throw new Error("Checkpoint has no checkpoint order");
@@ -31392,7 +31398,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     d.set(this, _sunDirection, sunDirection.clone(), "f")
                 }
                 hasExtendedParts() {
-                    return d.get(this, o, "f").some((e => e > 255))
+                    return d.get(this, o, "f").some((e => e > 255)) || !!self.TM?.halfTurns?.(this)
                 }
                 get environment() {
                     return d.get(this, _environment, "f")

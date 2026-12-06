@@ -10860,7 +10860,10 @@
         }($a || ($a = {}));
         const to = $a
           , eo = [[new D(0,0,0,1), new D(0,.7071067811865475,0,.7071067811865476), new D(0,1,0,0), new D(0,.7071067811865476,0,-.7071067811865475)], [new D(0,0,1,0), new D(.7071067811865475,0,.7071067811865476,0), new D(1,0,0,0), new D(.7071067811865476,0,-.7071067811865475,0)], [new D(0,0,-.7071067811865477,.7071067811865475), new D(.5,.5,-.5,.5), new D(.7071067811865475,.7071067811865477,0,0), new D(.5,.5,.5,-.5)], [new D(0,0,.7071067811865475,.7071067811865476), new D(.5,-.5,.5,.5), new D(.7071067811865476,-.7071067811865475,0,0), new D(.5,-.5,-.5,-.5)], [new D(.7071067811865475,0,0,.7071067811865476), new D(.5,.5,.5,.5), new D(0,.7071067811865476,.7071067811865475,0), new D(-.5,.5,.5,-.5)], [new D(-.7071067811865477,0,0,.7071067811865475), new D(-.5,-.5,.5,.5), new D(0,-.7071067811865475,.7071067811865477,0), new D(.5,-.5,.5,-.5)]];
+        // Better Editor parts turned by 45 degrees: rotation 0.5, 1.5, 2.5 or 3.5.
         function io(t, e) {
+            if (t % 1 != 0)
+                return null != self.TM?.quat ? new D(...self.TM.quat(t, e)) : eo[e][Math.floor(t)].clone();
             return eo[e][t].clone()
         }
         var ro;
@@ -10873,6 +10876,9 @@
                 Xi(this, ro, e, "f")
             }
             rotated(t, e) {
+                if (t % 1 != 0 && null != self.TM?.turnTiles)
+                    return new so(self.TM.turnTiles(ji(this, ro, "f"), t, e));
+                t = Math.floor(t);
                 return new so(ji(this, ro, "f").map(( ([i,r,s]) => function(t, e, i, r, s) {
                     if (s == Ka.YNegative || s == Ka.XNegative || s == Ka.ZNegative)
                         switch (r) {
@@ -12464,7 +12470,7 @@
                     if (1 == c ? t.push(255 & n) : 2 == c ? t.push(255 & n, n >>> 8 & 255) : 3 == c ? t.push(255 & n, n >>> 8 & 255, n >>> 16 & 255) : 4 == c && t.push(255 & n, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255),
                     1 == A ? t.push(255 & o) : 2 == A ? t.push(255 & o, o >>> 8 & 255) : 3 == A ? t.push(255 & o, o >>> 8 & 255, o >>> 16 & 255) : 4 == A && t.push(255 & o, o >>> 8 & 255, o >>> 16 & 255, o >>> 24 & 255),
                     1 == d ? t.push(255 & l) : 2 == d ? t.push(255 & l, l >>> 8 & 255) : 3 == d ? t.push(255 & l, l >>> 8 & 255, l >>> 16 & 255) : 4 == d && t.push(255 & l, l >>> 8 & 255, l >>> 16 & 255, l >>> 24 & 255),
-                    t.push(255 & (3 & a.rotation | (7 & a.rotationAxis) << 2), 255 & a.color),
+                    t.push(255 & (3 & a.rotation | (7 & a.rotationAxis) << 2 | (a.rotation % 1 != 0 ? self.TM?.HALF_TURN ?? 0 : 0)), 255 & a.color),
                     uo.includes(s)) {
                         if (null == a.checkpointOrder)
                             throw new Error("Checkpoint has no checkpoint order");
@@ -12492,7 +12498,7 @@
                 Xi(this, Vo, e.clone(), "f")
             }
             hasExtendedParts() {
-                return ji(this, Ho, "f").some((t => t > 255))
+                return ji(this, Ho, "f").some((t => t > 255)) || !!self.TM?.halfTurns?.(this)
             }
             get environment() {
                 return ji(this, Oo, "f")
@@ -13216,10 +13222,15 @@
             // Cars on tracks with Better Editor blocks, which get its surface and effect physics around each frame.
             const __tmActive = new Set;
             let __tmProxies = !1;
+            let __tmStock = [];
             function __tmAddProxies() {
                 if (__tmProxies)
                     return;
                 __tmProxies = !0;
+                // A stock part turned by 45 degrees is built from the shape the engine was given for it.
+                if (self.TM.stockShape)
+                    for (const l of __tmStock)
+                        self.TM.stockShape(l.id, l.vertices, l.detector);
                 for (const l of self.TM.proxyConfigs()) {
                     const A = t.ccall("malloc", "number", ["number"], [l.vertices.byteLength]);
                     if ("number" != typeof A || 0 == A)
@@ -13256,6 +13267,7 @@
                         t.HEAPF32.set(a, o / 4),
                         t.ccall("initializeCarCollisionShape", "void", ["number", "number", "number"], [n, o, a.length]),
                         t.ccall("free", "void", ["number"], [o]);
+                        __tmStock = s;
                         for (const l of s) {
                             const A = t.ccall("malloc", "number", ["number"], [l.vertices.byteLength]);
                             if ("number" != typeof A || 0 == A)
@@ -13823,7 +13835,7 @@
             function __ovBuild(e, i, r, s, n, rocketVersion) {
                 const tmCar = null == self.TM ? null : (__tmAddProxies(),
                 __nswsTMBlocksTake(),
-                self.TM.prepareCar(e, i, r, s, ( (t, e, i) => Ao(t).tiles.rotated(e, i))));
+                self.TM.prepareCar(e, i, r, s, ( (t, e, i) => Ao(t).tiles.rotated(e, i)), t));
                 null != tmCar && tmCar.vertices !== i ? (__tmActive.add(e),
                 i = tmCar.vertices) : __tmActive.delete(e);
                 const a = t.ccall("malloc", "number", ["number"], [4 * i.length]);
@@ -13837,7 +13849,7 @@
                 let h = l;
                 const c = new DataView(t.HEAPU8.buffer);
                 s.forEachPart(( (t, e, i, r, s, n, a, o) => {
-                    if (null != tmCar && (r = self.TM.physicsId(r),
+                    if (null != tmCar && (r = self.TM.physicsId(r, s),
                     null == r))
                         return;
                     c.setUint8(h, r),
@@ -14639,6 +14651,12 @@
                 return e
             }
             )();
+            // A checkpoint or finish turned by 45 degrees is counted by Better Editor, which writes it into the state it is handed.
+            function __tmGateStep(id) {
+                const state = t.HEAPU8.slice(n, n + s);
+                self.TM.fxStep(id, t.HEAPU8, state.buffer);
+                t.HEAPU8.set(state, n)
+            }
             function stepCar(e, i) {
                 __park?.wid === e.id && (__park.stepped = !0);
                 const tm = __tmActive.has(e.id);
@@ -14653,7 +14671,7 @@
                 }
                 __detCut(e, !!i.reset),
                 t.ccall("updateCarModel", "void", ["number", "boolean", "boolean", "boolean", "boolean", "boolean", "number"], [e.id, i.up, i.right, i.down, i.left, i.reset, n]),
-                tm && self.TM.fxStep(e.id, t.HEAPU8, t.HEAPU8.slice(n, n + s).buffer),
+                tm && __tmGateStep(e.id),
                 __royaleStep(e.id),
                 __collideStep(e),
                 __rocketStep(e, i);
