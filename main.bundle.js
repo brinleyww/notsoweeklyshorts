@@ -6240,6 +6240,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         null == i.get(this, _, "f")) {
                             i.get(this, k, "f").shadowMap.enabled = !0,
                             i.set(this, _, i.get(this, y, "m", z).call(this, t), "f"),
+                            this.nswsCsmFov = null,
                             i.set(this, C, t, "f");
                             for (const {material: e, onBeforeCompile: t, customProgramCacheKey: n} of i.get(this, R, "f"))
                                 i.get(this, y, "m", D).call(this, e, t, n)
@@ -6248,7 +6249,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                         i.get(this, T, "f").remove(i.get(this, P, "f").target),
                         i.set(this, P, null, "f")),
                         i.get(this, _, "f").lightDirection = i.get(this, I, "f").clone().negate().normalize(),
-                        i.get(this, _, "f").update()
+                        this.nswsCsmRefit ??= () => i.get(this, y, "m", O).call(this),
+                        csmUpdate(this, i.get(this, _, "f"), i.get(this, M, "f"), t)
                     }
                     for (const e of this.trackCullers)
                         e(i.get(this, M, "f"));
@@ -6453,10 +6455,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                 s.lights[4].shadow.normalBias = 1.25) : 4 == e ? (s.lights[0].shadow.normalBias = .041,
                 s.lights[1].shadow.normalBias = .13,
                 s.lights[2].shadow.normalBias = .48,
-                s.lights[3].shadow.normalBias = 1.25) : (s.lights[0].shadow.normalBias = .08,
-                s.lights[1].shadow.normalBias = .21,
-                s.lights[2].shadow.normalBias = .6,
-                s.lights[3].shadow.normalBias = 1.9);
+                s.lights[3].shadow.normalBias = 1.25) : (s.lights[0].shadow.normalBias = .04,
+                s.lights[1].shadow.normalBias = .12,
+                s.lights[2].shadow.normalBias = .36,
+                s.lights[3].shadow.normalBias = 1.15);
                 for (const e of s.lights)
                     e.shadow.intensity = .6;
                 return s
@@ -6562,7 +6564,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 if (null != i.get(this, _, "f"))
                     if (i.get(this, M, "f")instanceof THREE.PerspectiveCamera) {
                         const e = i.get(this, M, "f").fov;
-                        i.get(this, M, "f").fov = 100,
+                        // Shadow maps cover the view at this angle: the camera's own (70 to 100 with speed), rounded up in steps.
+                        this.nswsCsmFov = csmFitFov(e);
+                        i.get(this, M, "f").fov = this.nswsCsmFov,
                         i.get(this, _, "f").updateFrustums(),
                         i.get(this, M, "f").fov = e,
                         i.get(this, M, "f").updateProjectionMatrix()
@@ -6571,6 +6575,37 @@ window.__nswsAutoGhostNote = function(trackId) {
             }
             ,
             RenderManager.maxViewDistance = 1e4;
+            function csmFitFov(fov) {
+                return Math.min(100, Math.max(70, 6 * Math.ceil((fov + .5) / 6) + 2))
+            }
+            // Medium shadows redraw their two far shadow maps every 2nd and 4th frame; a map that waits keeps its old place.
+            const csmHold = [new THREE.Vector3, new THREE.Vector3, new THREE.Vector3, new THREE.Vector3]
+              , csmLastCam = new THREE.Vector3;
+            function csmUpdate(rm, csm, camera, quality) {
+                if (camera.isPerspectiveCamera && (camera.fov > rm.nswsCsmFov || camera.fov < rm.nswsCsmFov - 10 || null == rm.nswsCsmFov))
+                    rm.nswsCsmRefit(),
+                    rm.nswsCsmAll = !0;
+                const frame = rm.nswsCsmFrame = (rm.nswsCsmFrame || 0) + 1
+                  , lights = csm.lights
+                  , jumped = csmLastCam.distanceToSquared(camera.position) > 400 || !0 === rm.nswsCsmAll || csm.lightDirection.distanceToSquared(rm.nswsCsmDir ?? csm.lightDirection) > 1e-8;
+                csmLastCam.copy(camera.position),
+                (rm.nswsCsmDir ??= new THREE.Vector3).copy(csm.lightDirection),
+                rm.nswsCsmAll = !1;
+                let held = 0;
+                if (3 == quality)
+                    for (let n = 2; n < lights.length && n < 4; n++) {
+                        const shadow = lights[n].shadow
+                          , due = jumped || null == shadow.map || (2 == n ? 0 == frame % 2 : 1 == frame % 4);
+                        shadow.autoUpdate = !1,
+                        due ? shadow.needsUpdate = !0 : (csmHold[2 * (n - 2)].copy(lights[n].position),
+                        csmHold[2 * (n - 2) + 1].copy(lights[n].target.position),
+                        held |= 1 << n)
+                    }
+                csm.update();
+                for (let n = 2; n < 4; n++)
+                    held & 1 << n && (lights[n].position.copy(csmHold[2 * (n - 2)]),
+                    lights[n].target.position.copy(csmHold[2 * (n - 2) + 1]))
+            }
             function autoTrackSetting(e, t) {
                 if (null == e)
                     return !1;

@@ -1,5 +1,13 @@
 [
     {
+        "version": "v14.6",
+        "changes": [
+            "Medium shadows are sharper and sit closer to the car",
+            "Medium shadows run faster",
+            "High and Ultra shadows are a bit sharper too"
+        ]
+    },
+    {
         "version": "v14.5",
         "changes": [
             "Watching records looks exactly like driving, cinematic mode included",
