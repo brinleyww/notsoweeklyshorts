@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.14",
+        "changes": [
+            "Once a week ends, its medal times never change again"
+        ]
+    },
+    {
         "version": "v14.13",
         "changes": [
             "Medal times are worked out again every day from how everyone drives, and they only get harder through the week",

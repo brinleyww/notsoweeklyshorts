@@ -93,9 +93,9 @@ bronze]}`, or `null` when there are none yet.
   instance that retook them itself checks KV once more later, and the value KV
   holds wins unless it is from an earlier day. To redo a track's times, delete
   its key (that also drops the never-slower floor).
-- Once the week ends, the last saved times are kept for good. A week that ends
-  before a track reaches 30 players keeps the owner's times until it does, then
-  gets them once.
+- Once the week ends, its medal times are never worked out again: the last saved
+  times are kept for good, and a track that never reached 30 players keeps the
+  owner's times.
 - The page keeps the best medal a player has earned on these weeks, so a faster
   board never takes one away. It shows the Author Time to the thousandth and the
   others to the hundredth, rounded up (so the run a cutoff came from still

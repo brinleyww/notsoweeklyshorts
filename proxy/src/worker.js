@@ -717,11 +717,12 @@ async function medalTimes(env, ctx, cfg, track, view, ranked) {
         day = Math.floor((Date.now() - start) / MEDAL_DAY_MS);
         if (day < 1) return byAuthor;
     }
-    // During the week a day's times are kept that day; once it ends, the last ones for good.
+    // During the week a day's times are kept that day. Once it ends they are never worked out again: the last ones
+    // stay, or the owner's if the track never reached MEDAL_MIN_PLAYERS.
     const keep = (v) => (day == null ? v != null : v?.day === day);
     const key = medalsKey(track.week, track.trackId);
     const saved = await readMedalKv(env, key, keep);
-    if (keep(saved.value) || !saved.ok) return saved.value ?? byAuthor;
+    if (day == null || keep(saved.value) || !saved.ok) return saved.value ?? byAuthor;
     const field = ranked.length ? withoutOutliers(ranked) : ranked;
     if (!view.complete || cfg.blockedFallback || field.length < MEDAL_MIN_PLAYERS) return saved.value ?? byAuthor;
     // Once a day only, so ask KV itself first: another instance may have just retaken them.
