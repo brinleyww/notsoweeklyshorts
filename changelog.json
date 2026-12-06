@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.5",
+        "changes": [
+            "Watching records looks exactly like driving, cinematic mode included",
+            "Always cinematic (Ultra) now gives the cinematic look in both driving and watching"
+        ]
+    },
+    {
         "version": "v14.4",
         "changes": [
             "Best track votes no longer ask for a time on maps that were swapped out of a week"

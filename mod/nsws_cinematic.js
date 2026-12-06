@@ -7,14 +7,6 @@ body.nsws-cine-on .time-bar-ui > .button.nsws-drone-button { display: block; }
 .time-bar-ui > .button.nsws-drone-button.on { background-color: var(--button-hover-color); }
 .time-bar-ui > .button.nsws-drone-button.on::after { width: 100%; }
 .time-bar-ui > .button.nsws-drone-button > svg { width: 26px; height: 26px; vertical-align: middle; }
-.time-bar-ui > .nsws-cine-bright { display: none; align-items: center; margin: 6px 0; padding: 0 16px 0 14px; height: 40px; box-sizing: border-box; background-color: var(--button-color); clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%); pointer-events: auto; }
-body.nsws-cine-on .time-bar-ui > .nsws-cine-bright { display: flex; }
-.nsws-cine-bright > svg { flex-shrink: 0; margin-right: 10px; width: 22px; height: 22px; }
-.nsws-cine-bright > input { width: 110px; }
-.nsws-cine-bright > input::-webkit-slider-runnable-track { height: 6px; background-color: rgba(255, 255, 255, 0.25); }
-.nsws-cine-bright > input::-moz-range-track { height: 6px; background-color: rgba(255, 255, 255, 0.25); }
-.nsws-cine-bright > input::-webkit-slider-thumb { width: 14px; height: 22px; margin: -8px 0 0 0; border: 3px solid var(--button-color); }
-.nsws-cine-bright > input::-moz-range-thumb { width: 8px; height: 16px; border: 3px solid var(--button-color); }
 .time-bar-ui > button > svg { margin: 0 0 2px 0; vertical-align: middle; width: 28px; height: 28px; pointer-events: none; }
 .time-bar-ui > .button.nsws-watch-inputs.off > svg { opacity: 0.35; }
 .time-bar-ui > .button.nsws-watch-save.on { background-color: #8a2a3a; }
@@ -772,8 +764,8 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             this.bat = new Map();
             this.grp = new Map();
             this.w = [0, 1, 2, 3, 4, 5].map(() => new T.Vector3());
-            this.view = { pos: new T.Vector3(), look: new T.Vector3(), up: new T.Vector3(0, 1, 0), fov: 60, roll: 0, lens: 0.45, moving: true };
-            this.view2 = { pos: new T.Vector3(), look: new T.Vector3(), up: new T.Vector3(0, 1, 0), fov: 60, roll: 0, lens: 0.45, moving: true };
+            this.view = { pos: new T.Vector3(), look: new T.Vector3(), up: new T.Vector3(0, 1, 0), fov: 60, roll: 0, moving: true };
+            this.view2 = { pos: new T.Vector3(), look: new T.Vector3(), up: new T.Vector3(0, 1, 0), fov: 60, roll: 0, moving: true };
             this.gen = this.plan();
         }
 
@@ -1876,7 +1868,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             this.paths = new Map();
             this.planners = new Map();
             this.viewer = new Viewer(this);
-            const view = () => ({ pos: new T.Vector3(), look: new T.Vector3(), up: new T.Vector3(0, 1, 0), fov: 60, roll: 0, lens: 0.45, moving: true });
+            const view = () => ({ pos: new T.Vector3(), look: new T.Vector3(), up: new T.Vector3(0, 1, 0), fov: 60, roll: 0, moving: true });
             this.viewA = view();
             this.viewB = view();
             this.shot = null;
@@ -1908,35 +1900,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 o.playClick?.();
                 this.setDrone(!this.drone);
             });
-
-            // Brightness for the cinematic look, remembered on this device.
-            this.exposure = 1;
-            try {
-                const e = parseFloat(localStorage.getItem("nsws_cine_exposure"));
-                if (e >= 0.4 && e <= 1.6) this.exposure = e;
-            } catch (e) {}
-            this.correct = true;
-            this.bright = document.createElement("label");
-            this.bright.className = "nsws-cine-bright";
-            this.bright.title = "Brightness (double-click to reset)";
-            this.bright.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="#fff"/><g stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g></svg><input type="range" min="0.4" max="1.6" step="0.02">';
-            const range = this.bright.querySelector("input");
-            range.value = String(this.exposure);
-            const setExposure = (v) => {
-                this.exposure = clamp(Math.round(v * 50) / 50, 0.4, 1.6);
-                range.value = String(this.exposure);
-                try {
-                    localStorage.setItem("nsws_cine_exposure", String(this.exposure));
-                } catch (e) {}
-            };
-            range.addEventListener("input", () => setExposure(parseFloat(range.value)));
-            // Give the keyboard back to the replay (Space, arrows) once the slider is let go.
-            range.addEventListener("change", () => range.blur());
-            this.bright.addEventListener("dblclick", () => setExposure(1));
-            this.bright.addEventListener("wheel", (e) => {
-                e.preventDefault();
-                setExposure(this.exposure - Math.sign(e.deltaY) * 0.05);
-            }, { passive: false });
 
             // Input display on or off while watching, remembered on this device.
             this.inputsBtn = document.createElement("button");
@@ -1998,7 +1961,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
 
             const bar = o.uiElement.querySelector(".time-bar-ui");
             const seek = bar?.querySelector(":scope > .bar");
-            for (const b of [this.button, this.droneBtn, this.inputsBtn, this.saveBtn, this.bright]) {
+            for (const b of [this.button, this.droneBtn, this.inputsBtn, this.saveBtn]) {
                 if (seek) bar.insertBefore(b, seek);
                 else bar?.appendChild(b);
             }
@@ -2078,7 +2041,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             this.layer = null;
             this.button.remove();
             this.droneBtn.remove();
-            this.bright.remove();
             this.inputsBtn.remove();
             this.saveBtn.remove();
             document.body.classList.remove("nsws-hide-inputs");
@@ -3944,7 +3906,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             const pos = out.pos, look = out.look;
             out.fov = 60;
             out.roll = 0;
-            out.lens = 0.45;
             out.moving = true;
             out.up.copy(up);
             switch (shot.type) {
@@ -3961,7 +3922,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 look.copy(P).addScaledVector(D, 3.5).addScaledVector(carUp, 0.55);
                 out.fov = 62 + Math.min(speed, 500) * 0.03;
                 out.roll = clamp(path.yawRate(t) * 0.05, -0.12, 0.12);
-                out.lens = 0.4;
                 out.up.copy(carUp);
                 break;
             }
@@ -3971,7 +3931,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(back, shot.dist).addScaledVector(up, h);
                 look.copy(P).addScaledVector(up, 0.5);
                 out.fov = shot.fov ?? 50;
-                out.lens = shot.end ? 0.75 : 0.55;
                 break;
             }
             case "heli":
@@ -3979,7 +3938,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(Hs, -shot.back * (1 - 0.2 * k)).addScaledVector(up, shot.up * (1 - 0.15 * k)).addScaledVector(right, shot.s);
                 look.copy(P).addScaledVector(Hs, 10).addScaledVector(up, 1.5);
                 out.fov = 50;
-                out.lens = 0.2;
                 break;
             case "side": {
                 // The camera can't quite keep up: it drops back as the car accelerates, and the
@@ -3989,14 +3947,12 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(right, shot.side * shot.dist).addScaledVector(up, shot.h).addScaledVector(Hs, lead);
                 look.copy(P).addScaledVector(Hs, 1 + Math.min(speed, 500) * 0.004).addScaledVector(up, 0.35);
                 out.fov = 56 + Math.min(speed, 500) * 0.025;
-                out.lens = 0.5;
                 break;
             }
             case "front":
                 pos.copy(P).addScaledVector(Hs, shot.dist).addScaledVector(up, shot.h).addScaledVector(right, shot.s);
                 look.copy(P).addScaledVector(up, 0.5);
                 out.fov = 56;
-                out.lens = 0.5;
                 break;
             case "pack": {
                 // Frames the whole group around the followed car, pulling back and rising as it
@@ -4026,7 +3982,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(c).addScaledVector(Hs, dir * fit).addScaledVector(up, shot.up + radius * 0.35).addScaledVector(right, shot.s);
                 look.copy(c).addScaledVector(Hs, shot.front ? -2 : 7).addScaledVector(up, 0.8);
                 out.fov = 55;
-                out.lens = 0.25;
                 break;
             }
             case "dchase": {
@@ -4045,7 +4000,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(Hs, -back).addScaledVector(up, shot.up + extra * 0.3 + drop).addScaledVector(right, shot.s);
                 look.copy(P).addScaledVector(Hs, 6 + back * 0.15).addScaledVector(up, 0.5);
                 out.fov = 60 + Math.min(speed, 500) * 0.012;
-                out.lens = 0.3;
                 break;
             }
             case "dfpv": {
@@ -4055,7 +4009,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(D, -shot.d - Math.min(speed, 600) * 0.004).addScaledVector(carUp, shot.h).addScaledVector(right, shot.s);
                 look.copy(P).addScaledVector(D, 6).addScaledVector(carUp, 0.3);
                 out.fov = 84 + Math.min(speed, 500) * 0.02;
-                out.lens = 0.35;
                 out.up.copy(carUp);
                 break;
             }
@@ -4063,7 +4016,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(right, shot.side * shot.dist).addScaledVector(up, shot.h).addScaledVector(Hs, shot.lead0 + (shot.lead1 - shot.lead0) * smootherstep(k));
                 look.copy(P).addScaledVector(Hs, 2 + Math.min(speed, 500) * 0.004).addScaledVector(up, 0.3);
                 out.fov = 52 + Math.min(speed, 500) * 0.02;
-                out.lens = 0.45;
                 break;
             case "dtop": {
                 // High up, behind the car and out towards the outside of the turn, looking down at
@@ -4083,7 +4035,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).add(D);
                 look.copy(P).addScaledVector(Hs, 4.5 - 2.5 * turn);
                 out.fov = 55;
-                out.lens = 0.2;
                 break;
             }
             case "dorbit": {
@@ -4091,7 +4042,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 pos.copy(P).addScaledVector(back, shot.dist).addScaledVector(up, shot.h + 0.6 * Math.sin(Math.PI * k));
                 look.copy(P).addScaledVector(up, 0.4);
                 out.fov = 52;
-                out.lens = 0.5;
                 break;
             }
             case "loop":
@@ -4101,7 +4051,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                     look.copy(shot.center).lerp(P, 0.5);
                     const reach = Math.max(shot.rl * 1.3, look.distanceTo(P) + 2.5);
                     out.fov = clamp(2 * Math.atan(reach / Math.max(pos.distanceTo(look), 1)) * 180 / Math.PI, 30, 80);
-                    out.lens = 0.6;
                 } else {
                     const T3 = path.tangent3(t, e[3], e[4]) ?? e[3].copy(Hs);
                     const U = path.carUp(t, e[4]);
@@ -4109,7 +4058,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                     look.copy(P).addScaledVector(T3, 3).addScaledVector(U, 0.5);
                     out.up.copy(U);
                     out.fov = 64 + Math.min(speed, 500) * 0.03;
-                    out.lens = 0.4;
                 }
                 break;
             case "finish":
@@ -4121,10 +4069,8 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 look.copy(P).lerp(path.pos(t - 0.07, e[3]), 0.6).addScaledVector(up, 0.45);
                 if (shot.type === "curb") {
                     out.fov = shot.fov;
-                    out.lens = 0.5;
                 } else {
                     out.fov = shot.fovC ? curveAt(shot.fovC, t) : clamp(2 * Math.atan((shot.type === "finish" ? 3.2 : 2.4) / Math.max(pos.distanceTo(P), 0.1)) * 180 / Math.PI, shot.type === "finish" ? 18 : 14, shot.type === "finish" ? 55 : 50);
-                    out.lens = shot.type === "finish" ? 0.8 : 0.95;
                 }
                 break;
             }
@@ -4267,11 +4213,6 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             const focusUv = this.project(viewCam, this.e[5].copy(P).addScaledVector(this.up, 0.4));
             window.__PolyFX?.setCinematic?.({
                 focus: focusUv ? [focusUv.u, focusUv.v] : [0.5, 0.5],
-                pan: focusUv && !o.isSpectator() ? this.panOf(viewCam, P, planner.path, t) : null,
-                strength: o.isSpectator() ? 0.25 : view.lens,
-                speed: clamp(speed / 450, 0, 1),
-                exposure: this.exposure,
-                correct: this.correct,
                 cars: runs.map((r) => r.car),
                 clock: this.clock(),
                 shot: i
@@ -4373,32 +4314,12 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             b.up.lerpVectors(a.up, b.up, x).normalize();
             b.fov = a.fov + (b.fov - a.fov) * x;
             b.roll = a.roll + (b.roll - a.roll) * x;
-            b.lens = a.lens + (b.lens - a.lens) * x;
         }
 
         project(cam, p) {
             const v = this.v[7].copy(p).project(cam);
             if (v.z > 1 || v.z < -1) return null;
             return { u: v.x * 0.5 + 0.5, v: v.y * 0.5 + 0.5 };
-        }
-
-        // For the lens pass's panning streak: the car's direction of travel on screen (in pixel
-        // proportions), how side-on the view is (0 head-on or from behind, 1 square on), and the
-        // car's half length on screen, so the car itself stays sharp.
-        panOf(cam, P, path, t) {
-            const H = path.heading(t, 4.5, this.e[6]);
-            const toCar = this.e[7];
-            toCar.copy(P).sub(cam.getWorldPosition(this.e[8]));
-            const l = toCar.length();
-            if (l < 1e-3) return null;
-            const side = Math.sqrt(Math.max(0, 1 - (toCar.dot(H) / l) ** 2));
-            const a = this.project(cam, this.e[8].copy(P).addScaledVector(this.up, 0.4).addScaledVector(H, -2.2));
-            const b = this.project(cam, this.e[8].copy(P).addScaledVector(this.up, 0.4).addScaledVector(H, 2.2));
-            if (!a || !b) return null;
-            const aspect = cam.aspect || 16 / 9;
-            const dx = (b.u - a.u) * aspect, dy = b.v - a.v, d = Math.hypot(dx, dy);
-            if (d < 1e-4) return null;
-            return [dx / d, dy / d, clamp((side - 0.45) / 0.4, 0, 1), d / 2];
         }
 
         // Where each nametag goes on a W x H view (sizes times px), the followed car's first and

@@ -18833,10 +18833,6 @@ uniform float polyfxGlowIntensity;`
       return _PerfGuard.STEPS[this.level];
     }
   };
-  function cinematicPreset(preset) {
-    const rank = [0, 2, 3, 4, 5, 1];
-    return (rank[preset] ?? 0) >= rank[PRESET.SEMI_REAL] ? preset : PRESET.SEMI_REAL;
-  }
   function cfgFor(preset) {
     switch (preset) {
       // AO radii are world units (a track tile is 5); a screen-space radius of a few pixels was
@@ -19052,7 +19048,7 @@ uniform float polyfxGlowIntensity;`
       gl_FragColor = vec4(col, base.a);
     }`
   };
-  // Cinematic watch mode (mod/nsws_cinematic.js): blur that grows away from the followed car,
+  // Always cinematic look: blur that grows away from the followed car,
   // stretched outward with speed, plus colour fringing, a warm tint, vignette and grain.
   var CineLensShader = {
     uniforms: {
@@ -19116,7 +19112,7 @@ uniform float polyfxGlowIntensity;`
       gl_FragColor = vec4(max(col, 0.0), base.a);
     }`
   };
-  // Render look (cinematic watch on Photoreal/Ultra), modelled on an offline Blender render of a
+  // Render look (Always cinematic on Photoreal/Ultra), modelled on an offline Blender render of a
   // run: distance haze that fades into a bright horizon, a soft clear sky with a glowing sun.
   var RenderLookAtmosShader = {
     uniforms: {
@@ -20142,19 +20138,22 @@ uniform float polyfxGlowIntensity;`
       this.rayStrength = 0.5;
       this.composerOn = false;
     }
-    // While watching a run in cinematic mode: at least the Semi-real preset with AO, plus the lens pass
-    // with its own brightness (exposure) and, with `correct`, colour correction.
+    // The cinematic Watch camera's followed car and shot. It changes no graphics: Watch draws what
+    // driving draws, and this only keeps the right car sharp when Always cinematic is on.
     setCinematic(state) {
       this.watchCinematic = state || null;
     }
-    // Always cinematic (setting): the Watch look on the Ultra preset wherever the game draws, with
-    // the cars of the race or replay kept sharp.
+    // Always cinematic (setting): the cinematic look on the Ultra preset wherever the game draws,
+    // driving and watching alike, with the cars of the race or replay kept sharp.
     _alwaysCinematic(preset) {
       if (preset !== PRESET.PHOTO_REAL || this.photo?.active || window.__nswsSettingBoolean?.("AlwaysCinematic") !== true) return null;
       const s = this._alwaysState ??= { focus: [0.5, 0.5], strength: 0.45, speed: 0, exposure: 1, correct: true, cars: [], clock: 0, shot: 0 };
+      const w = this.watchCinematic;
       const live = window.__nswsLookCars;
-      s.cars = live && performance.now() - live.at < 500 ? live.cars : [];
-      s.clock = performance.now() / 1e3;
+      s.cars = w ? w.cars : live && performance.now() - live.at < 500 ? live.cars : [];
+      s.clock = w ? w.clock : performance.now() / 1e3;
+      s.shot = w ? w.shot : 0;
+      s.focus = w ? w.focus : [0.5, 0.5];
       return s;
     }
     // The panel and photo mode exist on every preset, Off included.
@@ -20303,7 +20302,7 @@ uniform float polyfxGlowIntensity;`
     render(renderer, scene, camera, settings, sunDir) {
       this._trackFrameTime();
       this.ensureUi();
-      this.cinematic = this.watchCinematic ?? null;
+      this.cinematic = null;
       if (this.caps === null) {
         try {
           this.caps = detectCapabilities(renderer);
@@ -20335,10 +20334,9 @@ uniform float polyfxGlowIntensity;`
         }
         if (!Number.isFinite(preset)) preset = PRESET.OFF;
       }
-      if (this.cinematic && !window.__nswsUltraBlocked?.()) preset = cinematicPreset(preset);
       if (typeof window !== "undefined" && window.__polyfxInGarage) preset = PRESET.OFF;
       if (renderer && renderer.domElement && !renderer.domElement.isConnected) preset = PRESET.OFF;
-      if (!this.cinematic) this.cinematic = this._alwaysCinematic(preset);
+      this.cinematic = this._alwaysCinematic(preset);
       let cfg = cfgFor(preset);
       if (this.photo && this.photo.active) cfg = cfgFor(PRESET.PHOTO_REAL);
       const guardLevel = this.perfGuard.enabled ? this.perfGuard.level : 0;

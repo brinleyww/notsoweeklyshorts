@@ -55742,7 +55742,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, ks, "f").appendChild(_row);
             }
             )(),
-            // The cinematic Watch look (mod/polyfx_runtime.js) everywhere on the Ultra preset, driving included.
+            // The cinematic look (mod/polyfx_runtime.js) on the Ultra preset, driving and watching alike.
             C.get(this, ms, "m", Gs).call(this, "Always cinematic (Ultra)", [{
                 title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
                 value: "false"
