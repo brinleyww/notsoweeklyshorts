@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.15",
+        "changes": [
+            "Cinematic Watch has a nametags button to hide the names over the cars, saved videos too"
+        ]
+    },
+    {
         "version": "v14.14",
         "changes": [
             "Once a week ends, its medal times never change again"

@@ -7,6 +7,10 @@ body.nsws-cine-on .time-bar-ui > .button.nsws-drone-button { display: block; }
 .time-bar-ui > .button.nsws-drone-button.on { background-color: var(--button-hover-color); }
 .time-bar-ui > .button.nsws-drone-button.on::after { width: 100%; }
 .time-bar-ui > .button.nsws-drone-button > svg { width: 26px; height: 26px; vertical-align: middle; }
+.time-bar-ui > .button.nsws-tags-button { display: none; }
+body.nsws-cine-on .time-bar-ui > .button.nsws-tags-button { display: block; }
+.time-bar-ui > .button.nsws-tags-button.off > svg { opacity: 0.35; }
+body.nsws-cine-notags .nsws-cine-tags { display: none; }
 .time-bar-ui > button > svg { margin: 0 0 2px 0; vertical-align: middle; width: 28px; height: 28px; pointer-events: none; }
 .time-bar-ui > .button.nsws-watch-inputs.off > svg { opacity: 0.35; }
 .time-bar-ui > .button.nsws-watch-save.on { background-color: #8a2a3a; }
@@ -1901,6 +1905,29 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 this.setDrone(!this.drone);
             });
 
+            // Nametags over the cars in cinematic (and in saved videos), remembered on this device.
+            this.showTags = true;
+            try {
+                this.showTags = localStorage.getItem("nsws_cine_tags") !== "0";
+            } catch (e) {}
+            this.tagsBtn = document.createElement("button");
+            this.tagsBtn.className = "button nsws-tags-button";
+            this.tagsBtn.title = "Nametags";
+            this.tagsBtn.innerHTML = '<svg viewBox="0 0 24 24"><path fill="#fff" d="M2 6.5h20v9H14l-2 3-2-3H2z"/><rect x="4" y="8.5" width="2" height="5" fill="#3a4a8a"/><rect x="8" y="10" width="11" height="2" fill="#3a4a8a"/></svg>';
+            const applyTags = () => {
+                this.tagsBtn.classList.toggle("off", !this.showTags);
+                document.body.classList.toggle("nsws-cine-notags", !this.showTags);
+            };
+            applyTags();
+            this.tagsBtn.addEventListener("click", () => {
+                o.playClick?.();
+                this.showTags = !this.showTags;
+                try {
+                    localStorage.setItem("nsws_cine_tags", this.showTags ? "1" : "0");
+                } catch (e) {}
+                applyTags();
+            });
+
             // Input display on or off while watching, remembered on this device.
             this.inputsBtn = document.createElement("button");
             this.inputsBtn.className = "button nsws-watch-inputs";
@@ -1961,7 +1988,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
 
             const bar = o.uiElement.querySelector(".time-bar-ui");
             const seek = bar?.querySelector(":scope > .bar");
-            for (const b of [this.button, this.droneBtn, this.inputsBtn, this.saveBtn]) {
+            for (const b of [this.button, this.droneBtn, this.tagsBtn, this.inputsBtn, this.saveBtn]) {
                 if (seek) bar.insertBefore(b, seek);
                 else bar?.appendChild(b);
             }
@@ -2041,9 +2068,11 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             this.layer = null;
             this.button.remove();
             this.droneBtn.remove();
+            this.tagsBtn.remove();
             this.inputsBtn.remove();
             this.saveBtn.remove();
             document.body.classList.remove("nsws-hide-inputs");
+            document.body.classList.remove("nsws-cine-notags");
             window.removeEventListener("keydown", this.onRecKey, true);
             if (this.rec) this.stopRecording();
             this.viewer.dispose();
@@ -3607,7 +3636,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             g.save();
             g.textBaseline = "middle";
             if (this.enabled) {
-                const tags = this.flashback ? [] : this.layoutTags(runs, focus, o.render.camera, W, H, u).filter((x) => x.show).sort((a, b) => b.d - a.d);
+                const tags = this.flashback || !this.showTags ? [] : this.layoutTags(runs, focus, o.render.camera, W, H, u).filter((x) => x.show).sort((a, b) => b.d - a.d);
                 for (const tag of tags) {
                     const s = tag.s * u, name = tag.run.settings.nickname ?? "";
                     g.font = pal.style + " " + (15 * s).toFixed(1) + "px " + pal.font;
@@ -4411,7 +4440,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
         }
 
         updateTags(runs, focus, cam) {
-            if (!this.layer) return;
+            if (!this.layer || !this.showTags) return;
             const seen = new Set();
             for (const { run, show, focus: isFocus, x: tx, y: ty, s: ts, d } of this.layoutTags(runs, focus, cam, window.innerWidth, window.innerHeight, 1)) {
                 let tag = this.tagEls.get(run);
