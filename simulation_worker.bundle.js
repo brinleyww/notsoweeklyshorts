@@ -12470,7 +12470,7 @@
                     if (1 == c ? t.push(255 & n) : 2 == c ? t.push(255 & n, n >>> 8 & 255) : 3 == c ? t.push(255 & n, n >>> 8 & 255, n >>> 16 & 255) : 4 == c && t.push(255 & n, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255),
                     1 == A ? t.push(255 & o) : 2 == A ? t.push(255 & o, o >>> 8 & 255) : 3 == A ? t.push(255 & o, o >>> 8 & 255, o >>> 16 & 255) : 4 == A && t.push(255 & o, o >>> 8 & 255, o >>> 16 & 255, o >>> 24 & 255),
                     1 == d ? t.push(255 & l) : 2 == d ? t.push(255 & l, l >>> 8 & 255) : 3 == d ? t.push(255 & l, l >>> 8 & 255, l >>> 16 & 255) : 4 == d && t.push(255 & l, l >>> 8 & 255, l >>> 16 & 255, l >>> 24 & 255),
-                    t.push(255 & (3 & a.rotation | (7 & a.rotationAxis) << 2 | (a.rotation % 1 != 0 ? self.TM?.HALF_TURN ?? 0 : 0)), 255 & a.color),
+                    t.push(255 & (3 & a.rotation | (7 & a.rotationAxis) << 2 | (a.rotation % 1 != 0 ? self.TM?.HALF_TURN ?? 0 : 0) | (self.TM?.spawnBit?.(this, a) ?? 0)), 255 & a.color),
                     uo.includes(s)) {
                         if (null == a.checkpointOrder)
                             throw new Error("Checkpoint has no checkpoint order");
@@ -13923,15 +13923,68 @@
                 if (__royaleCars.delete(id),
                 !__royaleTracks.has(track.getId()))
                     return;
-                const next = __royaleTracks.get(track.getId());
+                let next = __royaleTracks.get(track.getId());
                 const gates = new Map;
                 track.forEachPart(( (x, y, z, part, rotation, axis, color, order) => {
                     null != order && (gates.has(order) || gates.set(order, []),
-                    gates.get(order).push({ x, y, z, rotation, axis }))
+                    gates.get(order).push({ x, y, z, part, rotation, axis }))
                 }
                 ));
+                "custom" === next && (next = __royaleCustom(gates, track.__beSpawns));
                 const car = __royaleCarPointer(id);
                 0 != car && __royaleCars.set(id, { car, gates, next, passed: 0 })
+            }
+            // Custom Royale tracks (mod/nsws_tracks.js): a checkpoint is every gate of its number within 25 units of another
+            // (wide, side by side or Better Editor's expandable ones). Better Editor's Royale spawn picks one per number
+            // (spawns: "x|y|z" tiles, tm_runtime.js); with none picked a number needs exactly two checkpoints. A number
+            // with two single gates and no picks anywhere keeps the first version's respawn, so its runs replay the same.
+            function __royaleCustom(gates, spawns) {
+                const picks = null != spawns && spawns.size > 0
+                  , orders = new Map;
+                for (const [order, list] of gates) {
+                    const left = list.slice()
+                      , groups = [];
+                    for (; left.length; ) {
+                        const g = [left.shift()];
+                        for (let i = 0; i < g.length; i++)
+                            for (let j = left.length - 1; j >= 0; j--)
+                                5 * Math.hypot(g[i].x - left[j].x, g[i].y - left[j].y, g[i].z - left[j].z) <= 25 && g.push(left.splice(j, 1)[0]);
+                        groups.push({ pieces: g, picked: picks && g.some((p => spawns.has(p.x + "|" + p.y + "|" + p.z))), spawn: __royaleGroupSpawn(g) })
+                    }
+                    orders.set(order, { groups, legacy: !picks && 2 == list.length && list.every((p => p.rotation % 1 == 0)) })
+                }
+                return { custom: !0, orders }
+            }
+            // Where a reset puts the car at a checkpoint: the middle of its bottom row of upright pieces (a stock wide gate's
+            // middle is 10 along it), turned the way __royaleSpawn turns a gate. Null when no piece is upright.
+            function __royaleGroupSpawn(g) {
+                const up = g.filter((p => 0 == p.axis));
+                if (!up.length)
+                    return null;
+                const low = Math.min(...up.map((p => p.y)))
+                  , row = up.filter((p => p.y == low))
+                  , rot = row[0].rotation;
+                let x = 0
+                  , z = 0;
+                for (const p of row) {
+                    const wide = 65 == p.part || 77 == p.part ? 10 : 0
+                      , th = p.rotation * Math.PI / 2;
+                    x += 5 * p.x + (wide && wide * Math.cos(th)),
+                    z += 5 * p.z - (wide && wide * Math.sin(th))
+                }
+                x /= row.length,
+                z /= row.length;
+                let q, dx, dz;
+                if (rot % 1 == 0)
+                    ({q, dx, dz} = __royaleSpawn[(rot + 2) % 4]);
+                else {
+                    // A gate turned by an eighth (45 degree turns).
+                    const yaw = (rot + 2) * Math.PI / 2;
+                    q = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)],
+                    dx = -1.35 * Math.sin(yaw),
+                    dz = -1.35 * Math.cos(yaw)
+                }
+                return { x: x + dx, y: 5 * low + .35, z: z + dz, q }
             }
             // Car struct (byte offsets): 176 checkpoints passed, 180 respawn record. Record: position xyz, pad,
             // quaternion xyzw (floats), then the checkpoint count restored on respawn (int).
@@ -13945,7 +13998,27 @@
                 royale.passed = passed;
                 const pair = royale.gates.get(passed - 1);
                 let target;
-                if (null != royale.next) {
+                // Car state buffer: position follows car id(4), frames(3), speed(4), flags(1), finish frames(3, if finished), checkpoint(2).
+                const state = new DataView(t.HEAPU8.buffer,n,s)
+                  , p = 14 + (2 & state.getUint8(11) ? 3 : 0)
+                  , d = g => (5 * g.x - state.getFloat32(p, !0)) ** 2 + (5 * g.y - state.getFloat32(p + 4, !0)) ** 2 + (5 * g.z - state.getFloat32(p + 8, !0)) ** 2;
+                const custom = royale.next?.custom ? royale.next.orders.get(passed - 1) : null;
+                if (null != custom && !custom.legacy) {
+                    // The checkpoint just crossed is the one with the gate nearest the car.
+                    let crossed = null
+                      , best = 1 / 0;
+                    for (const g of custom.groups)
+                        for (const q of g.pieces) {
+                            const e = d(q);
+                            e < best && (best = e, crossed = g)
+                        }
+                    const others = custom.groups.filter((g => g !== crossed && null != g.spawn))
+                      , to = custom.groups.some((g => g.picked)) ? others.find((g => g.picked)) : 2 == custom.groups.length ? others[0] : null;
+                    if (null == to)
+                        return;
+                    return void __royaleRecord(royale, passed, to.spawn.x, to.spawn.y, to.spawn.z, to.spawn.q)
+                }
+                if (null != royale.next && !royale.next.custom) {
                     const at = royale.next.get(passed - 1);
                     if (null == at || null == pair || !(target = pair.find((g => g.x == at.x && g.y == at.y && g.z == at.z))))
                         return;
@@ -13953,15 +14026,18 @@
                 } else {
                     if (null == pair || 2 != pair.length)
                         return;
-                    // Car state buffer: position follows car id(4), frames(3), speed(4), flags(1), finish frames(3, if finished), checkpoint(2).
-                    const state = new DataView(t.HEAPU8.buffer,n,s)
-                      , p = 14 + (2 & state.getUint8(11) ? 3 : 0)
-                      , d = g => (5 * g.x - state.getFloat32(p, !0)) ** 2 + (5 * g.y - state.getFloat32(p + 4, !0)) ** 2 + (5 * g.z - state.getFloat32(p + 8, !0)) ** 2;
                     target = d(pair[0]) <= d(pair[1]) ? pair[1] : pair[0]
                 }
                 if (null == target.spawn && 0 != target.axis)
                     return;
+                if (null == target.spawn && target.rotation % 1 != 0) {
+                    const g = __royaleGroupSpawn([target]);
+                    return void __royaleRecord(royale, passed, g.x, g.y, g.z, g.q)
+                }
                 const spawn = target.spawn ?? __royaleSpawn[(target.rotation + 2) % 4];
+                __royaleRecord(royale, passed, 5 * target.x + spawn.dx, 5 * target.y + (spawn.dy ?? .35), 5 * target.z + spawn.dz, spawn.q)
+            }
+            function __royaleRecord(royale, passed, x, y, z, q) {
                 let record = new Uint32Array(t.HEAPU8.buffer)[royale.car + 180 >> 2];
                 if (0 == record || new Int32Array(t.HEAPU8.buffer)[(record >> 2) + 8] != passed) {
                     if (record = t.ccall("malloc", "number", ["number"], [36]),
@@ -13971,11 +14047,11 @@
                 }
                 const F = t.HEAPF32
                   , o = record >> 2;
-                F[o] = 5 * target.x + spawn.dx,
-                F[o + 1] = 5 * target.y + (spawn.dy ?? .35),
-                F[o + 2] = 5 * target.z + spawn.dz,
+                F[o] = x,
+                F[o + 1] = y,
+                F[o + 2] = z,
                 F[o + 3] = 0,
-                F.set(spawn.q, o + 4),
+                F.set(q, o + 4),
                 new Int32Array(t.HEAPU8.buffer)[o + 8] = passed
             }
             // Not So Weekly Shorts: cup collisions. The main thread sends the other racers' cars as it
@@ -14634,7 +14710,7 @@
                 for (const id of __nswsModeIds.rocket)
                     builtRocket.has(id) || (__rocketTracks.add(id), added.rocket.add(id));
                 for (const id of __nswsModeIds.royale)
-                    builtRoyale.has(id) || (__royaleTracks.set(id, null), added.royale.add(id))
+                    builtRoyale.has(id) || (__royaleTracks.set(id, "custom"), added.royale.add(id))
             }
             )(new Set(__rocketTracks), new Set(__royaleTracks.keys()), {
                 rocket: new Set,

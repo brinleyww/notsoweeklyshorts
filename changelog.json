@@ -1,5 +1,13 @@
 [
     {
+        "version": "v14.20",
+        "changes": [
+            "Royale works when you test a track in the editor, also with wide or more than two checkpoints of one number",
+            "Royale tracks can pick which checkpoint you reset to: Select tool, click a checkpoint, Royale spawn (Shift + S)",
+            "Picked checkpoints show green in the editor"
+        ]
+    },
+    {
         "version": "v14.19",
         "changes": [
             "FAN FAVORITE now goes by itself to whoever built the most voted track of a week, once it has 10 votes",

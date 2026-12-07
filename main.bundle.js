@@ -31390,7 +31390,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         if (1 == g ? e.push(255 & a) : 2 == g ? e.push(255 & a, a >>> 8 & 255) : 3 == g ? e.push(255 & a, a >>> 8 & 255, a >>> 16 & 255) : 4 == g && e.push(255 & a, a >>> 8 & 255, a >>> 16 & 255, a >>> 24 & 255),
                         1 == m ? e.push(255 & o) : 2 == m ? e.push(255 & o, o >>> 8 & 255) : 3 == m ? e.push(255 & o, o >>> 8 & 255, o >>> 16 & 255) : 4 == m && e.push(255 & o, o >>> 8 & 255, o >>> 16 & 255, o >>> 24 & 255),
                         1 == A ? e.push(255 & l) : 2 == A ? e.push(255 & l, l >>> 8 & 255) : 3 == A ? e.push(255 & l, l >>> 8 & 255, l >>> 16 & 255) : 4 == A && e.push(255 & l, l >>> 8 & 255, l >>> 16 & 255, l >>> 24 & 255),
-                        e.push(255 & (3 & s.rotation | (7 & s.rotationAxis) << 2 | (s.rotation % 1 != 0 ? self.TM?.HALF_TURN ?? 0 : 0)), 255 & s.color),
+                        e.push(255 & (3 & s.rotation | (7 & s.rotationAxis) << 2 | (s.rotation % 1 != 0 ? self.TM?.HALF_TURN ?? 0 : 0) | (self.TM?.spawnBit?.(this, s) ?? 0)), 255 & s.color),
                         TrackPartManager.checkpointPartIds.includes(r)) {
                             if (null == s.checkpointOrder)
                                 throw new Error("Checkpoint has no checkpoint order");

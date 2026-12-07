@@ -40,7 +40,7 @@
         {
             id: "royale",
             label: "Royale",
-            help: "Royale: give every checkpoint number TWO gates. After you cross one, a reset respawns you at the other gate with that number, so put it where the next section starts.",
+            help: "Royale: after you cross a checkpoint, a reset puts you at another checkpoint with that number, where the next section starts. With more than two, pick it: Select tool, click the checkpoint, Royale spawn (Shift + S). Picks show green.",
         },
     ];
     const STATUS = { new: "Waiting for review", planned: "Planned", rejected: "Not picked" };

@@ -21,7 +21,7 @@
     const MODES = [
         { id: "normal", label: "Normal", help: "Stock PolyTrack physics." },
         { id: "rocket", label: "Rocket League", help: "Rocket League physics: jump, boost and flip." },
-        { id: "royale", label: "Royale", help: "Every checkpoint number has two gates. After you cross one, a reset puts you at the other gate of that number, the start of the next section." },
+        { id: "royale", label: "Royale", help: "After you cross a checkpoint, a reset puts you at another checkpoint with that number (the one picked in the editor, or the other one of two), the start of the next section." },
     ];
     const MODE_LABEL = { normal: "Normal", rocket: "Rocket League", royale: "Royale" };
 
