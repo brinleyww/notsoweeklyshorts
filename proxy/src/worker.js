@@ -540,8 +540,7 @@ function mergeBoards(real, hidden) {
         const kept = best.get(key);
         if (!kept || entry.frames < kept.frames) best.set(key, entry);
     }
-    // Stable sort, so equal times keep upstream order (real-id runs first).
-    const entries = [...best.values()].sort((a, b) => a.frames - b.frames);
+    const entries = [...best.values()].sort(tieOrder());
     const complete = real.complete && hidden.complete;
     return { total: complete ? entries.length : real.total + hidden.total, entries, complete };
 }
@@ -953,24 +952,31 @@ function applyReverts(view, reverts) {
         else if (r[1] == null) cleared.add(e.userId);
         else entries.push({ ...e, id: r[1], frames: r[2], reverted: true, ...(r[3] ? {} : { noReplay: true }) });
     }
-    entries.sort((a, b) => a.frames - b.frames);
+    entries.sort(view.order ?? tieOrder());
     return { ...view, entries, cleared, total: view.total - cleared.size };
 }
 
-// Equal times go to whoever set theirs first. Upstream already orders them by upload; a run set during an
-// outage and uploaded after it sorts by where the anti-cheat placed it (tie id, then when it was set).
-async function orderTies(env, track, view) {
-    const late = track.week != null ? (await verdictSnapshot(env))?.tracks?.[track.trackId]?.late : null;
-    if (!late?.length) return view;
-    const keys = new Map(late.map(([id, tie, at]) => [id, [tie, at]]));
-    const key = (e) => keys.get(e.id) ?? [e.id, Infinity];
-    const entries = view.entries.slice().sort((a, b) => {
+// Equal times go to whoever set theirs first. Kodub's run ids go up with every upload, and a reverted PB
+// shows its old run's id past REVERT_ID_BASE. A run set during an outage and uploaded after it sorts by where
+// the anti-cheat placed it (tie id, then when it was set).
+function tieOrder(late) {
+    const keys = new Map((late ?? []).map(([id, tie, at]) => [id, [tie, at]]));
+    const key = (e) => {
+        const id = e.id >= REVERT_ID_BASE ? e.id - REVERT_ID_BASE : e.id;
+        return keys.get(id) ?? [id, Infinity];
+    };
+    return (a, b) => {
         if (a.frames !== b.frames) return a.frames - b.frames;
         const ka = key(a);
         const kb = key(b);
-        return ka[0] - kb[0] || ka[1] - kb[1];
-    });
-    return { ...view, entries };
+        return ka[0] - kb[0] || ka[1] - kb[1] || 0;
+    };
+}
+
+async function orderTies(env, track, view) {
+    const late = track.week != null ? (await verdictSnapshot(env))?.tracks?.[track.trackId]?.late : null;
+    const order = tieOrder(late);
+    return { ...view, entries: view.entries.slice().sort(order), order };
 }
 
 // An ended week's runs that were set during an outage and uploaded after it, for the page to add to standings

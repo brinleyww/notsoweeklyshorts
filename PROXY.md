@@ -785,10 +785,10 @@ account and week, replaced by a new vote).
   the real one); any without a run answers 409 `{error: "unplayed", missing: [ids]}`. A pass is kept
   in `vote_played`, so changing a vote costs no upstream requests. Banned accounts and addresses get
   403. 60 casts per address per 10 minutes. The reply is `{votes, weeks}`.
-- `GET /nsws/vote/results` (site only): `{weeks: {<week>: {votes: {<track>: n}, total, star}}}`,
-  kept 30 s per Worker instance. `star` is the track with the most votes once the week has 3
-  (`VOTE_STAR_MIN`); a tie goes to the track that reached the count first. The page draws a star on
-  that track's tile for everyone. Counts in the vote window stay hidden until the player has voted.
+- `GET /nsws/vote/results` (site only): `{weeks: {<week>: {votes: {<track>: n}, total, star, stars}}}`,
+  kept 30 s per Worker instance. Once the week has 3 votes (`VOTE_STAR_MIN`), `stars` lists every
+  track tied for the most votes, and the page draws a star on each of their tiles for everyone.
+  `star` is one of them (the first to reach the count), for pages from before `stars`. Counts in the vote window stay hidden until the player has voted.
 - `refer/me` returns the account's own votes as `votes` (`{<week>: <track>}`).
 - The `FAN FAVORITE` role (`favorite`) is an owner grant like the Discord roles: track authors are
   free text in the week list ("Forty, Shovelfish, Hero", "person"), so nothing ties one to an
@@ -1320,8 +1320,8 @@ date) and its upload sends `nswsAchievedAt`. The Worker notes each spell in whic
 for the limits in KV (`upload-outages`, `{from, to}`), and believes the date only inside one of them
 (10 minutes' slack before `from`). The anti-cheat stores it (`runs.achieved`) and gives the run a
 `tie_id`: the smallest id among equal times on that board set after it, so the run sorts where it
-would have landed. Equal times always go to whoever set theirs first: Kodub orders them by upload id,
-and the snapshot's per-board `late` list ([id, tie id, achieved, nickname, frames, week]) moves
+would have landed. Equal times always go to whoever set theirs first: the Worker sorts them by Kodub's upload id (a
+reverted PB by its old run's id, a hidden week's two boards together), and the snapshot's per-board `late` list ([id, tie id, achieved, nickname, frames, week]) moves
 backdated runs into place. `GET /nsws/late?week=N` (site origin, ended weeks only) hands that list
 out, and the standings page adds the runs set before an ended week's `frozenAt` to its saved file
 (only files that carry `runs`, written by the freeze script since this change).

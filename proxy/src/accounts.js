@@ -510,8 +510,8 @@ export class Accounts extends DurableObject {
         return Object.fromEntries(this.sql.exec("SELECT week, track FROM track_votes WHERE user_id = ?", userId).toArray().map((r) => [r.week, r.track]));
     }
 
-    // { week: { votes: { track: n }, total, star } }. The star is the track with the most votes once the week has
-    // VOTE_STAR_MIN; a tie goes to the track that got there first.
+    // { week: { votes: { track: n }, total, star, stars } }. Once the week has VOTE_STAR_MIN votes, every track tied
+    // for the most votes is in stars. star is one of them (the first to get there) for pages from before stars.
     voteResults() {
         if (this.tally) return this.tally;
         this.wrTable();
@@ -530,6 +530,7 @@ export class Accounts extends DurableObject {
                 const top = w.star ? w.votes[w.star] : 0;
                 if (n > top || (n === top && last[track] < last[w.star])) w.star = track;
             }
+            w.stars = Object.keys(w.votes).filter((track) => w.votes[track] === w.votes[w.star]);
         }
         return this.tally = weeks;
     }

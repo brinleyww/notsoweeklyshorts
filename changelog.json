@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.17",
+        "changes": [
+            "When tracks tie in the best track vote, they all get a star",
+            "On a tied time, whoever set it first is always on top of the leaderboard"
+        ]
+    },
+    {
         "version": "v14.16",
         "changes": [
             "Race Control stats leave out October 18, which was botted"

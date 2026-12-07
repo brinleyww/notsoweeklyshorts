@@ -1,6 +1,7 @@
 // Best track of the week. A player with a time on every track of a week can vote for its best one, and
 // change that vote whenever they like from the week's heading in the Play menu. The track with the most
-// votes wears a star on its tile for everyone. The Worker keeps the votes (PROXY.md "Best track votes").
+// votes (every one of them on a tie) wears a star on its tile for everyone. The Worker keeps the votes
+// (PROXY.md "Best track votes").
 (function () {
     if (window.__nswsVote || window.top !== window) return;
 
@@ -135,9 +136,11 @@
         return resultsLoad;
     }
 
-    function starOf(week) {
-        const id = results?.[week]?.star;
-        return id && tracksOf(week).some((t) => t.id === id) ? id : null;
+    // Results from before stars only name one track.
+    function starsOf(week) {
+        const w = results?.[week];
+        const ids = w?.stars ?? (w?.star ? [w.star] : []);
+        return new Set(ids.filter((id) => tracksOf(week).some((t) => t.id === id)));
     }
 
     function lineText(week) {
@@ -154,7 +157,7 @@
         const menu = document.querySelector(".track-selection-ui:not(.hidden)");
         if (!menu) return;
         const titles = [...menu.querySelectorAll(".group-title")];
-        const starred = new Set();
+        const starred = new Map();
         for (const w of weeks()) {
             const names = new Set([weekName(w.week), ...(w.parts || []).map((p) => p.label)]);
             const title = titles.find((t) => names.has(t.firstChild?.textContent?.trim()));
@@ -178,18 +181,21 @@
                     line.classList.toggle("locked", !!locked);
                 }
             }
-            const id = starOf(w.week);
-            if (id) starred.add(id);
+            const ids = starsOf(w.week);
+            for (const id of ids) starred.set(id, ids.size > 1);
         }
         for (const tile of menu.querySelectorAll(".track[data-nsws-track]")) {
             const has = tile.querySelector(":scope > .nsws-vote-star");
             const want = starred.has(tile.dataset.nswsTrack);
-            if (want && !has) {
-                const badge = el("span", "nsws-vote-star");
-                badge.appendChild(star());
-                tile.appendChild(badge);
-                tile.title = "Voted the best track of its week";
-            } else if (!want && has) {
+            if (want) {
+                if (!has) {
+                    const badge = el("span", "nsws-vote-star");
+                    badge.appendChild(star());
+                    tile.appendChild(badge);
+                }
+                const tip = starred.get(tile.dataset.nswsTrack) ? "Tied for the best track of its week" : "Voted the best track of its week";
+                if (tile.title !== tip) tile.title = tip;
+            } else if (has) {
                 has.remove();
                 tile.removeAttribute("title");
             }
@@ -202,7 +208,7 @@
         const can = playedAll(week);
         const current = mine[week] ?? null;
         const tally = current ? results?.[week] : null;
-        const best = current ? starOf(week) : null;
+        const best = current ? starsOf(week) : new Set();
         list.textContent = "";
         for (const t of tracks) {
             const row = el("button", "row");
@@ -222,8 +228,8 @@
             row.appendChild(what);
             // Counts stay hidden until the player has voted, so nobody just follows the leader.
             if (tally) {
-                const count = el("div", "count" + (best === t.id ? " star" : ""));
-                if (best === t.id) count.append(star(), " ");
+                const count = el("div", "count" + (best.has(t.id) ? " star" : ""));
+                if (best.has(t.id)) count.append(star(), " ");
                 count.append(votesText(tally.votes?.[t.id] ?? 0));
                 row.appendChild(count);
             }
