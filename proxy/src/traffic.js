@@ -30,6 +30,10 @@ export function userBanEntry(b) {
 // Everything is summed into 10-minute buckets: `t` is epoch seconds / BUCKET_S.
 const BUCKET_S = 600;
 const DAY_MS = 86_400_000;
+// 2026-10-18 (Pacific) was botted, so Race Control's stats leave it out. The rows stay for ban lookups.
+const SKIP_MS = [Date.UTC(2026, 9, 18, 7), Date.UTC(2026, 9, 19, 7)];
+const SKIP_T = SKIP_MS.map((ms) => ms / 1000 / BUCKET_S);
+const SKIP_DAY = Math.floor(SKIP_MS[0] / DAY_MS);
 // The free plan allows 100k Durable Object requests and 100k rows written a day, and every open
 // tab beats. Past BEAT_BUDGET_PER_MIN sessions online, the beat reply stretches every tab's gap so
 // the whole site stays near that many beats a minute.
@@ -866,12 +870,12 @@ export class TrafficStats extends DurableObject {
     loadTotals() {
         if (this.totals) return this.totals;
         const sums = this.sql.exec(
-            "SELECT COALESCE(SUM(COALESCE(online_s, runtime)), 0) AS online, COALESCE(SUM(opens), 0) AS opens FROM buckets").one();
-        const peak = this.sql.exec("SELECT t, peak FROM buckets ORDER BY peak DESC, t ASC LIMIT 1").toArray()[0];
+            "SELECT COALESCE(SUM(COALESCE(online_s, runtime)), 0) AS online, COALESCE(SUM(opens), 0) AS opens FROM buckets WHERE t < ? OR t >= ?", ...SKIP_T).one();
+        const peak = this.sql.exec("SELECT t, peak FROM buckets WHERE t < ? OR t >= ? ORDER BY peak DESC, t ASC LIMIT 1", ...SKIP_T).toArray()[0];
         this.totals = {
             onlineTime: sums.online,
             opens: sums.opens,
-            visitors: this.sql.exec("SELECT COUNT(*) AS n FROM visitors").one().n,
+            visitors: this.sql.exec("SELECT COUNT(*) AS n FROM visitors WHERE first < ? OR first >= ?", ...SKIP_MS).one().n,
             peak: peak ? { online: peak.peak, t: peak.t } : null,
         };
         return this.totals;
@@ -901,7 +905,7 @@ export class TrafficStats extends DurableObject {
         totals.peak = 0;
         const series = [];
         const heatCells = new Map();
-        for (const b of this.sql.exec("SELECT * FROM buckets WHERE t >= ? ORDER BY t", startT)) {
+        for (const b of this.sql.exec("SELECT * FROM buckets WHERE t >= ? AND (t < ? OR t >= ?) ORDER BY t", startT, ...SKIP_T)) {
             b.newVisitors = b.new_visitors;
             for (const k of SUMMED) totals[k] += b[k];
             totals.peak = Math.max(totals.peak, b.peak);
@@ -927,7 +931,7 @@ export class TrafficStats extends DurableObject {
         const firstBucket = this.sql.exec("SELECT MIN(t) AS t FROM buckets").one().t;
         const { peak: peakEver, visitors: visitorsEver } = this.loadTotals();
         const busiestDay = this.sql.exec(`SELECT CAST((t * ${BUCKET_S} + ?) / 86400 AS INTEGER) AS d, SUM(runtime) AS runtime, SUM(opens) AS opens
-            FROM buckets GROUP BY d ORDER BY runtime DESC LIMIT 1`, tz).toArray()[0] ?? null;
+            FROM buckets WHERE t < ? OR t >= ? GROUP BY d ORDER BY runtime DESC LIMIT 1`, tz, ...SKIP_T).toArray()[0] ?? null;
 
         const countries = new Map();
         const devices = new Map();
@@ -944,7 +948,7 @@ export class TrafficStats extends DurableObject {
         let longest = null;
 
         for (const s of this.sql.exec(`SELECT visitor, start, runtime, focus, driving, attempts, finishes, repeat_visit,
-                nickname, country, device, os, browser, referrer, site FROM sessions WHERE start >= ?`, startMs)) {
+                nickname, country, device, os, browser, referrer, site FROM sessions WHERE start >= ? AND (start < ? OR start >= ?)`, startMs, ...SKIP_MS)) {
             sessionCount++;
             visitors.add(s.visitor);
             if (s.repeat_visit) returningOpens++;
@@ -984,8 +988,8 @@ export class TrafficStats extends DurableObject {
         }
 
         const tracks = this.sql.exec(`SELECT track, SUM(attempts) AS attempts, SUM(finishes) AS finishes, SUM(uploads) AS uploads
-            FROM track_days WHERE day >= ? GROUP BY track ORDER BY attempts DESC, finishes DESC LIMIT 20`,
-            Math.floor(startMs / DAY_MS)).toArray();
+            FROM track_days WHERE day >= ? AND day <> ? GROUP BY track ORDER BY attempts DESC, finishes DESC LIMIT 20`,
+            Math.floor(startMs / DAY_MS), SKIP_DAY).toArray();
 
         const nowG = Math.floor((now / 1000 + tz) / step);
         let firstG;

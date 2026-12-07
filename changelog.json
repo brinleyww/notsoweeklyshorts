@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.16",
+        "changes": [
+            "Race Control stats leave out October 18, which was botted"
+        ]
+    },
+    {
         "version": "v14.15",
         "changes": [
             "Cinematic Watch has a nametags button to hide the names over the cars, saved videos too"
