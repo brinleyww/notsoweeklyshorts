@@ -55,7 +55,7 @@
         { id: "author", label: "AUTHOR TIME", group: "discord", need: "Set the Author Time medals for a week." },
         { id: "og", label: "OG", group: "discord", need: "Have played NSWS since the early weeks." },
         { id: "cupchamp", label: "CUP CHAMPION", group: "discord", need: "Given by the owner to cup winners." },
-        { id: "favorite", label: "FAN FAVORITE", group: "discord", need: "Build the track players voted the best of its week." },
+        { id: "favorite", label: "FAN FAVORITE", group: "fan", need: "Build the most voted track of a week, with at least 10 votes." },
         { id: "horseman", label: "HORSEMAN SLAYER", group: "halloween", need: "Beat the Headless Horseman's time on Haunted - Fall to Hell, Halloween 2026." },
         { id: "haunted", label: "HAUNTED", group: "halloween", haunted: true, need: "Get a bingo on the Halloween card, Halloween 2026." },
         { id: "pumpkin", label: "PUMPKIN", group: "halloween", pumpkin: true, need: "Refer a friend or join with a code during the Halloween event, 2026. Both of you get it once the new player uploads a run." },
@@ -63,6 +63,7 @@
     const BY_ID = new Map(TAGS.map((t) => [t.id, t]));
     const GROUPS = [
         ["king", "NSWS King", "Only one player can wear it: whoever holds the most WRs over every NSWS week. It moves to whoever takes the lead (a tie keeps the current King)."],
+        ["fan", "Fan favorite", "Comes by itself to whoever built the most voted track of a week, once it has 10 votes. A tie at the top counts every tied track. If another track passes yours, the role goes."],
         ["server", "Discord server", "Connect your Discord account, then join the NSWS server. The role shows up once you're in."],
         ["bingo", "Bingo", "Earned with bingos on the weekly bingo card (a full row, column or diagonal). BLACKOUT needs every square of one card."],
         ["hours", "Hours played", "Unlocked by playing. Time counts while NSWS is open and focused, on every device with this profile."],
@@ -316,6 +317,7 @@
         if (tag.group === "king") return "Held by whoever has the most WRs (first place on a board) over every NSWS week.";
         if (tag.group === "shop") return "Bought in the referral shop for " + requirement(tag) + ".";
         if (tag.group === "discord") return tag.need + " Given out by the owner.";
+        if (tag.group === "fan") return tag.need + " Lost when another track passes it.";
         if (tag.group === "server") return "In the NSWS Discord server, with Discord connected to NSWS.";
         if (tag.hours) return "Played NSWS for " + tag.hours + (tag.hours === 1 ? " hour." : " hours.");
         if (tag.blackout) return "Marked every square of one weekly bingo card.";
@@ -427,6 +429,9 @@
         } else if (!king && seen?.king) {
             lines.push((next.king ? next.king.nickname + " holds more WRs now" : "You no longer hold the most WRs") + ", so the NSWS KING role has moved on.");
         }
+        const fan = next.owned.includes("favorite");
+        if (fan && !seen?.fan) lines.push("Players voted a track you built the best of its week: the FAN FAVORITE role is yours. Wear it from Garage → Roles.");
+        else if (!fan && seen?.fan) lines.push("Another track passed yours in the votes, so the FAN FAVORITE role has moved on.");
         for (const kind of EARNED) {
             const fresh = earned.filter((t) => kind.has(t) && !seenIds.includes(t.id));
             const top = fresh[fresh.length - 1];
@@ -438,7 +443,7 @@
                 : "You marked a whole bingo card: the BLACKOUT role is yours";
             lines.push(what + ". Wear it from Garage → Roles.");
         }
-        storageSet(SEEN_KEY + next.code, JSON.stringify({ earned: earned.map((t) => t.id), refAt: Math.max(latestRef, seen?.refAt ?? 0), king }));
+        storageSet(SEEN_KEY + next.code, JSON.stringify({ earned: earned.map((t) => t.id), refAt: Math.max(latestRef, seen?.refAt ?? 0), king, fan }));
         if (lines.length) toast(lines.join(" "));
     }
 
@@ -605,6 +610,7 @@
         if (tag.blackout) return "Whole card";
         if (tag.bingos) return Math.min(state?.bingo?.total ?? 0, tag.bingos) + " / " + bingosText(tag.bingos);
         if (tag.group === "discord") return "Owner only";
+        if (tag.group === "fan") return "10+ votes";
         if (tag.group === "server") return state?.discord ? "Join the server" : "Connect Discord";
         if (tag.group === "halloween") return "Halloween 2026";
         return "Use a code";
@@ -619,6 +625,10 @@
     function needText(tag) {
         if (tag.group === "shop") return "Costs " + requirement(tag) + " from the referral shop. You get a point for every friend you refer.";
         if (tag.group === "discord") return tag.need + " Only the owner can give this one out.";
+        if (tag.group === "fan") {
+            return owns(tag.id) ? "A track you built is the most voted of its week. If another track passes it, the role goes."
+                : "Build the most voted track of a week, with at least 10 votes (vote from the line on each week in the Play menu). A tie at the top counts every tied track. You keep it while your track stays on top.";
+        }
         if (tag.group === "server") {
             const linked = state?.discord;
             if (!linked) return "Connect your Discord account, then join the Not So Weekly Shorts server. The role shows up as soon as you're in.";

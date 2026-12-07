@@ -740,7 +740,9 @@ belong to the account, not the device. `mod/nsws_tags.js` draws them; `TAGS` in
   WRs on any other board (a map swapped out of a week, like week 11's old Launch
   Control) are deleted and the board goes in `wr_dropped`, so `noteWrs` ignores it
   until it is back in the list. Fewer than 20 tracks is refused, as a week list
-  that failed to load.
+  that failed to load. The same post carries `authors` (`{track: author line}`
+  from the week list), kept in `track_authors` for FAN FAVORITE (see "Best track
+  votes"); a post without it leaves the stored lines alone.
 - **Hover text.** Every tag chip (chat, garage, profiles) says on hover how the tag is
   earned and how many accounts own it. The page asks `GET /nsws/tag-counts` (site
   only) on the first hover. `Accounts.tagCounts` applies `ownedTags`'s rules to whole
@@ -790,9 +792,16 @@ account and week, replaced by a new vote).
   track tied for the most votes, and the page draws a star on each of their tiles for everyone.
   `star` is one of them (the first to reach the count), for pages from before `stars`. Counts in the vote window stay hidden until the player has voted.
 - `refer/me` returns the account's own votes as `votes` (`{<week>: <track>}`).
-- The `FAN FAVORITE` role (`favorite`) is an owner grant like the Discord roles: track authors are
-  free text in the week list ("Forty, Shovelfish, Hero", "person"), so nothing ties one to an
-  account safely. Give it on Race Control's Roles tab to whoever built the starred track.
+- The `FAN FAVORITE` role (`favorite`, `Accounts.fanFavorites`) comes by itself. In every week,
+  the most voted track gives it to whoever built it once it has 10 votes (`FAN_FAVORITE_MIN`);
+  tracks tied at the top all give it. When another track passes it, the role goes (taken off if
+  worn) and the chat tag changes at once. Builders come from the week list's author line, which the
+  owner's page sends with `wrs/keep`: the account holding that whole line as a name, else the
+  accounts holding each part split on `,` `&` `+` `and` (a note in brackets dropped). A name an
+  account claimed is its own for good, so a builder who never played NSWS under that name gets
+  nothing, and anyone who claimed a builder's name first would. Old owner grants of it are ignored,
+  and Race Control's Roles tab no longer lists it. Votes on boards no longer in a week (not in
+  `wr_kept`) count for neither the star nor the role.
 
 ## Competitions (Cuppa)
 

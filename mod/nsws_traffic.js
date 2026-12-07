@@ -420,10 +420,12 @@
     const WR_SWEEP_MS = 12 * 3600_000;
     async function sweepWrs() {
         if (!window.__nswsTracksForWeek || !window.__nswsTrackQuery) return;
-        const ids = [...new Set((window.__nswsWeeks || []).flatMap((w) => window.__nswsTracksForWeek(w.week).map((t) => t.id)))];
-        // WRs on maps no longer in any week (one swapped out) stop counting.
+        const tracks = (window.__nswsWeeks || []).flatMap((w) => window.__nswsTracksForWeek(w.week));
+        const ids = [...new Set(tracks.map((t) => t.id))];
+        // WRs on maps no longer in any week (one swapped out) stop counting. The authors say who wears FAN FAVORITE.
+        const authors = Object.fromEntries(tracks.filter((t) => typeof t.author === "string").map((t) => [t.id, t.author]));
         const token = await ownerToken();
-        if (token) await ownerPost("wrs/keep", token, { tracks: ids }).catch(() => {});
+        if (token) await ownerPost("wrs/keep", token, { tracks: ids, authors }).catch(() => {});
         let last = 0;
         try {
             last = Number(localStorage.getItem(WR_SWEEP_KEY)) || 0;

@@ -22,6 +22,11 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const MIN_KEPT_TRACKS = 20;
 // Votes a week needs before one of its tracks gets the star.
 const VOTE_STAR_MIN = 3;
+// Votes the most voted track of a week needs before its builders wear FAN FAVORITE.
+const FAN_FAVORITE_MIN = 10;
+// How long the list of FAN FAVORITE holders is kept when no vote comes in (a builder may claim their name meanwhile).
+const FANS_TTL_MS = 5 * 60_000;
+const MAX_AUTHOR = 200;
 const MAX_KEPT_TRACKS = 5000;
 const TAG_COUNTS_MS = 6 * 3600_000;
 const DISCORD_STATE = /^[A-Za-z0-9]{32}$/;
@@ -82,7 +87,8 @@ const TOP_TTL_MS = 60_000;
 // who redeemed a code, "milestone" to anyone with that many confirmed referrals, "hours" to anyone
 // who has played that long, "bingo" to anyone with that many bingos in all, "blackout" to anyone who
 // marked a whole card, "king" to the one player holding the most WRs, "shop" is bought with referral
-// points, and "grant" only the owner hands out. "haunted" belongs to anyone with a bingo on the Halloween
+// points, and "grant" only the owner hands out. "favorite" belongs to whoever built a week's most voted track
+// (see fanFavorites). "haunted" belongs to anyone with a bingo on the Halloween
 // card, "pumpkin" to both sides of a referral made during the event. "discord" to anyone whose linked
 // Discord account has been seen in the NSWS server.
 export const TAGS = {
@@ -121,7 +127,7 @@ export const TAGS = {
     author: { kind: "grant" },
     og: { kind: "grant" },
     cupchamp: { kind: "grant" },
-    favorite: { kind: "grant" },
+    favorite: { kind: "favorite" },
     haunted: { kind: "haunted" },
     pumpkin: { kind: "pumpkin" },
     horseman: { kind: "grant" },
@@ -242,6 +248,10 @@ function mergeGrind(grind, add) {
 
 function isTag(id) {
     return typeof id === "string" && Object.hasOwn(TAGS, id);
+}
+
+function isGrant(id) {
+    return isTag(id) && TAGS[id].kind === "grant";
 }
 
 export function nameKey(nickname) {
@@ -372,6 +382,9 @@ export class Accounts extends DurableObject {
             PRIMARY KEY (user_id, week)) WITHOUT ROWID`);
         // Accounts the Worker found a run from on every track of the week, so changing a vote isn't checked again.
         this.sql.exec("CREATE TABLE IF NOT EXISTS vote_played (user_id TEXT NOT NULL, week INTEGER NOT NULL, PRIMARY KEY (user_id, week)) WITHOUT ROWID");
+        // Each week track's author line from the owner's page, which says who built it.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS track_authors (track TEXT PRIMARY KEY, author TEXT NOT NULL) WITHOUT ROWID");
+        this.fans = null;
         this.tally = null;
         this.top = null;
         this.wrs = null;
@@ -471,23 +484,27 @@ export class Accounts extends DurableObject {
     }
 
     // tracks: every board still in a week, from the owner's page. WRs on any other board stop counting and
-    // aren't noted again, so an old link to a swapped-out map can't bring one back. Returns chat retags.
-    keepWrs(tracks) {
+    // aren't noted again, so an old link to a swapped-out map can't bring one back. authors: { track: author line },
+    // left as it was when the page sends none. Returns chat retags.
+    keepWrs(tracks, authors) {
         if (!Array.isArray(tracks) || tracks.length < MIN_KEPT_TRACKS || tracks.length > MAX_KEPT_TRACKS || !tracks.every((t) => HEX64.test(t))) {
             return { error: "bad" };
         }
         const keep = new Set(tracks);
         const table = this.wrTable();
+        const fans = this.fanFavorites();
+        const named = this.keepAuthors(authors, keep);
         if (keep.size !== this.kept?.size || tracks.some((t) => !this.kept.has(t))) {
             this.ctx.storage.transactionSync(() => {
                 this.sql.exec("DELETE FROM wr_kept");
                 for (const t of keep) this.sql.exec("INSERT INTO wr_kept (track) VALUES (?)", t);
             });
             this.kept = keep;
+            this.tally = null;
         }
         const back = [...this.dropped].filter((t) => keep.has(t));
         const gone = [...table.values()].filter((w) => !keep.has(w.track));
-        if (!back.length && !gone.length) return { dropped: 0, retags: [] };
+        if (!back.length && !gone.length) return { dropped: 0, retags: named ? this.fanRetags(fans) : [] };
         const touched = new Set();
         this.tally = null;
         this.ctx.storage.transactionSync(() => {
@@ -503,7 +520,68 @@ export class Accounts extends DurableObject {
                 touched.add(w.user_id);
             }
         });
-        return { dropped: gone.length, retags: touched.size ? this.crown(touched) : [] };
+        return { dropped: gone.length, retags: [...(touched.size ? this.crown(touched) : []), ...this.fanRetags(fans)] };
+    }
+
+    // Saves the author lines if they differ from the stored ones; true when they did.
+    keepAuthors(authors, keep) {
+        if (!authors || typeof authors !== "object" || Array.isArray(authors)) return false;
+        const lines = new Map();
+        for (const [track, author] of Object.entries(authors)) {
+            const line = text(author, MAX_AUTHOR).trim();
+            if (keep.has(track) && line) lines.set(track, line);
+        }
+        const stored = this.sql.exec("SELECT track, author FROM track_authors").toArray();
+        if (stored.length === lines.size && stored.every((r) => lines.get(r.track) === r.author)) return false;
+        this.ctx.storage.transactionSync(() => {
+            this.sql.exec("DELETE FROM track_authors");
+            for (const [track, author] of lines) this.sql.exec("INSERT INTO track_authors (track, author) VALUES (?, ?)", track, author);
+        });
+        return true;
+    }
+
+    // Accounts wearing FAN FAVORITE: whoever built the most voted track of any week, once that track has
+    // FAN_FAVORITE_MIN votes. Tracks tied at the top all count, and the role goes when the track is passed.
+    fanFavorites() {
+        const tally = this.voteResults();
+        if (this.fans?.tally === tally && Date.now() - this.fans.at < FANS_TTL_MS) return this.fans.ids;
+        const authors = new Map(this.sql.exec("SELECT track, author FROM track_authors").toArray().map((r) => [r.track, r.author]));
+        const ids = new Set();
+        for (const w of Object.values(tally)) {
+            const top = Math.max(0, ...Object.values(w.votes));
+            if (top < FAN_FAVORITE_MIN) continue;
+            for (const [track, n] of Object.entries(w.votes)) {
+                if (n === top && authors.has(track)) for (const id of this.builders(authors.get(track))) ids.add(id);
+            }
+        }
+        this.fans = { tally, at: Date.now(), ids };
+        return ids;
+    }
+
+    // The accounts an author line names. It is free text: one player's name, or several joined by
+    // ",", "&", "+" or "and" ("Forty, Shovelfish, Hero"), sometimes with a note in brackets.
+    builders(author) {
+        const find = (name) => {
+            const key = nameKey(text(name, MAX_NICK));
+            return SHARED_NAMES.has(key) ? null : this.holder(key);
+        };
+        const whole = find(author);
+        if (whole) return [whole];
+        const found = new Set();
+        for (const part of author.split(/\s*(?:,|&|\+|\band\b)\s*/i)) {
+            const id = find(part) ?? find(part.replace(/\([^)]*\)/g, ""));
+            if (id) found.add(id);
+        }
+        return [...found];
+    }
+
+    // Chat retags for accounts that got or lost FAN FAVORITE since before. One who lost it takes it off.
+    fanRetags(before) {
+        this.fans = null;
+        const after = this.fanFavorites();
+        const moved = [...before].filter((id) => !after.has(id)).concat([...after].filter((id) => !before.has(id)));
+        for (const id of moved) if (!after.has(id) && this.tagProfile(id).equipped === "favorite") this.setEquipped(id, null);
+        return moved.map((id) => ({ uids: this.chatUids(id), tag: this.chatTagOf(id) })).filter((r) => r.uids.length);
     }
 
     votesOf(userId) {
@@ -518,7 +596,7 @@ export class Accounts extends DurableObject {
         const weeks = {};
         const last = {};
         for (const r of this.sql.exec("SELECT week, track, COUNT(*) AS n, MAX(at) AS last FROM track_votes GROUP BY week, track")) {
-            if (this.dropped.has(r.track)) continue;
+            if (this.dropped.has(r.track) || (this.kept && !this.kept.has(r.track))) continue;
             const w = weeks[r.week] ??= { votes: {}, total: 0, star: null };
             w.votes[r.track] = r.n;
             w.total += r.n;
@@ -543,13 +621,14 @@ export class Accounts extends DurableObject {
         // A map swapped out of the week stays in the anti-cheat's list, so only boards still in a week count.
         const live = tracks.filter((t) => HEX64.test(t) && !this.dropped.has(t) && (!this.kept || this.kept.has(t)));
         if (live.length < 2 || !live.includes(track)) return { error: "bad" };
+        const fans = this.fanFavorites();
         if (!this.sql.exec("SELECT 1 FROM vote_played WHERE user_id = ? AND week = ?", userId, week).toArray().length) {
             if (played !== true) return { check: live };
             this.sql.exec("INSERT OR IGNORE INTO vote_played (user_id, week) VALUES (?, ?)", userId, week);
         }
         this.sql.exec("INSERT OR REPLACE INTO track_votes (user_id, week, track, at) VALUES (?, ?, ?, ?)", userId, week, track, Date.now());
         this.tally = null;
-        return { votes: this.votesOf(userId), weeks: this.voteResults() };
+        return { votes: this.votesOf(userId), weeks: this.voteResults(), retags: this.fanRetags(fans) };
     }
 
     // Most WRs wins. A tie keeps the current King; with no King among the tied, whoever got there first.
@@ -762,8 +841,9 @@ export class Accounts extends DurableObject {
         if (card && card.banked + bingoLines(card.marks) > 0) owned.add("haunted");
         if (counts.pumpkin > 0 || (joined?.confirmed != null && joined.at >= HALLOWEEN.from && joined.at < HALLOWEEN.until)) owned.add("pumpkin");
         for (const r of this.sql.exec("SELECT tag FROM tag_bought WHERE user_id = ?", userId)) if (isTag(r.tag)) owned.add(r.tag);
-        for (const r of this.sql.exec("SELECT tag FROM tag_grants WHERE user_id = ?", userId)) if (isTag(r.tag)) owned.add(r.tag);
+        for (const r of this.sql.exec("SELECT tag FROM tag_grants WHERE user_id = ?", userId)) if (isGrant(r.tag)) owned.add(r.tag);
         if (this.discordOf(userId)?.inGuild) owned.add("discord");
+        if (this.fanFavorites().has(userId)) owned.add("favorite");
         return owned;
     }
 
@@ -863,9 +943,9 @@ export class Accounts extends DurableObject {
             if (tag.kind === "blackout") for (const [userId, b] of bingo) if (b.blackouts > 0) owners[id].add(userId);
         }
         if (this.kingId()) owners.king.add(this.kingId());
-        for (const table of ["tag_bought", "tag_grants"]) {
-            for (const r of this.sql.exec(`SELECT user_id, tag FROM ${table}`)) if (isTag(r.tag)) owners[r.tag].add(r.user_id);
-        }
+        for (const r of this.sql.exec("SELECT user_id, tag FROM tag_bought")) if (isTag(r.tag)) owners[r.tag].add(r.user_id);
+        for (const r of this.sql.exec("SELECT user_id, tag FROM tag_grants")) if (isGrant(r.tag)) owners[r.tag].add(r.user_id);
+        for (const id of this.fanFavorites()) owners.favorite.add(id);
         for (const r of this.sql.exec("SELECT user_id FROM discord_links WHERE in_guild = 1")) owners.discord.add(r.user_id);
         const counts = Object.fromEntries(Object.entries(owners).map(([id, set]) => [id, set.size]));
         this.sql.exec("INSERT OR REPLACE INTO tag_counts (id, at, data) VALUES (0, ?, ?)", Date.now(), JSON.stringify(counts));
@@ -1202,7 +1282,7 @@ export class Accounts extends DurableObject {
     }
 
     grantsOf(userId) {
-        return this.sql.exec("SELECT tag FROM tag_grants WHERE user_id = ?", userId).toArray().map((r) => r.tag).filter(isTag);
+        return this.sql.exec("SELECT tag FROM tag_grants WHERE user_id = ?", userId).toArray().map((r) => r.tag).filter(isGrant);
     }
 
     grantTag(userId, tag, on) {

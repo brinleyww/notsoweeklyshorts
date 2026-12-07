@@ -1768,8 +1768,10 @@ async function handleVote(request, url, env, cfg, origin, ctx) {
         result = await stub.castVote(userId, week, body.track, tracks, true);
     }
     if (result.error) return plain(400, "Bad request", origin);
-    voteResults = { at: Date.now(), weeks: result.weeks };
-    return json(result, origin);
+    const { retags, ...reply } = result;
+    for (const retag of retags ?? []) await chatRetag(env, retag);
+    voteResults = { at: Date.now(), weeks: reply.weeks };
+    return json(reply, origin);
 }
 
 async function readSmallBody(request, limit) {
@@ -1883,7 +1885,7 @@ async function handleTraffic(request, url, env, cfg, origin, ctx) {
     if (keeping) {
         const accountsStub = accounts(env);
         if (!accountsStub) return plain(503, "Accounts are off", origin);
-        const result = await accountsStub.keepWrs(body.tracks);
+        const result = await accountsStub.keepWrs(body.tracks, body.authors);
         if (result.error) return plain(400, "Bad request", origin);
         for (const retag of result.retags) await chatRetag(env, retag);
         return json({ dropped: result.dropped }, origin);
