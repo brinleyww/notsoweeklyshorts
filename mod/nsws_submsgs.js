@@ -23,6 +23,7 @@
 .nsws-sm .talk>div{max-width:85%;padding:9px 12px;background-color:var(--surface-secondary-color,#212b58);font-size:18px;line-height:1.3;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;}
 .nsws-sm .talk>div.rc{align-self:flex-start;box-shadow:inset 3px 0 0 #f5c542;}
 .nsws-sm .talk>div.me{align-self:flex-end;box-shadow:inset -3px 0 0 rgba(255,255,255,.4);}
+.nsws-sm .talk>div.quote{opacity:.75;}
 .nsws-sm .talk b{display:block;margin-bottom:3px;font-size:13px;font-weight:400;opacity:.6;}
 .nsws-sm textarea{display:block;width:100%;height:76px;box-sizing:border-box;resize:none;margin:0 0 6px 0;padding:9px 12px;border:none;outline:none;background-color:var(--surface-tertiary-color,#192042);color:var(--text-color,#fff);font:inherit;font-size:18px;line-height:1.3;user-select:text;}
 .nsws-sm .note{min-height:18px;margin:0 0 8px 0;font-size:15px;opacity:.75;}
@@ -88,6 +89,22 @@
 
     // thread: { id, name, status, week, slot, messages: [{ who: "owner" | "player", text, at }] }
     function open(thread) {
+        return talk({
+            about: "About your track: " + (thread.name || "Untitled"),
+            status: statusText(thread),
+            good: thread.status === "planned",
+            messages: thread.messages || [],
+            reply: async (text) => {
+                const answer = await tracks().api("nsws/tracks/submissions/reply", { token: token(), id: thread.id, text });
+                return (thread.messages = Array.isArray(answer?.messages) ? answer.messages : (thread.messages || []).concat({ who: "player", text, at: Date.now() }));
+            },
+            seen: () => tracks().api("nsws/tracks/submissions/seen", { token: token(), id: thread.id }),
+        });
+    }
+
+    // The message box, also used for feedback (mod/nsws_feedback.js). opts: { title?, about, status?, good?, quote?,
+    // messages, reply(text) -> messages, seen() } where an owner message is "Race Control" and a player's is "You".
+    function talk(opts) {
         return new Promise((resolve) => {
             if (!document.getElementById("nsws-sm-style")) {
                 const style = el("style");
@@ -100,24 +117,25 @@
             dialog.appendChild(box);
             for (const type of ["keydown", "keyup", "keypress"]) dialog.addEventListener(type, (e) => e.stopPropagation());
 
-            box.appendChild(el("h2", null, "Race Control wrote to you"));
+            box.appendChild(el("h2", null, opts.title || "Race Control wrote to you"));
             const about = el("div", "about");
-            const status = el("span", thread.status === "planned" ? "planned" : null, statusText(thread));
-            about.append(el("span", null, "About your track: " + (thread.name || "Untitled")), status);
+            about.append(el("span", null, opts.about || ""), el("span", opts.good ? "planned" : null, opts.status || ""));
             box.appendChild(about);
 
             const talk = el("div", "talk");
+            const bubble = (cls, label, at, text) => {
+                const line = el("div", cls);
+                line.append(el("b", null, label + " · " + when(at)), document.createTextNode(text));
+                talk.appendChild(line);
+            };
             const draw = (messages) => {
                 talk.textContent = "";
-                for (const m of messages) {
-                    const rc = m.who === "owner";
-                    const line = el("div", rc ? "rc" : "me");
-                    line.append(el("b", null, (rc ? "Race Control" : "You") + " · " + when(m.at)), document.createTextNode(m.text));
-                    talk.appendChild(line);
-                }
+                if (opts.quote?.text) bubble("me quote", "Your feedback", opts.quote.at, opts.quote.text);
+                for (const m of messages) bubble(m.who === "owner" ? "rc" : "me", m.who === "owner" ? "Race Control" : "You", m.at, m.text);
                 requestAnimationFrame(() => (talk.scrollTop = talk.scrollHeight));
             };
-            draw(thread.messages || []);
+            let messages = opts.messages || [];
+            draw(messages);
             box.appendChild(talk);
 
             const input = el("textarea");
@@ -149,17 +167,14 @@
                 window.__nswsUIClick?.();
                 const text = input.value.trim().slice(0, MAX_TEXT);
                 if (!text) return input.focus();
-                const me = token();
-                if (!me) return;
                 send.disabled = input.disabled = true;
                 note.className = "note";
                 note.textContent = "Sending...";
                 try {
-                    const answer = await tracks().api("nsws/tracks/submissions/reply", { token: me, id: thread.id, text });
-                    thread.messages = Array.isArray(answer?.messages) ? answer.messages : (thread.messages || []).concat({ who: "player", text, at: Date.now() });
-                    draw(thread.messages);
+                    messages = await opts.reply(text);
+                    draw(messages);
                     input.value = "";
-                    note.textContent = "Sent. If Race Control answers, it shows up here the next time you open the site.";
+                    note.textContent = "Sent. If Race Control answers, it shows up the next time you open the site.";
                 } catch (err) {
                     note.className = "note bad";
                     note.textContent = err?.message || "Couldn't send that. Try again in a moment.";
@@ -170,11 +185,19 @@
             document.body.appendChild(dialog);
             dialog.showModal();
             done.focus();
-            const me = token();
-            if (me && (thread.messages || []).some((m) => m.who === "owner" && !m.seen)) {
-                tracks().api("nsws/tracks/submissions/seen", { token: me, id: thread.id }).catch(() => {});
-            }
+            if (messages.some((m) => m.who === "owner" && !m.seen)) Promise.resolve().then(opts.seen).catch(() => {});
         });
+    }
+
+    // Popups from here and from feedback take turns, each once the menu is idle.
+    let queue = Promise.resolve();
+    function later(run) {
+        queue = queue.then(async () => {
+            await waitForMenu();
+            window.__nswsMenuPromptShown = true;
+            await run();
+        }).catch(() => {});
+        return queue;
     }
 
     // "1": this browser's account has submitted a track. "0:<token start>": that account was asked and hasn't.
@@ -197,12 +220,12 @@
         markSubmitter();
         const threads = Array.isArray(data.threads) ? data.threads : [];
         if (!threads.length) return;
-        await waitForMenu();
-        window.__nswsMenuPromptShown = true;
-        for (const t of threads) await open(t);
+        await later(async () => {
+            for (const t of threads) await open(t);
+        });
     }
 
-    window.__nswsSubMsgs = { open, markSubmitter };
+    window.__nswsSubMsgs = { open, talk, later, markSubmitter };
     // The profile's token shows up a little after the page's scripts.
     let tries = 0;
     const start = () => {

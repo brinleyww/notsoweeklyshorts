@@ -1088,7 +1088,16 @@ to 3 images or videos, each under 10 MB. Race Control's Feedback tab is the only
   Nothing expires: deleting in Race Control frees the space.
 - **Owner routes** (`/nsws/feedback/admin/*`, the owner's key as `token` in the body, from anywhere): `list` (30 newest,
   `before` for older; marks them read), `unseen` (count for the tab label, one request per Race Control opening),
-  `file/<id>-<n>` (the bytes, fetched into a blob URL), `delete/<id>`.
+  `file/<id>-<n>` (the bytes, fetched into a blob URL), `delete/<id>`, `message/<id>` (`text`, below).
+- **Messages,** like submission messages. Table `msgs` (one row a message, `who` owner or player, `seen` once the
+  other side has read it). Race Control writes under any feedback with `admin/message/<id>`; `list` carries each item's
+  thread and `replies` (unread), orders by `last` (the newest feedback or message, column added by `meta.schema` 1)
+  and marks the replies read, and `unseen` counts them with the feedback. The player routes take `{token}`: `inbox`
+  (feedback with an unread owner message, plus `sender`; asked once a page load at most once a minute, and only by
+  browsers whose account has sent feedback, `_nswsFbSender`), `mine` (up to 10 threads, listed in the Give feedback box),
+  `seen` and `reply` (500 characters, 3 in a row until Race Control answers, 20 a day, none while chat-banned). The
+  popup is `mod/nsws_submsgs.js`'s box (`talk`), taking turns with submission messages (`later`). Deleting feedback
+  deletes its messages.
 
 ## Name moderation
 

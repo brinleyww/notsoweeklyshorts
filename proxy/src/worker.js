@@ -2396,6 +2396,7 @@ async function handleFeedback(request, url, env, cfg, fromSite, requestOrigin) {
         if (path === "admin/unseen") return reply(await box.unseen());
         let m;
         if ((m = /^admin\/delete\/([0-9A-Za-z]{12})$/.exec(path))) return reply(await box.remove({ id: m[1] }));
+        if ((m = /^admin\/message\/([0-9A-Za-z]{12})$/.exec(path))) return reply(await box.adminMessage({ id: m[1], text: body.text }));
         if ((m = /^admin\/file\/([0-9A-Za-z]{12}-[0-2])$/.exec(path))) {
             const file = await box.fetch(new Request("https://feedback.internal/file/" + m[1]));
             return new Response(file.body, {
@@ -2404,6 +2405,22 @@ async function handleFeedback(request, url, env, cfg, fromSite, requestOrigin) {
             });
         }
         return json({ error: "Not found." }, origin, 404);
+    }
+
+    // Messages between the owner and the player on a piece of feedback.
+    if (path === "inbox" || path === "mine" || path === "seen" || path === "reply") {
+        let body = null;
+        try {
+            body = JSON.parse((await readSmallBody(request, 4096)) || "null");
+        } catch {}
+        if (!HEX64.test(body?.token ?? "")) return json({ error: "Your profile couldn't be read. Reload the page and try again." }, origin, 400);
+        const userId = await sha256Hex(body.token);
+        const reply = (result) => json(result.error ? { error: result.error } : result, origin, result.error ? result.status || 400 : 200);
+        if (path === "inbox") return reply(await box.inbox({ userId }));
+        if (path === "mine") return reply(await box.mine({ userId }));
+        if (path === "seen") return reply(await box.seenBy({ userId, id: body.id }));
+        if (await accountBanOf(userId, env)) return json({ error: "You can't reply while you're banned from the chat.", banned: true }, origin, 403);
+        return reply(await box.reply({ userId, id: body.id, text: body.text }));
     }
 
     if (path !== "send") return json({ error: "Not found." }, origin, 404);

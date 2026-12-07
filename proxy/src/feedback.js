@@ -22,6 +22,13 @@ const PART = 1_000_000;
 // The free plan has 5 GB of Durable Object storage for everything.
 const MAX_STORED = 1_000_000_000;
 const LIST_PAGE = 30;
+// Messages on a piece of feedback, like Race Control's on a submission.
+export const MAX_MESSAGE = 500;
+const THREAD = 60;
+const REPLIES_IN_A_ROW = 3;
+const REPLIES_PER_DAY = 20;
+const INBOX = 5;
+const MINE = 10;
 const ID = /^[0-9A-Za-z]{12}$/;
 const FILE_ID = /^[0-9A-Za-z]{12}-[0-2]$/;
 
@@ -122,6 +129,22 @@ export class Feedback extends DurableObject {
         this.sql.exec("CREATE INDEX IF NOT EXISTS senders_at ON senders(at)");
         // Running totals, so nothing has to add up the whole table: "bytes" stored, "day:<n>" sent that UTC day.
         this.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+        // One row a message: who is "owner" or "player"; seen once the other side has read it.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, fb_id TEXT NOT NULL, user_id TEXT NOT NULL,
+            who TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)`);
+        this.sql.exec("CREATE INDEX IF NOT EXISTS msgs_fb ON msgs(fb_id, id)");
+        this.sql.exec("CREATE INDEX IF NOT EXISTS msgs_user ON msgs(user_id, who, seen)");
+        this.sql.exec("CREATE INDEX IF NOT EXISTS msgs_unseen ON msgs(who, seen)");
+        // "last" is the newest activity (the feedback or a message), so a reply brings old feedback back to the top.
+        if (this.meta("schema") < 1) {
+            this.ctx.storage.transactionSync(() => {
+                this.sql.exec("ALTER TABLE feedback ADD COLUMN last INTEGER NOT NULL DEFAULT 0");
+                this.sql.exec("UPDATE feedback SET last = created");
+                this.sql.exec("INSERT INTO meta (k, v) VALUES ('schema', 1) ON CONFLICT (k) DO UPDATE SET v = 1");
+            });
+        }
+        this.sql.exec("CREATE INDEX IF NOT EXISTS feedback_last ON feedback(last)");
+        this.sql.exec("CREATE INDEX IF NOT EXISTS feedback_user ON feedback(user_id, last)");
     }
 
     first(query, ...args) {
@@ -199,8 +222,8 @@ export class Feedback extends DurableObject {
                     this.sql.exec("INSERT INTO parts (fid, part, data) VALUES (?, ?, ?)", id + "-" + i, part, f.bytes.slice(at, at + PART).buffer);
                 }
             });
-            this.sql.exec("INSERT INTO feedback (id, user_id, ip, nickname, text, client, created, files, size) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                id, userId, ip, nickname, text, client, now, JSON.stringify(files), size);
+            this.sql.exec("INSERT INTO feedback (id, user_id, ip, nickname, text, client, created, files, size, last) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                id, userId, ip, nickname, text, client, now, JSON.stringify(files), size, now);
             for (const [key] of keys) {
                 this.sql.exec(`INSERT INTO senders (key, at, n) VALUES (?, ?, 1) ON CONFLICT (key) DO UPDATE SET
                     n = CASE WHEN ? - at >= ? THEN 1 ELSE n + 1 END, at = CASE WHEN ? - at >= ? THEN ? ELSE at END`, key, now, now, GAP_MS, now, GAP_MS, now);
@@ -215,29 +238,107 @@ export class Feedback extends DurableObject {
         return { ok: true, next: now + GAP_MS };
     }
 
+    // Newest activity first; listing marks the feedback and the players' replies in it read.
     list({ before }) {
         const rows = Number.isSafeInteger(before)
-            ? this.sql.exec("SELECT * FROM feedback WHERE created < ? ORDER BY created DESC LIMIT ?", before, LIST_PAGE + 1).toArray()
-            : this.sql.exec("SELECT * FROM feedback ORDER BY created DESC LIMIT ?", LIST_PAGE + 1).toArray();
+            ? this.sql.exec("SELECT * FROM feedback WHERE last < ? ORDER BY last DESC LIMIT ?", before, LIST_PAGE + 1).toArray()
+            : this.sql.exec("SELECT * FROM feedback ORDER BY last DESC LIMIT ?", LIST_PAGE + 1).toArray();
         const more = rows.length > LIST_PAGE;
-        const items = rows.slice(0, LIST_PAGE).map((r) => ({
-            id: r.id,
-            nickname: r.nickname,
-            userId12: r.user_id.slice(0, 12),
-            address: r.ip.slice(0, 8),
-            text: r.text,
-            client: r.client,
-            created: r.created,
-            seen: !!r.seen,
-            files: JSON.parse(r.files).map((f, i) => ({ ...f, fid: r.id + "-" + i })),
-        }));
-        const unseen = items.filter((i) => !i.seen).map((i) => i.id);
-        for (const id of unseen) this.sql.exec("UPDATE feedback SET seen = 1 WHERE id = ?", id);
+        const items = rows.slice(0, LIST_PAGE).map((r) => {
+            const messages = this.thread(r.id);
+            return {
+                id: r.id,
+                nickname: r.nickname,
+                userId12: r.user_id.slice(0, 12),
+                address: r.ip.slice(0, 8),
+                text: r.text,
+                client: r.client,
+                created: r.created,
+                last: r.last,
+                seen: !!r.seen,
+                files: JSON.parse(r.files).map((f, i) => ({ ...f, fid: r.id + "-" + i })),
+                messages,
+                replies: messages.filter((m) => m.who === "player" && !m.seen).length,
+            };
+        });
+        for (const i of items) {
+            if (!i.seen) this.sql.exec("UPDATE feedback SET seen = 1 WHERE id = ?", i.id);
+            if (i.replies) this.sql.exec("UPDATE msgs SET seen = 1 WHERE fb_id = ? AND who = 'player' AND seen = 0", i.id);
+        }
         return { items, more, unseen: this.unseen().unseen, stored: this.meta("bytes") };
     }
 
     unseen() {
-        return { unseen: this.first("SELECT COUNT(*) AS n FROM feedback WHERE seen = 0").n };
+        return { unseen: this.first("SELECT COUNT(*) AS n FROM feedback WHERE seen = 0").n + this.first("SELECT COUNT(*) AS n FROM msgs WHERE who = 'player' AND seen = 0").n };
+    }
+
+    thread(fbId) {
+        const rows = this.sql.exec("SELECT who, text, at, seen FROM msgs WHERE fb_id = ? ORDER BY id DESC LIMIT ?", fbId, THREAD).toArray();
+        return rows.reverse().map((m) => ({ who: m.who, text: m.text, at: m.at, seen: !!m.seen }));
+    }
+
+    adminMessage({ id, text }) {
+        const row = ID.test(id ?? "") ? this.first("SELECT id, user_id FROM feedback WHERE id = ?", id) : null;
+        if (!row) return fail(404, "That feedback was deleted.");
+        const body = cleanFeedback(String(text ?? "")).slice(0, MAX_MESSAGE);
+        if (!body) return fail(400, "Write a message first.");
+        const now = Date.now();
+        this.ctx.storage.transactionSync(() => {
+            this.sql.exec("INSERT INTO msgs (fb_id, user_id, who, text, at) VALUES (?, ?, 'owner', ?, ?)", row.id, row.user_id, body, now);
+            this.sql.exec("UPDATE msgs SET seen = 1 WHERE fb_id = ? AND who = 'player' AND seen = 0", row.id);
+            this.sql.exec("UPDATE feedback SET last = ?, seen = 1 WHERE id = ?", now, row.id);
+        });
+        return { messages: this.thread(row.id) };
+    }
+
+    // A player's feedback, for the page: the text it answers and the thread.
+    view(r) {
+        return { id: r.id, text: r.text, created: r.created, messages: this.thread(r.id) };
+    }
+
+    // Feedback with a message from the owner this player hasn't opened yet; the page asks when it loads.
+    inbox({ userId }) {
+        const ids = this.sql.exec("SELECT DISTINCT fb_id FROM msgs WHERE user_id = ? AND who = 'owner' AND seen = 0 LIMIT ?", userId, INBOX).toArray();
+        const threads = [];
+        for (const { fb_id } of ids) {
+            const r = this.first("SELECT id, text, created FROM feedback WHERE id = ? AND user_id = ?", fb_id, userId);
+            if (r) threads.push(this.view(r));
+        }
+        return { threads, sender: threads.length > 0 || !!this.first("SELECT 1 AS x FROM feedback WHERE user_id = ? LIMIT 1", userId) };
+    }
+
+    // The player's feedback that has messages, newest first.
+    mine({ userId }) {
+        const rows = this.sql.exec(`SELECT id, text, created FROM feedback WHERE user_id = ? AND id IN (SELECT fb_id FROM msgs WHERE user_id = ?)
+            ORDER BY last DESC LIMIT ?`, userId, userId, MINE).toArray();
+        return { threads: rows.map((r) => this.view(r)) };
+    }
+
+    seenBy({ userId, id }) {
+        if (ID.test(id ?? "")) this.sql.exec("UPDATE msgs SET seen = 1 WHERE fb_id = ? AND user_id = ? AND who = 'owner' AND seen = 0", id, userId);
+        return { ok: true };
+    }
+
+    reply({ userId, id, text }) {
+        const row = ID.test(id ?? "") ? this.first("SELECT id FROM feedback WHERE id = ? AND user_id = ?", id, userId) : null;
+        if (!row) return fail(404, "That feedback isn't there any more.");
+        const body = cleanFeedback(String(text ?? "")).slice(0, MAX_MESSAGE);
+        if (!body) return fail(400, "Write a reply first.");
+        const last = this.sql.exec("SELECT who FROM msgs WHERE fb_id = ? ORDER BY id DESC LIMIT ?", row.id, REPLIES_IN_A_ROW).toArray();
+        if (!last.some((m) => m.who === "owner")) {
+            return fail(429, last.length ? "Race Control hasn't answered your last replies yet. Wait for an answer." : "You can reply once Race Control has written to you.");
+        }
+        const now = Date.now();
+        const key = "rd:" + Math.floor(now / 86_400_000) + ":" + userId;
+        if (this.meta(key) >= REPLIES_PER_DAY) return fail(429, "That's enough replies for today. Try again tomorrow.");
+        this.ctx.storage.transactionSync(() => {
+            this.sql.exec("DELETE FROM meta WHERE k LIKE 'rd:%' AND k NOT LIKE ?", "rd:" + Math.floor(now / 86_400_000) + ":%");
+            this.bump(key, 1);
+            this.sql.exec("INSERT INTO msgs (fb_id, user_id, who, text, at) VALUES (?, ?, 'player', ?, ?)", row.id, userId, body, now);
+            this.sql.exec("UPDATE msgs SET seen = 1 WHERE fb_id = ? AND who = 'owner' AND seen = 0", row.id);
+            this.sql.exec("UPDATE feedback SET last = ? WHERE id = ?", now, row.id);
+        });
+        return { messages: this.thread(row.id) };
     }
 
     file(fid) {
@@ -263,6 +364,7 @@ export class Feedback extends DurableObject {
         this.ctx.storage.transactionSync(() => {
             for (let i = 0; i < MAX_FEEDBACK_FILES; i++) this.sql.exec("DELETE FROM parts WHERE fid = ?", id + "-" + i);
             this.sql.exec("DELETE FROM feedback WHERE id = ?", id);
+            this.sql.exec("DELETE FROM msgs WHERE fb_id = ?", id);
             if (row.size) this.bump("bytes", -row.size);
         });
         return { ok: true };

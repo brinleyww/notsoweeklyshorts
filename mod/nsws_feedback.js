@@ -10,6 +10,11 @@
     const GAP_MS = 30 * 60_000;
     // Per account (token prefix): when it may send again. The Worker has the real limit; this only shows it.
     const NEXT_KEY = "_nswsFeedbackNext";
+    // "1": this browser's account has sent feedback, so it asks for answers. "0:<token start>": asked, and it hasn't.
+    const SENDER_KEY = "_nswsFbSender";
+    const AT_KEY = "_nswsFbAt";
+    const RECHECK_MS = 60 * 1000;
+    const MAX_MESSAGE = 500;
     const ACCENT = "#7272c2";
 
     const CSS = `
@@ -55,6 +60,14 @@
 .nfb-inbox .nfb-file .button{margin:0;font-size:15px;padding:6px 12px;}
 .nfb-inbox .nfb-file a{color:#b3c1ff;}
 .nfb-inbox .nfb-more{margin-top:14px;font-size:17px;}
+.nfb-inbox .nfb-head>.new.reply{background:#c29a28;}
+.nfb-inbox .nrc-find{margin-top:10px;}
+.nfb-inbox .nrc-find input{font-size:17px;}
+#nsws-feedback .thread{display:flex;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid rgba(255,255,255,.1);font-size:16px;}
+#nsws-feedback .thread>.text{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#nsws-feedback .thread>.when{flex-shrink:0;color:rgba(255,255,255,.55);}
+#nsws-feedback .thread>.new{flex-shrink:0;font-size:12px;padding:2px 8px;background:#c29a28;color:#fff;}
+#nsws-feedback .thread>.button{margin:0;font-size:16px;padding:4px 10px;}
 `;
 
     function el(tag, className, text) {
@@ -118,10 +131,122 @@
         return `You can send feedback once every 30 minutes. Try again in ${mins} minute${mins === 1 ? "" : "s"}.`;
     }
 
+    function store(key, value) {
+        try {
+            if (value == null) return localStorage.getItem(key);
+            localStorage.setItem(key, value);
+        } catch {}
+        return null;
+    }
+
+    // ---- messages from Race Control about a player's feedback ----
+
+    async function api(path, extra) {
+        const { token } = profile();
+        if (!token) throw new Error("Make a profile in the garage first.");
+        let response;
+        try {
+            response = await fetch(API + "nsws/feedback/" + path, {
+                method: "POST",
+                headers: { "Content-Type": "text/plain" },
+                body: JSON.stringify({ token, ...extra }),
+                credentials: "omit",
+                cache: "no-store",
+            });
+        } catch {
+            throw new Error("Couldn't reach the server. Check your connection and try again.");
+        }
+        let data = null;
+        try {
+            data = await response.json();
+        } catch {}
+        if (data?.banned && !data.until) window.__nswsAccountBan?.receive(token, { chat: true, until: null });
+        if (!response.ok) throw new Error(data?.error === "busy" ? "The server is busy right now. Try again later." : data?.error || "Couldn't send that. Try again in a moment.");
+        return data;
+    }
+
+    const shortDate = (at) => new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+    const unread = (t) => (t.messages || []).some((m) => m.who === "owner" && !m.seen);
+
+    function openThread(t) {
+        const msgs = window.__nswsSubMsgs;
+        if (!msgs?.talk) return Promise.resolve();
+        return msgs.talk({
+            title: unread(t) ? "Race Control answered your feedback" : "Your feedback",
+            about: "About the feedback you sent on " + shortDate(t.created),
+            quote: { text: t.text || "(images or videos only)", at: t.created },
+            messages: t.messages || [],
+            reply: async (text) => (t.messages = (await api("reply", { id: t.id, text: text.slice(0, MAX_MESSAGE) })).messages || t.messages),
+            seen: async () => {
+                await api("seen", { id: t.id });
+                for (const m of t.messages || []) if (m.who === "owner") m.seen = true;
+            },
+        });
+    }
+
+    // Asks once a page load (at most once a minute) for answers, only for accounts that have sent feedback.
+    async function checkInbox() {
+        const { token } = profile();
+        if (!token) return;
+        if (store(SENDER_KEY) === "0:" + token.slice(0, 8)) return;
+        if (Date.now() - Number(store(AT_KEY) || 0) < RECHECK_MS) return;
+        store(AT_KEY, String(Date.now()));
+        let data;
+        try {
+            data = await api("inbox", {});
+        } catch {
+            return;
+        }
+        if (data.sender === false) return store(SENDER_KEY, "0:" + token.slice(0, 8));
+        store(SENDER_KEY, "1");
+        const threads = Array.isArray(data.threads) ? data.threads : [];
+        if (!threads.length || !window.__nswsSubMsgs?.later) return;
+        window.__nswsSubMsgs.later(async () => {
+            for (const t of threads) await openThread(t);
+        });
+    }
+
+    // The Give feedback box lists the player's conversations under the form.
+    async function loadThreads() {
+        if (!view || store(SENDER_KEY) !== "1" || !profile().token) return;
+        const v = view;
+        let data;
+        try {
+            data = await api("mine", {});
+        } catch {
+            return;
+        }
+        if (view !== v) return;
+        v.threads = Array.isArray(data.threads) ? data.threads : [];
+        drawThreads();
+    }
+
+    function drawThreads() {
+        if (!view) return;
+        const box = view.threadBox;
+        box.textContent = "";
+        if (!view.threads?.length) return;
+        box.appendChild(el("div", "sec", "Answers from Race Control"));
+        for (const t of view.threads) {
+            const row = el("div", "thread");
+            const text = el("span", "text", (t.text || "(images or videos only)").replace(/\s+/g, " "));
+            const openBtn = el("button", "button", "Open");
+            openBtn.addEventListener("click", () => openThread(t).then(drawThreads));
+            row.append(text, el("span", "when", shortDate(t.created) + " \u00b7 " + t.messages.length + (t.messages.length === 1 ? " message" : " messages")));
+            if (unread(t)) row.appendChild(el("span", "new", "NEW"));
+            row.appendChild(openBtn);
+            box.appendChild(row);
+        }
+    }
+
     let view = null;
+
+    // The message box opens above this one and keeps its own keys and pastes.
+    const talking = () => !!document.querySelector("dialog.nsws-sm[open]");
 
     function onKey(e) {
         if (e.key !== "Escape" && e.code !== "Escape") return;
+        if (talking()) return;
         e.preventDefault();
         e.stopImmediatePropagation();
         close();
@@ -170,7 +295,7 @@
     }
 
     function onPaste(e) {
-        if (!view) return;
+        if (!view || talking()) return;
         const files = [...(e.clipboardData?.files ?? [])];
         if (!files.length) return;
         e.preventDefault();
@@ -259,6 +384,7 @@
             } catch {}
             if (xhr.status === 200 && reply?.ok) {
                 setNext(token, reply.next || Date.now() + GAP_MS);
+                store(SENDER_KEY, "1");
                 if (!view || view.xhr !== xhr) return;
                 view.done = true;
                 finish("", false);
@@ -309,7 +435,8 @@
         });
         addBtn.addEventListener("click", () => picker.click());
         add.append(addBtn, el("span", null, "Up to " + MAX_FILES + ", each under 10 MB. You can also paste or drop them here."), picker);
-        body.append(list, add);
+        const threadBox = el("div");
+        body.append(list, add, threadBox);
 
         const foot = el("div", "foot");
         const noteEl = el("div", "note");
@@ -342,7 +469,8 @@
         document.body.appendChild(overlay);
         window.addEventListener("keydown", onKey, true);
         document.addEventListener("paste", onPaste, true);
-        view = { overlay, body, foot, input, count, list, addBtn, noteEl, cancelBtn, sendBtn, files: [], note: "", bad: false, sending: false, done: false, progress: 0, xhr: null };
+        view = { overlay, body, foot, input, count, list, addBtn, noteEl, cancelBtn, sendBtn, threadBox, threads: null, files: [], note: "", bad: false, sending: false, done: false, progress: 0, xhr: null };
+        loadThreads();
         // The countdown in the note moves on by itself.
         view.timer = setInterval(() => {
             if (view && !view.sending && !view.note) render();
@@ -353,7 +481,7 @@
     }
 
     // Race Control's Feedback tab. owner = { api, token() } (window.__nswsOwner); onCount(n) gets the unseen count.
-    const inboxState = { items: null, more: false, error: null, loading: false, stored: 0, urls: new Map(), armed: null };
+    const inboxState = { items: null, more: false, error: null, loading: false, stored: 0, urls: new Map(), armed: null, drafts: new Map(), sending: null, sendError: null };
 
     async function ownerPost(owner, path, extra) {
         const token = await owner.token();
@@ -384,7 +512,7 @@
         if (s.loading) return;
         s.loading = true;
         try {
-            const before = older && s.items?.length ? s.items[s.items.length - 1].created : undefined;
+            const before = older && s.items?.length ? s.items[s.items.length - 1].last : undefined;
             const data = await (await ownerPost(owner, "admin/list", { before })).json();
             s.items = older ? [...(s.items ?? []), ...data.items] : data.items;
             s.more = !!data.more;
@@ -453,6 +581,60 @@
         return new Date(ms).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
     }
 
+    // The messages on one piece of feedback and a box to write to the player (they see it the next time they open the site).
+    function threadView(root, owner, onCount, item) {
+        const s = inboxState;
+        const wrap = el("div");
+        const name = item.nickname || "the player";
+        if (item.messages?.length) {
+            const talk = el("div", "nrc-talk");
+            for (const m of item.messages) {
+                const mine = m.who === "owner";
+                const line = el("div", mine ? "me" : "them");
+                line.append(el("b", null, (mine ? "You" : item.nickname || "Player") + " \u00b7 " + fmtTime(m.at) + (mine ? (m.seen ? " \u00b7 seen" : " \u00b7 not seen yet") : "")), document.createTextNode(m.text));
+                talk.appendChild(line);
+            }
+            wrap.appendChild(talk);
+            requestAnimationFrame(() => (talk.scrollTop = talk.scrollHeight));
+        }
+        const row = el("div", "nrc-find");
+        const input = el("input");
+        input.maxLength = MAX_MESSAGE;
+        input.spellcheck = true;
+        input.placeholder = item.messages?.length ? "Write back to " + name : "Write to " + name + " (optional)";
+        input.value = s.drafts.get(item.id) ?? "";
+        input.addEventListener("input", () => s.drafts.set(item.id, input.value));
+        const send = el("button", "button", s.sending === item.id ? "Sending\u2026" : "Send");
+        send.title = "Sends this to the player now. It pops up the next time they open the site, and they can reply.";
+        send.disabled = !!s.sending;
+        const sendNow = async () => {
+            const text = input.value.trim().slice(0, MAX_MESSAGE);
+            if (!text) return input.focus();
+            if (s.sending) return;
+            s.sending = item.id;
+            s.sendError = null;
+            renderInbox(root, owner, onCount);
+            try {
+                const data = await (await ownerPost(owner, "admin/message/" + item.id, { text })).json();
+                item.messages = Array.isArray(data.messages) ? data.messages : item.messages;
+                item.replies = 0;
+                s.drafts.delete(item.id);
+            } catch (err) {
+                s.sendError = { id: item.id, text: err.reason || "Couldn't send that. Try again." };
+            }
+            s.sending = null;
+            if (root.isConnected) renderInbox(root, owner, onCount);
+        };
+        send.addEventListener("click", sendNow);
+        input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" && !e.isComposing) sendNow();
+        });
+        row.append(input, send);
+        wrap.appendChild(row);
+        if (s.sendError?.id === item.id) wrap.appendChild(el("p", "nrc-sub", s.sendError.text));
+        return wrap;
+    }
+
     function renderInbox(root, owner, onCount) {
         const s = inboxState;
         root.textContent = "";
@@ -477,6 +659,7 @@
             const h = el("div", "nfb-head");
             h.appendChild(el("b", null, item.nickname || "Player"));
             if (!item.seen) h.appendChild(el("span", "new", "NEW"));
+            else if (item.replies) h.appendChild(el("span", "new reply", item.replies === 1 ? "NEW REPLY" : item.replies + " NEW REPLIES"));
             const meta = el("span", null, [fmtTime(item.created), item.client, "account " + item.userId12.slice(0, 8), "address " + item.address].filter(Boolean).join(" \u00b7 "));
             meta.title = "Find the account or address in the Bans tab";
             h.appendChild(meta);
@@ -511,6 +694,7 @@
                 for (const f of item.files) files.appendChild(fileView(owner, f));
                 row.appendChild(files);
             }
+            row.appendChild(threadView(root, owner, onCount, item));
             root.appendChild(row);
         }
         if (s.more) {
@@ -542,4 +726,14 @@
             unseen,
         },
     };
+
+    // The profile's token shows up a little after the page's scripts.
+    if (window.top === window) {
+        let tries = 0;
+        const start = () => {
+            if (profile().token) return checkInbox();
+            if (++tries < 90) setTimeout(start, 2000);
+        };
+        start();
+    }
 })();

@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.18",
+        "changes": [
+            "Race Control can answer your feedback, and you can reply"
+        ]
+    },
+    {
         "version": "v14.17",
         "changes": [
             "When tracks tie in the best track vote, they all get a star",
