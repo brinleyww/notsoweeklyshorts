@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.21",
+        "changes": [
+            "Royale and Rocket League now work on Better Editor tracks built on the fine grid"
+        ]
+    },
+    {
         "version": "v14.20",
         "changes": [
             "Royale works when you test a track in the editor, also with wide or more than two checkpoints of one number",

@@ -12432,14 +12432,16 @@
               , s = -1 / 0
               , n = -1 / 0
               , a = -1 / 0;
+            // Better Editor's fine grid, written the way main.bundle.js writes it, so a fine-grid track gets the page's id.
+            const tmK = null != self.TM && self.TM.halfSteps && this.hasExtendedParts() && self.TM.halfSteps(this) ? 2 : 1;
             for (const [,t] of ji(this, Go, "f"))
                 for (const o of t)
-                    e = Math.min(o.x, e),
-                    i = Math.min(o.y, i),
-                    r = Math.min(o.z, r),
-                    s = Math.max(o.x, s),
-                    n = Math.max(o.y, n),
-                    a = Math.max(o.z, a);
+                    e = Math.min(o.x * tmK, e),
+                    i = Math.min(o.y * tmK, i),
+                    r = Math.min(o.z * tmK, r),
+                    s = Math.max(o.x * tmK, s),
+                    n = Math.max(o.y * tmK, n),
+                    a = Math.max(o.z * tmK, a);
             Number.isFinite(e) && Number.isFinite(i) && Number.isFinite(r) && Number.isFinite(s) && Number.isFinite(n) && Number.isFinite(a) || (e = 0,
             i = 0,
             r = 0,
@@ -12452,7 +12454,7 @@
               , c = Math.max(1, Math.min(4, Math.ceil(Math.log2(o + 1) / 8)))
               , A = Math.max(1, Math.min(4, Math.ceil(Math.log2(l + 1) / 8)))
               , d = Math.max(1, Math.min(4, Math.ceil(Math.log2(h + 1) / 8)));
-            t.push(255 & e, e >>> 8 & 255, e >>> 16 & 255, e >>> 24 & 255, 255 & i, i >>> 8 & 255, i >>> 16 & 255, i >>> 24 & 255, 255 & r, r >>> 8 & 255, r >>> 16 & 255, r >>> 24 & 255, 255 & (c | A << 2 | d << 4));
+            t.push(255 & e, e >>> 8 & 255, e >>> 16 & 255, e >>> 24 & 255, 255 & i, i >>> 8 & 255, i >>> 16 & 255, i >>> 24 & 255, 255 & r, r >>> 8 & 255, r >>> 16 & 255, r >>> 24 & 255, 255 & (c | A << 2 | d << 4 | (2 == tmK ? 64 : 0)));
             const tmExt = null != self.TM && this.hasExtendedParts();
             tmExt && t.push(255 & self.TM.version, self.TM.version >>> 8 & 255);
             for (const s of ji(this, Ho, "f")) {
@@ -12464,9 +12466,9 @@
                 const a = n.length;
                 tmExt ? t.push(255 & s, s >>> 8 & 255, 255 & a, a >>> 8 & 255, a >>> 16 & 255, a >>> 24 & 255) : t.push(255 & s, 255 & a, a >>> 8 & 255, a >>> 16 & 255, a >>> 24 & 255);
                 for (const a of n) {
-                    const n = a.x - e
-                      , o = a.y - i
-                      , l = a.z - r;
+                    const n = a.x * tmK - e
+                      , o = a.y * tmK - i
+                      , l = a.z * tmK - r;
                     if (1 == c ? t.push(255 & n) : 2 == c ? t.push(255 & n, n >>> 8 & 255) : 3 == c ? t.push(255 & n, n >>> 8 & 255, n >>> 16 & 255) : 4 == c && t.push(255 & n, n >>> 8 & 255, n >>> 16 & 255, n >>> 24 & 255),
                     1 == A ? t.push(255 & o) : 2 == A ? t.push(255 & o, o >>> 8 & 255) : 3 == A ? t.push(255 & o, o >>> 8 & 255, o >>> 16 & 255) : 4 == A && t.push(255 & o, o >>> 8 & 255, o >>> 16 & 255, o >>> 24 & 255),
                     1 == d ? t.push(255 & l) : 2 == d ? t.push(255 & l, l >>> 8 & 255) : 3 == d ? t.push(255 & l, l >>> 8 & 255, l >>> 16 & 255) : 4 == d && t.push(255 & l, l >>> 8 & 255, l >>> 16 & 255, l >>> 24 & 255),
