@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.23",
+        "changes": [
+            "Joining a competition on school Wi-Fi works the first time: when the first connection gets stuck or cut, it tries again by itself instead of saying it timed out"
+        ]
+    },
+    {
         "version": "v14.22",
         "changes": [
             "Checkpoint colours: in the editor, make any checkpoint blue, cyan, green, lime, orange, purple, pink or white (block menu or Select tool). Races show them",

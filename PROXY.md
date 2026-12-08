@@ -970,6 +970,16 @@ noticing. The main chat has its own fallback (see "Chat") and doesn't use this.
   once-a-visit check doesn't clear it (a socket opening proves nothing there), and the main chat
   doesn't read it. Tested behind a fake firewall that stalls WebSockets after they open: on HTTPS
   about 30 s after the stall, where the old page heard nothing for the rest of the test.
+- **Joining tries again (v14.23):** school filters often hold, cut or silence a page's first cup
+  socket and let the next one straight through, which players saw as "The cup didn't answer in
+  time" or "WebSocket closed before receiving answer" until they pressed Race again. The join card
+  (`competitions/src/ui/hub.ts`) now makes up to 3 tries: the first gets 12 s, later ones 20 s, and
+  a join socket that opened on a real WebSocket but heard nothing for 6 s is closed with `stale()`
+  (a break, so a network that silences every socket ends up on HTTPS). Full, kicked, ended and
+  server refusals are never retried. A failed try cancels its join socket and closes its relay link
+  (`Client.dispose` in main.bundle.js). Tested with a fake filter on the first cup socket: silent
+  after opening 20 s error -> joined in 8.4 s, cut instantly error -> 1.0 s, every socket silent
+  never -> 15.2 s over HTTPS.
 - **The bridge:** `SocketBridge` (`proxy/src/bridge.js`, binding `BRIDGE`, migration `v6`), one per
   cup code. It opens the real WebSockets to `LobbyRoom` and `ChatRoom` on the page's behalf, so
   those rooms see ordinary sockets and needed no changes. `/nsws/sock/open` resolves a socket path

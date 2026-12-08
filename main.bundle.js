@@ -57911,7 +57911,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.set(this, kl, [], "f"),
                 window.removeEventListener("pagehide", C.get(this, Ul, "f")),
                 C.get(this, ml, "f")?.close(),
-                C.get(this, Al, "f")?.close()
+                C.get(this, Al, "f")?.close(),
+                // A cup join that failed would otherwise keep its relay link registered.
+                window.__nswsPeerConnection && C.get(this, gl, "f") instanceof window.__nswsPeerConnection && C.get(this, gl, "f").close()
             }
             async joinInvite(e, t) {
                 if (null != C.get(this, ml, "f"))
@@ -64050,7 +64052,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             createMultiplayerJoinWebSocket() {
                 if (this.determinismState != Js.Ok)
                     throw new Error("WebSocket creation not allowed with non-deterministic physics");
-                return new (window.__nswsSocket || WebSocket)(window.__nswsApiBase.replace(/^http/, "ws") + "nsws/cup/join?code=" + encodeURIComponent(window.__nswsCupJoinCode || ""))
+                const ws = new (window.__nswsSocket || WebSocket)(window.__nswsApiBase.replace(/^http/, "ws") + "nsws/cup/join?code=" + encodeURIComponent(window.__nswsCupJoinCode || ""));
+                // competitions/src/ui/hub.ts tries again when this opens and then hears nothing.
+                ws.addEventListener("open", () => ws.nswsOpenedAt = Date.now());
+                ws.addEventListener("message", () => ws.nswsHeard = !0);
+                window.__nswsCupJoinSocket = ws;
+                return ws
             }
             getIceServers() {
                 // No ICE: the proxy relays everything (competitions/src/transport.js).

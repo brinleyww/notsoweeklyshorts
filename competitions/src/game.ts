@@ -276,6 +276,8 @@ export const site = window as unknown as {
   __nswsMuxFlush?: () => void;
   __nswsMuxOutage?: { from: number; until: number };
   __nswsCupJoinCode?: string;
+  // The join socket of the last join try (main.bundle.js), stamped when it opens and when it hears back.
+  __nswsCupJoinSocket?: { readyState: number; transport?: string; nswsOpenedAt?: number; nswsHeard?: boolean; stale?(): boolean } | null;
   __nswsCupHostOptions?: unknown;
   __nswsCupPool?: { shorts: boolean; weeks?: number[]; main: string[]; community: string[] };
   __nswsTrackWeekMap?: Record<string, number>;

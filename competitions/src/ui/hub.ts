@@ -61,6 +61,14 @@ const CODE = /^[A-HJ-NP-Z2-9]{5}$/;
 const SETTINGS_KEY = 'nsws-sc-host';
 const LIST_REFRESH_MS = 15_000;
 const JOIN_TIMEOUT_MS = 20_000;
+// School filters often hold or drop a page's first cup socket and let the next one straight through,
+// so a join that stalls or drops is tried again before the player sees an error. The first try is
+// cut shorter: a socket that falls back to HTTPS (mod/nsws_socket.js) leaves the next try on HTTPS.
+const JOIN_TRIES = 3;
+const FIRST_TRY_MS = 12_000;
+// The cup answers a join within a second; a WebSocket that opened and stays silent this long is held up.
+const SILENT_JOIN_MS = 6_000;
+const FINAL_ERRORS = new Set(['expired', 'full', 'kicked', 'mods-not-vanilla-compatible']);
 const NO_CUP = 'No open cup has that code. It may have ended.';
 const SERVER_ERRORS: Record<string, string> = {
   SessionFull: 'That cup room is full.',
@@ -684,29 +692,72 @@ export class Hub {
   async #connect(code: string, info: CupInfo, role: 'racer' | 'spectator') {
     if (this.#busy) return;
     this.#busy = true;
-    const bridge = site.__nswsCup!;
     const text = h('p', { class: 'dim' }, `Joining ${info.name}…`);
     fill(this.#card, h('div', { class: 'cardbox' }, h('div', { class: 'spinner' }), h('h2', null, info.name), text, h('div', { class: 'acts' }, btn('Cancel', () => this.#cancel?.()))));
-    let client: (Connection & { joinInvite(code: string, cancel: unknown): Promise<void>; addConnectionLostCallback(cb: () => void): void; removeConnectionLostCallback(cb: () => void): void }) | null = null;
     let cancelled = false;
+    try {
+      for (let attempt = 1; ; attempt++) {
+        if (attempt > 1) text.textContent = `Still connecting to ${info.name}… (try ${attempt} of ${JOIN_TRIES})`;
+        try {
+          return await this.#attempt(code, info, role, text, attempt === 1 ? FIRST_TRY_MS : JOIN_TIMEOUT_MS, () => (cancelled = true));
+        } catch (error) {
+          const type = (error as { errorType?: string }).errorType;
+          const message = error instanceof Error ? error.message : String(error);
+          if (cancelled) {
+            this.#card.hidden = true;
+            return this.#say('');
+          }
+          const final = (type && FINAL_ERRORS.has(type)) || /unknown (?:server error|reason)/.test(message);
+          if (final || attempt >= JOIN_TRIES) {
+            this.#card.hidden = true;
+            return this.#say((type && JOIN_ERRORS[type]) || (message !== 'lost' ? readableError(message) : JOIN_ERRORS.webrtc), true);
+          }
+          console.warn('[cuppa] join try ' + attempt + ' failed, trying again:', message);
+          await new Promise((r) => setTimeout(r, 300));
+          if (cancelled) {
+            this.#card.hidden = true;
+            return this.#say('');
+          }
+        }
+      }
+    } finally {
+      this.#cancel = null;
+      this.#busy = false;
+    }
+  }
+
+  // One try at joining. A try that fails or runs out of time leaves nothing open behind it.
+  async #attempt(code: string, info: CupInfo, role: 'racer' | 'spectator', text: HTMLElement, timeoutMs: number, onCancel: () => void) {
+    const bridge = site.__nswsCup!;
+    let client: (Connection & { joinInvite(code: string, cancel: unknown): Promise<void>; addConnectionLostCallback(cb: () => void): void; removeConnectionLostCallback(cb: () => void): void }) | null = null;
+    let token: { cancel(): void } | null = null;
     let timer = 0;
+    let watch = 0;
     try {
       const sv = bridge.services();
       site.__nswsCupPool = info.pool;
       site.__nswsCupJoinCode = code;
       this.app.planJoin(code, role);
-      const token = new bridge.CancelToken();
+      const cancelToken = new bridge.CancelToken();
+      token = cancelToken;
       client = new bridge.Client(sv.loc, sv.api, sv.profiles, sv.records);
       const joined = client;
       let stop: (e: Error) => void = () => {};
       const stopped = new Promise<never>((_, reject) => (stop = reject));
       this.#cancel = () => {
-        cancelled = true;
-        token.cancel();
+        onCancel();
         stop(new Error('cancelled'));
       };
-      timer = window.setTimeout(() => stop(Object.assign(new Error('timeout'), { errorType: 'timeout' })), JOIN_TIMEOUT_MS);
-      await Promise.race([joined.joinInvite(code, token), stopped]);
+      timer = window.setTimeout(() => stop(Object.assign(new Error('timeout'), { errorType: 'timeout' })), timeoutMs);
+      site.__nswsCupJoinSocket = null;
+      watch = window.setInterval(() => {
+        const ws = site.__nswsCupJoinSocket;
+        if (!ws?.nswsOpenedAt || ws.nswsHeard || ws.transport === 'https' || Date.now() - ws.nswsOpenedAt < SILENT_JOIN_MS) return;
+        // stale() closes it as dropped and counts a break: a network that does this twice uses HTTPS.
+        ws.nswsHeard = true;
+        if (!ws.stale?.()) stop(Object.assign(new Error('silent join socket'), { errorType: 'timeout' }));
+      }, 500);
+      await Promise.race([joined.joinInvite(code, cancelToken), stopped]);
       text.textContent = 'Connected. Loading the track…';
       const session = await Promise.race([
         new Promise<{ sessionId: number; gameMode: number; meta: TrackMeta; data: TrackData }>((resolve, reject) => {
@@ -726,17 +777,13 @@ export class Hub {
       bridge.startRace(session.meta, session.data, { multiplayerConnection: joined, sessionId: session.sessionId, gameMode: session.gameMode });
       this.onJoined();
     } catch (error) {
+      // Closes the join socket if it is still waiting for the cup's answer.
+      token?.cancel();
       client?.dispose();
-      this.#card.hidden = true;
-      if (!cancelled) {
-        const type = (error as { errorType?: string }).errorType;
-        const message = error instanceof Error ? error.message : String(error);
-        this.#say((type && JOIN_ERRORS[type]) || (message !== 'lost' ? readableError(message) : JOIN_ERRORS.webrtc), true);
-      } else this.#say('');
+      throw error;
     } finally {
       clearTimeout(timer);
-      this.#cancel = null;
-      this.#busy = false;
+      clearInterval(watch);
     }
   }
 }
