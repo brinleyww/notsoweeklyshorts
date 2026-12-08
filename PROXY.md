@@ -47,7 +47,7 @@ list no longer lives in the page).
 Wrangler prints the deployed URL. It goes in `index.html`, **with a trailing
 slash** — that is the only place the hostname appears:
 
-    window.__nswsApiBase = "https://pt-leaderboard-proxy.bringleyw.workers.dev/";
+    window.__nswsApiBase = "https://nsws-api.bringleyw.workers.dev/";
 
 ## Every new week
 
@@ -938,16 +938,18 @@ there is no Kodub matchmaking and nothing peer to peer. `competitions/README.md`
   Cup finishes are checked on the organizer's page instead: each racer's finish carries its replay,
   which the organizer runs through the game's own physics (`competitions/README.md`).
 
-## Second hostname for blocked networks
+## Worker names: nsws-api and the old pt-leaderboard-proxy
 
-Securly (school filter) blocks `pt-leaderboard-proxy.bringleyw.workers.dev` by category. `proxy/alias` is
-a separate Worker, `nsws-api`, that forwards every request (WebSockets too) to this one over a service
-binding, so all state stays here. Deploy it from `proxy/alias` with `npx wrangler deploy`; pushes don't
-deploy it. The inline script in `index.html` probes the old host on every load
-(`/be@000…/ok`, a 404 with no DO or upstream call). If that fails and `nsws-api` answers, it stores
-`_nswsApiAlt` for 7 days and reloads once on the alias. A later load that reaches the old host clears it.
-Only blocked players use the alias, because the free plan may count forwarded requests twice.
-`DISCORD_REDIRECT` pins Discord's callback to the old host, the address registered with Discord.
+The Worker is `nsws-api` (`proxy/wrangler.toml`). It was `pt-leaderboard-proxy` until 2026-12-08, when
+Securly (school filter) blocked that name as an anonymous proxy. Every Durable Object class and its data
+moved over with a `transferred_classes` migration; the secrets were set again on `nsws-api`.
+
+`pt-leaderboard-proxy` is now `proxy/alias`: a tiny Worker that forwards every request (WebSockets too) to
+`nsws-api` over a service binding, for cached pages, old links and old Better Editor copies. Pushes don't
+deploy it; `npx wrangler deploy` from `proxy/alias`. Deploying the old full Worker code to that name is
+refused by Cloudflare (its classes now belong to `nsws-api`), so it can't undo the move.
+
+`DISCORD_REDIRECT` is the nsws-api callback; both addresses are registered with Discord.
 
 ## HTTPS fallback for sockets
 

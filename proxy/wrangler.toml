@@ -1,5 +1,5 @@
 # Deploy from this directory:  npx wrangler deploy
-name = "pt-leaderboard-proxy"
+name = "nsws-api"
 main = "src/worker.js"
 compatibility_date = "2026-07-01"
 
@@ -29,8 +29,8 @@ SHARE_SITE = "https://notweeklyshorts.github.io/"
 DISCORD_CLIENT_ID = "1569192426030112810"
 DISCORD_GUILD_ID = "1519748614681923685"
 DISCORD_INVITE = "https://discord.gg/v5xrXSfvtE"
-# Pinned to the address registered with Discord, so connecting also works on the nsws-api alias.
-DISCORD_REDIRECT = "https://pt-leaderboard-proxy.bringleyw.workers.dev/nsws/discord/callback"
+# The address registered with Discord (the old pt-leaderboard-proxy one is registered too).
+DISCORD_REDIRECT = "https://nsws-api.bringleyw.workers.dev/nsws/discord/callback"
 
 # Cup car states over WebRTC go through this TURN server (ExpressTURN free plan); its login is the
 # secrets TURN_STATIC_USER and TURN_STATIC_PASS. PROXY.md, "Competitions".
@@ -88,9 +88,6 @@ binding = "AI"
 name = "TRAFFIC"
 class_name = "TrafficStats"
 
-[[migrations]]
-tag = "v1"
-new_sqlite_classes = ["TrafficStats"]
 
 # Anti-cheat (src/anticheat.js): verdicts and synced tracks, and the physics replays.
 [[durable_objects.bindings]]
@@ -101,27 +98,18 @@ class_name = "AntiCheat"
 name = "RUN_CHECKER"
 class_name = "RunChecker"
 
-[[migrations]]
-tag = "v2"
-new_sqlite_classes = ["AntiCheat", "RunChecker"]
 
 # The universal chat (src/chat.js): every player's WebSocket and the last messages.
 [[durable_objects.bindings]]
 name = "CHAT"
 class_name = "ChatRoom"
 
-[[migrations]]
-tag = "v3"
-new_sqlite_classes = ["ChatRoom"]
 
 # Accounts (src/accounts.js): who holds each nickname, every account's clips, and shared clip links.
 [[durable_objects.bindings]]
 name = "ACCOUNTS"
 class_name = "Accounts"
 
-[[migrations]]
-tag = "v4"
-new_sqlite_classes = ["Accounts"]
 
 # Multiplayer (src/lobby.js): one LobbyRoom per lobby code, and the directory of codes and public lobbies.
 [[durable_objects.bindings]]
@@ -132,9 +120,6 @@ class_name = "LobbyRoom"
 name = "LOBBY_DIR"
 class_name = "LobbyDirectory"
 
-[[migrations]]
-tag = "v5"
-new_sqlite_classes = ["LobbyRoom", "LobbyDirectory"]
 
 # The HTTPS fallback for sockets (src/bridge.js): one instance per cup code, holding the WebSockets
 # of that cup's players whose network blocks them.
@@ -142,9 +127,6 @@ new_sqlite_classes = ["LobbyRoom", "LobbyDirectory"]
 name = "BRIDGE"
 class_name = "SocketBridge"
 
-[[migrations]]
-tag = "v6"
-new_sqlite_classes = ["SocketBridge"]
 
 # Custom tracks (src/trackhub.js): shared track packs (/t/<id>), clubs and their campaigns, and the
 # tracks players send to Race Control.
@@ -152,24 +134,32 @@ new_sqlite_classes = ["SocketBridge"]
 name = "TRACKHUB"
 class_name = "TrackHub"
 
-[[migrations]]
-tag = "v7"
-new_sqlite_classes = ["TrackHub"]
 
 # Main-menu feedback to the owner (src/feedback.js): the text and attached images/videos.
 [[durable_objects.bindings]]
 name = "FEEDBACK"
 class_name = "Feedback"
 
-[[migrations]]
-tag = "v8"
-new_sqlite_classes = ["Feedback"]
 
 # How many of each crate part exist, and each account's saved crates (src/crates.js).
 [[durable_objects.bindings]]
 name = "CRATES"
 class_name = "CrateStats"
 
+# Every class above, with its data, came over from the pt-leaderboard-proxy Worker (2026-12-08). Add later
+# classes as new_sqlite_classes under a new tag after this one; never remove or edit this migration.
 [[migrations]]
-tag = "v9"
-new_sqlite_classes = ["CrateStats"]
+tag = "v1"
+transferred_classes = [
+    { from = "TrafficStats", from_script = "pt-leaderboard-proxy", to = "TrafficStats" },
+    { from = "AntiCheat", from_script = "pt-leaderboard-proxy", to = "AntiCheat" },
+    { from = "RunChecker", from_script = "pt-leaderboard-proxy", to = "RunChecker" },
+    { from = "ChatRoom", from_script = "pt-leaderboard-proxy", to = "ChatRoom" },
+    { from = "Accounts", from_script = "pt-leaderboard-proxy", to = "Accounts" },
+    { from = "LobbyRoom", from_script = "pt-leaderboard-proxy", to = "LobbyRoom" },
+    { from = "LobbyDirectory", from_script = "pt-leaderboard-proxy", to = "LobbyDirectory" },
+    { from = "SocketBridge", from_script = "pt-leaderboard-proxy", to = "SocketBridge" },
+    { from = "TrackHub", from_script = "pt-leaderboard-proxy", to = "TrackHub" },
+    { from = "Feedback", from_script = "pt-leaderboard-proxy", to = "Feedback" },
+    { from = "CrateStats", from_script = "pt-leaderboard-proxy", to = "CrateStats" },
+]

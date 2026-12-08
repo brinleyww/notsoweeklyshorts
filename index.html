@@ -30,37 +30,8 @@
             });
         </script>
         <script>
-            // Must end with a slash. School filters (Securly) block the proxy's workers.dev name; there the
-            // site switches to nsws-api, which forwards everything to the same Worker (proxy/alias).
-            (function () {
-                var MAIN = "https://pt-leaderboard-proxy.bringleyw.workers.dev/";
-                var ALT = "https://nsws-api.bringleyw.workers.dev/";
-                var KEY = "_nswsApiAlt";
-                var PROBE = "be@0000000000000000000000000000000000000000/ok";
-                var alt = false;
-                try { alt = +localStorage.getItem(KEY) > Date.now(); } catch (e) {}
-                window.__nswsApiBase = alt ? ALT : MAIN;
-                function reach(base) {
-                    var ctl = typeof AbortController === "function" ? new AbortController() : null;
-                    var t = ctl && setTimeout(function () { ctl.abort(); }, 8000);
-                    return fetch(base + PROBE, { cache: "no-store", credentials: "omit", signal: ctl ? ctl.signal : undefined })
-                        .then(function (r) { return r.status === 404; }, function () { return false; })
-                        .then(function (ok) { clearTimeout(t); return ok; });
-                }
-                reach(MAIN).then(function (ok) {
-                    if (ok) {
-                        if (alt) try { localStorage.removeItem(KEY); } catch (e) {}
-                        return;
-                    }
-                    if (alt) return;
-                    return reach(ALT).then(function (altOk) {
-                        if (!altOk) return;
-                        try { localStorage.setItem(KEY, String(Date.now() + 7 * 864e5)); } catch (e) { return; }
-                        try { if (sessionStorage.getItem(KEY)) return; sessionStorage.setItem(KEY, "1"); } catch (e) { return; }
-                        location.reload();
-                    });
-                });
-            })();
+            // Must end with a slash.
+            window.__nswsApiBase = "https://nsws-api.bringleyw.workers.dev/";
             // Shared links always open this copy of the site, whichever one made them.
             window.__nswsShareBase = "https://notweeklyshorts.github.io/";
             // KLIPY app key for the chat's GIF search (partner.klipy.com). Empty = favourites only.

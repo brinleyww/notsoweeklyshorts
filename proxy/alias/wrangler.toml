@@ -1,9 +1,12 @@
-# Second hostname for the proxy, without "proxy" in it (school filters flag that name).
-# Forwards everything, WebSockets included, to pt-leaderboard-proxy, so all state stays there.
-name = "nsws-api"
+# The old hostname, pt-leaderboard-proxy.bringleyw.workers.dev, kept for cached pages, old links and
+# Better Editor copies. Forwards everything, WebSockets included, to nsws-api, which holds all state.
+name = "pt-leaderboard-proxy"
 main = "src/index.js"
 compatibility_date = "2026-07-01"
 
+[triggers]
+crons = []
+
 [[services]]
 binding = "MAIN"
-service = "pt-leaderboard-proxy"
+service = "nsws-api"
