@@ -1,3 +1,7 @@
+// Checkpoint colours (mod/nsws_checkpoints.js): known before the part table is made.
+try {
+    importScripts("mod/nsws_checkpoints.js")
+} catch (e) {}
 ( () => {
     var t = {
         1312: (t, e, i) => {
@@ -11042,7 +11046,7 @@
                 this.category = e,
                 this.id = i,
                 this.models = r,
-                this.colors = s,
+                this.colors = self.__nswsCp ? self.__nswsCp.cpSlots(s, null != a && 0 == a.type) : s,
                 this.tiles = new no(l),
                 this.detector = a,
                 this.startOffset = o,

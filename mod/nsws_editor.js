@@ -689,6 +689,11 @@
             startTest(m);
             return;
         }
+        // The editor's Checkpoint numbers toggle (Better Editor tm_hud.js) is this site's setting.
+        if (m.type === "cpNumbers" && !m.reqId) {
+            window.__nswsSetSetting?.("CheckpointNumbers", m.on ? "true" : "false");
+            return;
+        }
         if (m.type === "run" && !m.reqId) {
             saveRun(m);
             return;

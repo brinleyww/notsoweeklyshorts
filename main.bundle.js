@@ -2297,7 +2297,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     this.category = t,
                     this.id = n,
                     this.models = i,
-                    this.colors = r,
+                    // Checkpoints also get the checkpoint colours (mod/nsws_checkpoints.js).
+                    this.colors = self.__nswsCp ? self.__nswsCp.cpSlots(r, null != s && 0 == s.type) : r,
                     this.tiles = new l.A(c),
                     this.detector = s,
                     this.startOffset = o,
@@ -9884,7 +9885,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.FpsCap = 57] = "FpsCap",
                 e[e.FpsCapCustom = 58] = "FpsCapCustom",
                 e[e.RecordsPanel = 59] = "RecordsPanel",
-                e[e.HudFade = 60] = "HudFade"
+                e[e.HudFade = 60] = "HudFade",
+                e[e.CheckpointNumbers = 61] = "CheckpointNumbers"
             }(i || (i = {}));
             const r = i
         }
@@ -34096,6 +34098,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     for (const e of m.get(this, l, "f")) {
                         let t = e.color;
                         t == TrackPartColorId.Default && (t = n),
+                        self.__nswsCp && (t = self.__nswsCp.cpSlot(t, n)),
                         e.type.configuration.id == Part.Block ? blocks.push([e, t]) : (group(e, t), e.type.configuration.tm && nlAdd(e, t))
                     }
                     // Night lights: where this track's lamps and lit windows are (their parts' geometry knows them).
@@ -34391,6 +34394,15 @@ window.__nswsAutoGhostNote = function(trackId) {
                     d.trackCullers.add(v.cull)),
                     m.get(this, i, "m", g).call(this)
                 }
+                // mod/nsws_checkpoints.js: the scene and three.js classes for the checkpoint numbers.
+                __beCpKit() {
+                    return {
+                        scene: m.get(this, r, "f").scene,
+                        THREE: { Mesh: THREE.Mesh, MeshBasicMaterial: THREE.MeshBasicMaterial, PlaneGeometry: THREE.PlaneGeometry, Texture: THREE.Texture, Vector3: THREE.Vector3, Quaternion: THREE.Quaternion, Euler: THREE.Euler },
+                        quat: (e, t) => TrackPartTransform.rotationAndAxisToQuaternion(e, t),
+                        partSize: M.partSize
+                    }
+                }
                 getCheckpoints() {
                     let e = [];
                     const t = m.get(this, s, "f").getPartTypesWithDetector(TrackPartDetectorType.Checkpoint);
@@ -34499,7 +34511,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     return e
                 }
                 loadTrackData(e) {
-                    return this.clear(),
+                    return window.__nswsCpNums?.hide(this),
+                    this.clear(),
                     staleTileMaps.add(this),
                     this.environment = e.environment,
                     this.sunDirection = e.sunDirection.clone(),
@@ -47852,6 +47865,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }, "f") : C.set(this, Sa, null, "f"),
                 n.loadTrackData(A),
                 n.generateMeshes(),
+                window.__nswsCpNums?.show(n),
                 i.generateMountains(n.getBounds()),
                 C.set(this, xa, y.map((e => ({
                     car: null,
@@ -54951,6 +54965,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 title: gs.getFromLanguage(C.get(this, Cs, "f"), "On"),
                 value: "true"
             }], R.A.CpsCounter),
+            // mod/nsws_checkpoints.js: the editor's white number in every checkpoint, in races and replays too.
+            C.get(this, ms, "m", Gs).call(this, "Checkpoint numbers", [{
+                title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
+                value: "false"
+            }, {
+                title: gs.getFromLanguage(C.get(this, Cs, "f"), "On"),
+                value: "true"
+            }], R.A.CheckpointNumbers),
             // mod/nsws_hud.js: grinding stats, records and chat go faint while the car is moving.
             C.get(this, ms, "m", Gs).call(this, "Fade side panels while driving", [{
                 title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
@@ -64135,12 +64157,15 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsKeyBindings.cursorLockKeys = () => [...this.getKeyBindings(KeyBind.ToggleCursorLock)];
                 window.__nswsSettingBoolean = (name) => name in R.A && this.getSettingBoolean(R.A[name]);
                 window.__nswsSetting = (name) => name in R.A ? this.getSetting(R.A[name]) : null;
+                window.__nswsSetSetting = (name, value) => {
+                    name in R.A && (this.updateSettings([[R.A[name], String(value)]]), this.saveSettings())
+                };
                 // Read by Better Editor's tm_runtime.js when it builds a block's mesh.
                 window.__nswsGrassTufts = () => this.getSettingBoolean(R.A.GrassTufts);
                 window.__nswsWaterQuality = () => this.getSetting(R.A.WaterQuality);
             }
             defaultSettings() {
-                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"], [R.A.HudFade, "true"]])
+                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"], [R.A.HudFade, "true"], [R.A.CheckpointNumbers, "false"]])
             }
             defaultKeyBindings() {
                 return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]]])
@@ -64170,6 +64195,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     C.get(this, Cu, "f").set(t, n)
                 }
                 self.TM?.hud?.setWheels(this.getSettingBoolean(R.A.WheelInfo)),
+                window.__nswsCpNums?.set(this.getSettingBoolean(R.A.CheckpointNumbers)),
                 self.TM?.hud?.setWheelsSize?.(this.getSettingFloat(R.A.WheelInfoScale));
                 // Better Editor's penalty grass tufts are built with each block's mesh, so the blocks are built again.
                 const tufts = this.getSettingBoolean(R.A.GrassTufts);
@@ -65097,6 +65123,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.set(this, hf, u, "f"),
                 t.loadTrackData(i),
                 t.generateMeshes(),
+                window.__nswsCpNums?.show(t),
                 a.generateMountains(t.getBounds());
                 const p = t.getStartTransform();
                 if (null == p)

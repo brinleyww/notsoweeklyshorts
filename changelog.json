@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.22",
+        "changes": [
+            "Checkpoint colours: in the editor, make any checkpoint blue, cyan, green, lime, orange, purple, pink or white (block menu or Select tool). Races show them",
+            "Checkpoint numbers: a new setting shows each checkpoint's number in races, replays and editor tests. The 123 button in the editor's side bar is the same setting"
+        ]
+    },
+    {
         "version": "v14.21",
         "changes": [
             "Royale and Rocket League now work on Better Editor tracks built on the fine grid"
