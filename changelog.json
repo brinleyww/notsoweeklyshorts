@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.25",
+        "changes": [
+            "If your best time on the leaderboard is faster than the one saved on this device, your ghost and Record now use it instead of the slower run"
+        ]
+    },
+    {
         "version": "v14.24",
         "changes": [
             "Leaderboards, chat, cups and accounts now all run from one address that school filters don't block, so nothing switches over on load anymore"

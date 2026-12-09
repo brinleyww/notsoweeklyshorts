@@ -1445,10 +1445,11 @@
     });
 
     // Your board run as your PB on this device when the device has none (before v11.83 every load deleted them).
-    async function restoreBest(trackId, wait) {
+    // faster: also when the device's PB is slower than the board's.
+    async function restoreBest(trackId, wait, faster) {
         const r = window.__nswsTrackBoard?.restore;
         if (!r || !trackId) return false;
-        const job = Promise.resolve().then(() => r(trackId)).catch((e) => (console.warn(e), false));
+        const job = Promise.resolve().then(() => r(trackId, !!faster)).catch((e) => (console.warn(e), false));
         return wait ? Promise.race([job, new Promise((res) => setTimeout(() => res(false), wait))]) : job;
     }
 
@@ -2283,6 +2284,12 @@ select.nt-select{padding-right:10px;cursor:pointer;}
                 return null;
             }
         };
+        // The board has a faster run of yours than this device (no PB here, or a slower one).
+        const boardFaster = (entry) => {
+            const rec = myRecord();
+            const frames = entry?.time?.numberOfFrames ?? entry?.frames;
+            return !rec || (Number.isSafeInteger(frames) && frames < rec.time.numberOfFrames);
+        };
 
         function drawHero() {
             const src = t.image || mapImage();
@@ -2471,7 +2478,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
                 entries = more ? entries.concat(res.entries) : res.entries;
                 total = res.total;
                 if (!physicsView) userEntry = res.userEntry;
-                if (!more && !physicsView && userEntry && !myRecord()) restoreBest(t.trackId).then((ok) => ok && !closed && drawHero());
+                if (!more && !physicsView && userEntry && boardFaster(userEntry)) restoreBest(t.trackId, 0, true).then((ok) => ok && !closed && drawHero());
                 else resend = !more && !physicsView && !resent && !!myRecord();
             } catch (e) {
                 console.warn(e);

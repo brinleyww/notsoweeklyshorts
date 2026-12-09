@@ -48461,12 +48461,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 return null != C.get(this, Sa, "f") ? [] : (this.nswsGhostsNext ?? C.get(this, xa, "f").map((e => e.settings))).slice()
             }
             // A PB the board has that this device doesn't (its replay isn't here yet).
-            nswsBoardRecord(e, t) {
+            // r: its replay, once downloaded.
+            nswsBoardRecord(e, t, r=null) {
                 const n = C.get(this, Ua, "f");
-                null != C.get(this, Sa, "f") || null != n && !e.lessThan(n.time) || (C.set(this, Ua, {
+                null != C.get(this, Sa, "f") || null != n && !e.lessThan(n.time) && !(null != r && null == n.recording && e.equals(n.time)) || (C.set(this, Ua, {
                     time: e,
                     position: Promise.resolve(t),
-                    recording: null
+                    recording: r
                 }, "f"),
                 C.get(this, la, "f").setRecord(C.get(this, Ua, "f")))
             }
@@ -66345,12 +66346,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 entry: id => x.getLeaderboardUserEntry(w.getCurrentUserProfile().tokenHash, id, !0),
                 record: id => S.getRecord(w.profileSlot, id),
                 profile: () => w.getCurrentUserProfile(),
-                restore: async id => {
-                    const slot = w.profileSlot;
-                    if (x.determinismState != Js.Ok || null != S.getRecord(slot, id))
+                // faster: also when this device's PB is slower than the board's (driven on another device).
+                restore: async (id, faster) => {
+                    const slot = w.profileSlot
+                      , mine = () => S.getRecord(slot, id);
+                    if (x.determinismState != Js.Ok || !faster && null != mine())
                         return !1;
                     const e = await x.getLeaderboardUserEntry(w.getCurrentUserProfile().tokenHash, id, !0);
-                    return null != e && !e.noReplay && null == S.getRecord(slot, id) && "Download" == await S.syncRecord(slot, id, e)
+                    return null != e && !e.noReplay && (null == mine() || e.time.lessThan(mine().time)) && "Download" == await S.syncRecord(slot, id, e)
                 },
                 // This device's PB when the board doesn't have it (its upload failed): sent again, as listed tracks' screens do.
                 // Without this a failed upload stays off the board and every slower run after it is never sent.
@@ -66598,13 +66601,42 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     }
                     ));
                     if (null == c) {
-                        const race = Q;
+                        const race = Q
+                          , mine = () => {
+                            const r = S.getRecord(g, n.getId())
+                              , p = w.getCurrentUserProfile();
+                            return null == r || null == p ? null : {
+                                recording: r.recording,
+                                carStyle: p.carStyle,
+                                nickname: p.nickname,
+                                time: r.time,
+                                isSelf: !0
+                            }
+                        }
+                          // Your ghost as this device's PB now, when that is faster than the one the list was made with.
+                          , freshSelf = list => {
+                            const m = mine();
+                            return null == m ? list : list.map((e => e.isSelf && m.time.lessThan(e.time) ? m : e))
+                        }
+                        ;
                         boardEntry.then((e => {
-                            Q === race && null != e && (null == k || e.time.lessThan(k.time)) && race.nswsBoardRecord(e.time, e.position)
+                            if (Q !== race || null == e || null != k && !e.time.lessThan(k.time))
+                                return;
+                            race.nswsBoardRecord(e.time, e.position);
+                            // Its replay too, or the ghost and Record stay this device's slower run.
+                            e.noReplay || S.syncRecord(g, n.getId(), e).then((d => {
+                                const m = mine();
+                                if ("Download" != d || Q !== race || null == m || !m.time.equals(e.time))
+                                    return;
+                                race.nswsBoardRecord(m.time, e.position, m.recording);
+                                const list = race.nswsGhostList();
+                                list.some((e => e.isSelf)) ? race.nswsSetGhosts(freshSelf(list)) : null == k && 0 == list.length && race.nswsSetGhosts([m])
+                            }
+                            )).catch((e => console.warn(e)))
                         }
                         )),
                         ghostsLater?.then((e => {
-                            Q === race && race.nswsSetGhosts(e)
+                            Q === race && race.nswsSetGhosts(freshSelf(e))
                         }
                         ), (e => {
                             if (console.warn(e),
