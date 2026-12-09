@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.26",
+        "changes": [
+            "Play regular after practice uses your newest PB as your ghost and Record, not the one from when you opened the track"
+        ]
+    },
+    {
         "version": "v14.25",
         "changes": [
             "If your best time on the leaderboard is faster than the one saved on this device, your ghost and Record now use it instead of the slower run"

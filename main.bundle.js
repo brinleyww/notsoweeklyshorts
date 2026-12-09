@@ -66526,6 +66526,21 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
             }
               , W = (t, n, i, a, c, onExit=null) => {
+                // Your ghost as this device's PB now: a list kept from earlier (Play regular after practice) can hold a slower run.
+                if (null == c && Array.isArray(a))
+                    try {
+                        const r = S.getRecord(w.profileSlot, n.getId())
+                          , p = w.getCurrentUserProfile();
+                        null != r && null != p && (a = a.map((e => e?.isSelf && r.time.lessThan(e.time) ? {
+                            recording: r.recording,
+                            carStyle: p.carStyle,
+                            nickname: p.nickname,
+                            time: r.time,
+                            isSelf: !0
+                        } : e)))
+                    } catch (e) {
+                        console.warn(e)
+                    }
                 null == c && "practice" != i && (lastSolo = { t, n, i, a, onExit });
                 const ghostsLater = null == c ? window.__nswsGhostsLater : null;
                 window.__nswsGhostsLater = null;
