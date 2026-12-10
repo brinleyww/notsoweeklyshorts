@@ -1,4 +1,4 @@
-# The old hostname, pt-leaderboard-proxy.bringleyw.workers.dev, kept for cached pages, old links and
+# The old hostname, pt-leaderboard-proxy.bringleyww.workers.dev, kept for cached pages, old links and
 # Better Editor copies. Forwards everything, WebSockets included, to nsws-api, which holds all state.
 name = "pt-leaderboard-proxy"
 main = "src/index.js"

@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.27",
+        "changes": [
+            "Leaderboards, chat, cups and accounts work again after the server's address changed"
+        ]
+    }
+,
+    {
         "version": "v14.26",
         "changes": [
             "Play regular after practice uses your newest PB as your ghost and Record, not the one from when you opened the track"

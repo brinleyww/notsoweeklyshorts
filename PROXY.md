@@ -47,7 +47,7 @@ list no longer lives in the page).
 Wrangler prints the deployed URL. It goes in `index.html`, **with a trailing
 slash** — that is the only place the hostname appears:
 
-    window.__nswsApiBase = "https://nsws-api.bringleyw.workers.dev/";
+    window.__nswsApiBase = "https://nsws-api.bringleyww.workers.dev/";
 
 ## Every new week
 

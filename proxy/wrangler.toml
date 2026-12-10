@@ -30,7 +30,7 @@ DISCORD_CLIENT_ID = "1569192426030112810"
 DISCORD_GUILD_ID = "1519748614681923685"
 DISCORD_INVITE = "https://discord.gg/v5xrXSfvtE"
 # The address registered with Discord (the old pt-leaderboard-proxy one is registered too).
-DISCORD_REDIRECT = "https://nsws-api.bringleyw.workers.dev/nsws/discord/callback"
+DISCORD_REDIRECT = "https://nsws-api.bringleyww.workers.dev/nsws/discord/callback"
 
 # Cup car states over WebRTC go through this TURN server (ExpressTURN free plan); its login is the
 # secrets TURN_STATIC_USER and TURN_STATIC_PASS. PROXY.md, "Competitions".
