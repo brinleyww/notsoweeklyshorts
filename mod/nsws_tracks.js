@@ -46,7 +46,10 @@
         // file from the page's copy (nswsTMBin, or nswsTMBlocks while it holds only some parts) once the page has it.
         // nswsOverflow: this page takes back the cars a worker has no room for (see NswsWorker).
         const message = { nswsModes, nswsOverflow: 1, nswsTMBase: worker?.nswsTMBase || window.__nswsTM?.base, nswsTMQuery: worker?.nswsTMBase ? "" : window.__nswsTM?.query || "" };
-        if (!worker?.nswsTMBase || worker.nswsTMSameBin) {
+        const blocks = window.__nswsTM?.blocksFor?.(worker?.nswsTMBase || null);
+        if (blocks?.pack) message.nswsTMBlocks = blocks.pack;
+        else if (blocks?.bin) message.nswsTMBin = blocks.bin;
+        else if (!window.__nswsTM?.blocksFor && (!worker?.nswsTMBase || worker.nswsTMSameBin)) {
             const pack = window.__nswsTM?.blocksPack?.();
             const bin = pack ? null : window.__nswsTM?.blocksUrl?.();
             if (pack) message.nswsTMBlocks = pack;
@@ -386,10 +389,11 @@
         return remember(code, { ok: true, kind: be ? "be" : "stock", code, name, author, trackId, env });
     }
 
-    const beReady = () => !!window.__nswsTM?.ready();
+    // Better Editor codes can be read (names, ids, maps); drawing or driving one needs its blocks too (ensureBE(code)).
+    const beReady = () => !!(window.__nswsTM?.loaded?.() || window.__nswsTM?.ready());
 
-    // Loads Better Editor's blocks (about 65 MB the first time, then from the browser's cache) with a dialog
-    // while it takes. False when the player cancelled; throws when they couldn't load.
+    // Loads Better Editor's part table, or with a code the blocks that track uses, with a dialog while it takes.
+    // False when the player cancelled; throws when they couldn't load.
     const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0);
     // Counts the bytes of the block file while TM.load() downloads it, for a real loading bar.
     function watchBlocks(onProgress) {
@@ -423,33 +427,42 @@
         };
     }
 
-    // One download at a time (a second fetch wrapper would outlive the first and stay on window.fetch). Cancel
-    // answers false at once; the download goes on in the background.
-    let beLoad = null;
+    // One load per track at a time (with a page that can only load the whole file, one at all: a second fetch wrapper
+    // would outlive the first and stay on window.fetch). Cancel answers false at once; the download goes on in the background.
+    const beLoads = new Map();
     const beProgress = new Set();
-    function ensureBE() {
+    async function ensureBE(code) {
         const tm = window.__nswsTM;
-        if (!tm) return Promise.reject(new Error("This copy of the site can't load Better Editor blocks."));
-        if (tm.ready()) return Promise.resolve(true);
-        if (!beLoad) {
-            const unwatch = watchBlocks((got, total) => {
+        if (!tm) throw new Error("This copy of the site can't load Better Editor blocks.");
+        const whole = typeof tm.parts !== "function";
+        const track = clean(code).startsWith(BE_PREFIX) ? clean(code) : "";
+        const key = whole ? "*" : track;
+        if (tm.ready() || (!key && beReady())) return true;
+        let load = beLoads.get(key);
+        if (!load) {
+            const tell = (got, total) => {
                 for (const fn of [...beProgress]) fn(got, total);
-            });
-            beLoad = Promise.resolve()
-                .then(() => tm.ensure())
+            };
+            const unwatch = tm.onProgress ? tm.onProgress(tell) : watchBlocks(tell);
+            load = Promise.resolve()
+                .then(() => (whole ? tm.ensure() : key ? tm.ensure(key) : tm.parts()))
                 .finally(() => {
                     unwatch();
-                    beLoad = null;
+                    beLoads.delete(key);
                 });
-            beLoad.then(() => setTimeout(() => refreshThumbs().catch(() => {}), 0), () => {});
+            beLoads.set(key, load);
+            load.then(() => setTimeout(() => refreshThumbs().catch(() => {}), 0), () => {});
         }
-        const load = beLoad;
+        // Blocks this page or its cache already has take a moment: no dialog for that.
+        const quick = await Promise.race([load.then(() => true, () => false), new Promise((r) => setTimeout(() => r(null), 400))]);
+        if (quick) return true;
+        if (quick === false) return load;
         const body = el("div");
         const bar = el("div", "nt-pbar busy");
         const fill = el("div");
         bar.appendChild(fill);
         const sub = el("p", "nt-text dim", "Starting...");
-        body.append(el("p", "nt-text", "Loading Better Editor blocks. The first time this downloads about 65 MB."), bar, sub);
+        body.append(el("p", "nt-text", whole ? "Loading Better Editor blocks. The first time this downloads about 85 MB." : key ? "Loading the Better Editor blocks this track uses." : "Loading Better Editor."), bar, sub);
         const show = (got, total) => {
             bar.classList.toggle("busy", !total);
             if (total) fill.style.width = Math.min(100, (got / total) * 100).toFixed(1) + "%";
@@ -1481,10 +1494,10 @@
             await ui.alert(info.error, "Can't play this track");
             return false;
         }
-        if (info.kind === "be" && !beReady()) {
+        if (info.kind === "be") {
             let loadedBE = false;
             try {
-                loadedBE = await ensureBE();
+                loadedBE = await ensureBE(info.code);
             } catch (e) {
                 console.error(e);
                 await ui.alert("Couldn't load the Better Editor blocks this track uses. Check your connection and try again.", "Can't play this track");
@@ -2188,6 +2201,8 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             return true;
         };
         goOnline();
+        // Reading the id takes only Better Editor's part table (no blocks), so it loads here without asking.
+        if (t.kind === "be" && !t.trackId && !beReady()) window.__nswsTM?.parts?.().then(() => refreshThumbs().catch(() => {}), () => {});
         const isCreator = () => {
             const nick = (user().nickname || "").trim().toLowerCase();
             return t.source === "editor" || (!!nick && (t.author || "").trim().toLowerCase() === nick);
@@ -2426,7 +2441,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             const list = el("div", "nt-blist");
             boardEl.append(head, list);
             if (!online) {
-                list.appendChild(el("p", "nt-text dim nt-bmsg", board && t.kind === "be" && !beReady() ? "The leaderboard shows once the Better Editor blocks have loaded. Press Play to load them." : "The leaderboard isn't available on this copy of the site."));
+                list.appendChild(el("p", "nt-text dim nt-bmsg", board && t.kind === "be" && !beReady() ? "The leaderboard shows once Better Editor has loaded." : "The leaderboard isn't available on this copy of the site."));
                 return;
             }
             if (t.kind === "be" && (older.length || physicsView)) {

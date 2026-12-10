@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.28",
+        "changes": [
+            "Better Editor tracks load faster: weekly and custom tracks only download the blocks they use",
+            "Week 12 and 13 tracks no longer download the whole Better Editor block file when you race"
+        ]
+    },
+    {
         "version": "v14.27",
         "changes": [
             "Leaderboards, chat, cups and accounts work again after the server's address changed"

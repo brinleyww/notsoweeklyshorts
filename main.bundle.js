@@ -57851,8 +57851,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             return e => {
                 if (null != client.__tmGate)
                     return void client.__tmGate.push(( () => handle(e)));
-                const tm = window.__nswsTM;
-                if (null != tm && !tm.ready() && e.data instanceof ArrayBuffer && new Uint8Array(e.data)[0] == Jt.NewSession && C.get(client, Ll, "f")?.buffer.startsWith("PolyTrackBE")) {
+                const tm = window.__nswsTM
+                  , code = C.get(client, Ll, "f")?.buffer;
+                if (null != tm && !tm.ready() && e.data instanceof ArrayBuffer && new Uint8Array(e.data)[0] == Jt.NewSession && code?.startsWith("PolyTrackBE")) {
                     const queue = client.__tmGate = [ () => handle(e)]
                       , run = () => {
                         client.__tmGate = null;
@@ -57860,7 +57861,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             f()
                     }
                     ;
-                    return void tm.ensure().then(run, run)
+                    return void tm.ensure(code).then(run, run)
                 }
                 handle(e)
             }
@@ -60760,7 +60761,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
             return bePhysicsMap
         }
-          , currentBEPhysics = t => window.__nswsBEBoard?.(t) ? window.__nswsTM?.ready?.() ? window.__nswsTM.physics : window.__nswsBEPhysicsNow ?? null : null
+          , currentBEPhysics = t => window.__nswsBEBoard?.(t) ? window.__nswsTM?.loaded?.() || window.__nswsTM?.ready?.() ? window.__nswsTM.physics : window.__nswsBEPhysicsNow ?? null : null
           , markBEPhysics = t => {
             const p = currentBEPhysics(t)
               , v = bePhysicsOf();
@@ -61150,8 +61151,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             masks: ["7b563c818dee24e8", "cfd277d5d7ed5f9d", "1468f2c00c698c69", "c79ffeec7b777e24"],
             file: "tracks/community/week12.track",
             // Better Editor tracks. They race on this Better Editor commit's physics, whichever version is live.
-            // bin: this commit's models/tm_blocks.bin is byte-identical to the live one, so its workers can take the page's
-            // partial copy. Drop it if Better Editor's blocks change.
+            // bin: not needed; __nswsTM.blocksFor checks whether this commit's block file is the live one.
             be: { physics: 25, commit: "d218938fb2d293e95c90200ca1e6aa11cb93b38d", bin: !0 },
             tracks: [{ id: "0a2bf0951b1b6a9beb7b1036d830d18a185ccdd991b771c8b023ae4410894880", name: "1 - Summer 1 Retextured", short: "S1Re", author: "Kodub", env: "Summer", thumb: "tracks/community/thumbnails/week12_1.png" }, { id: "8fa80b47833c3d28cfd32682071bc12abc2430a7faacf66324ced57a827e32e8", name: "2 - Technical stadium", short: "TStad", author: "Schemzboi", env: "Summer", thumb: "tracks/community/thumbnails/week12_2.png" }, { id: "75daa5f5afea15106549e1752dec82ca1b64343958094fb0753a00f365fd7d9e", name: "3 - Secret Tunnel", short: "Tunl", author: "🐭Simo_900 (1nd)😫", env: "Summer", thumb: "tracks/community/thumbnails/week12_3.png" }, { id: "69c659490aca789231d6ebff499fa9735c2c4558815cd5be1d73b4d1ae15779e", name: "4 - Icy Precision", short: "Icy", author: "person", env: "Winter", thumb: "tracks/community/thumbnails/week12_4.png" }, { id: "03b6cf96283eb894e12dc65140c390fd30d181718c9c06c585b7986a6437fe69", name: "5 - MEGA EASY OBBY ROBLOX", short: "Obby", author: "Herny", env: "Summer", thumb: "tracks/community/thumbnails/week12_5.png" }]
         },
@@ -65832,32 +65832,37 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         window.fetch === mine && (window.fetch = real)
                     }
                 };
-                // A week track loads only its own parts' bytes of the block file (a track uses a few MB of its ~80), by Range
-                // request, and Cache Storage keeps each part's bytes. False when the whole file should load instead: a Better
-                // Editor without useBlocks, the whole file cached already, or a server that ignores Range (the Worker mirror).
+                // A track loads only its own parts' bytes of the block file (a track uses a few MB of its ~85): from the whole
+                // file when the menus' background download has it, else by Range request, and Cache Storage keeps each
+                // part's bytes. False when the whole file should load instead: a Better Editor without useBlocks, or a server
+                // that ignores Range (the Worker mirror).
                 let partBuf = null
                   , pruned = !1
                   , packed = null;
                 const packs = [];
-                // While the page holds only some parts, the workers get those parts' bytes back to back, with where each
-                // run of them goes: the file as a blob was its whole 80 MB, nearly all zeros, copied again in every worker.
+                const joined = (rs, gap) => {
+                    const runs = [];
+                    for (const [a, e] of [...rs].sort(( (x, y) => x[0] - y[0]))) {
+                        const last = runs[runs.length - 1];
+                        last && a <= last[1] + gap ? last[1] = Math.max(last[1], e) : runs.push([a, e])
+                    }
+                    return runs
+                };
+                // While a copy holds only some parts, the workers get those parts' bytes back to back, with where each run
+                // of them goes: the file as a blob was its whole 85 MB, nearly all zeros, copied again in every worker.
+                const packOf = (buf, parts, rangesOf, last, list) => {
+                    const key = parts.join();
+                    if (last?.key === key)
+                        return last;
+                    const runs = joined(parts.flatMap(rangesOf), 0)
+                      , url = URL.createObjectURL(new Blob(runs.map((([a, e]) => new Uint8Array(buf,a,e - a)))));
+                    // The one before stays: a worker may not have read it yet.
+                    list.push(url) > 2 && URL.revokeObjectURL(list.shift());
+                    return { key, message: { url, runs, parts: [...parts], bytes: buf.byteLength } }
+                };
                 const packBlocks = () => {
                     const parts = partBuf && self.TM?.blocksParts?.();
-                    if (!parts)
-                        return null;
-                    const key = parts.join();
-                    if (packed?.key !== key) {
-                        const runs = [];
-                        for (const [a, e] of parts.flatMap((id => self.TM.rangesOf(id))).sort(( (x, y) => x[0] - y[0]))) {
-                            const last = runs[runs.length - 1];
-                            last && a <= last[1] ? last[1] = Math.max(last[1], e) : runs.push([a, e])
-                        }
-                        const url = URL.createObjectURL(new Blob(runs.map((([a, e]) => new Uint8Array(partBuf,a,e - a)))));
-                        // The one before stays: a worker may not have read it yet.
-                        packs.push(url) > 2 && URL.revokeObjectURL(packs.shift());
-                        packed = { key, message: { url, runs, parts: [...parts], bytes: partBuf.byteLength } }
-                    }
-                    return packed.message
+                    return parts ? (packed = packOf(partBuf, parts, self.TM.rangesOf, packed, packs)).message : null
                 };
                 const RANGE_GAP = 32768
                   , RANGE_JOBS = 8;
@@ -65890,40 +65895,34 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         clearTimeout(idle)
                     }
                 };
-                const partBlocks = async code => {
-                    const TM = self.TM
-                      , D = self.TM_DATA;
-                    if ("function" != typeof TM?.useBlocks || !D?.hash)
-                        return !1;
-                    const parsed = window.__nswsTrackHooks?.parse(code);
-                    if (!parsed?.trackData)
-                        return !1;
-                    const ids = new Set;
-                    parsed.trackData.forEachPart(( (x, y, z, id) => TM.isTM(id) && ids.add(id)));
-                    if (TM.hasBlocks([...ids]))
-                        return !0;
-                    const held = new Set(TM.blocksParts() ?? [])
-                      , key = location.origin + "/nsws-be-blocks/" + D.hash + "-" + D.binBytes;
+                const size = rs => rs.reduce(( (n, [a, e]) => n + e - a), 0);
+                // Writes the bytes of parts `ids` into `bytes` (a copy the size of the whole file): out of the whole file when
+                // Cache Storage has it (`whole`), else each part's own stored bytes, else by Range requests to `url`, which are
+                // then stored per part. plan(n): n more bytes to download; took(n): n of them arrived.
+                const fillParts = async ({ids, rangesOf, bytes, url, store, keyOf, whole, prune, plan, took, gap=RANGE_GAP}) => {
                     let cache = null;
                     if (self.caches)
                         try {
-                            cache = await caches.open("nsws-be-blocks");
-                            if (await cache.match(key))
-                                return !1
-                        } catch (e) {
-                            cache = null
-                        }
-                    const buf = partBuf ?? new ArrayBuffer(D.binBytes)
-                      , bytes = new Uint8Array(buf)
-                      , size = rs => rs.reduce(( (n, [a, e]) => n + e - a), 0)
-                      , want = [];
+                            cache = await caches.open(store)
+                        } catch (e) {}
+                    const file = whole && cache ? await cache.match(whole).then((r => r ? r.blob() : null)).catch(( () => null)) : null;
+                    if (file?.size === bytes.length) {
+                        const runs = joined(ids.flatMap(rangesOf), 262144);
+                        let next = 0;
+                        const job = async () => {
+                            for (; next < runs.length; ) {
+                                const [a, e] = runs[next++];
+                                bytes.set(new Uint8Array(await file.slice(a, e).arrayBuffer()), a)
+                            }
+                        };
+                        return void await Promise.all(Array.from({ length: Math.min(RANGE_JOBS, runs.length) }, job))
+                    }
+                    const want = [];
                     for (const id of ids) {
-                        if (held.has(id))
-                            continue;
-                        const rs = TM.rangesOf(id);
+                        const rs = rangesOf(id);
                         let hit = null;
                         try {
-                            hit = cache && await cache.match(key + "/" + id).then((r => r ? r.arrayBuffer() : null))
+                            hit = cache && await cache.match(keyOf(id)).then((r => r ? r.arrayBuffer() : null))
                         } catch (e) {}
                         if (hit?.byteLength === size(rs)) {
                             const b = new Uint8Array(hit);
@@ -65933,50 +65932,138 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         } else
                             want.push(id)
                     }
-                    if (want.length) {
-                        // The ranges of the parts still missing, sorted and joined where they touch or nearly do.
-                        const runs = [];
-                        for (const [a, e] of want.flatMap((id => TM.rangesOf(id))).sort(( (x, y) => x[0] - y[0]))) {
-                            const last = runs[runs.length - 1];
-                            last && a <= last[1] + RANGE_GAP ? last[1] = Math.max(last[1], e) : runs.push([a, e])
+                    if (!want.length)
+                        return;
+                    // The ranges of the parts still missing, sorted and joined where they touch or nearly do.
+                    const runs = joined(want.flatMap(rangesOf), gap);
+                    plan(size(runs));
+                    let next = 1;
+                    const job = async () => {
+                        for (; next < runs.length; ) {
+                            const [a, e] = runs[next++];
+                            bytes.set(await rangeOf(url, a, e, took), a)
                         }
-                        const total = size(runs)
-                          , url = (self.TM_BASE || "") + "models/tm_blocks.bin";
-                        let got = 0
-                          , next = 0;
-                        blocksBar.progress(0, total);
-                        const job = async () => {
-                            for (; next < runs.length; ) {
-                                const [a, e] = runs[next++];
-                                bytes.set(await rangeOf(url, a, e, (n => blocksBar.progress(got += n, total))), a)
-                            }
-                        };
-                        // The first range goes alone: a server that ignores Range sends the whole file, and that should
-                        // happen once, not once per parallel request.
-                        next = 1,
-                        bytes.set(await rangeOf(url, runs[0][0], runs[0][1], (n => blocksBar.progress(got += n, total))), runs[0][0]);
-                        await Promise.all(Array.from({ length: Math.min(RANGE_JOBS, runs.length - 1) }, job));
-                        cache && (async () => {
-                            for (const id of want) {
-                                const rs = TM.rangesOf(id)
-                                  , out = new Uint8Array(size(rs));
-                                let o = 0;
-                                for (const [a, e] of rs)
-                                    out.set(bytes.subarray(a, e), o),
-                                    o += e - a;
-                                await cache.put(key + "/" + id, new Response(out))
-                            }
-                            if (!pruned) {
-                                pruned = !0;
-                                for (const k of await cache.keys())
-                                    k.url.startsWith(key) || await cache.delete(k)
-                            }
+                    };
+                    // The first range goes alone: a server that ignores Range sends the whole file, and that should
+                    // happen once, not once per parallel request.
+                    bytes.set(await rangeOf(url, runs[0][0], runs[0][1], took), runs[0][0]);
+                    await Promise.all(Array.from({ length: Math.min(RANGE_JOBS, runs.length - 1) }, job));
+                    cache && (async () => {
+                        for (const id of want) {
+                            const rs = rangesOf(id)
+                              , out = new Uint8Array(size(rs));
+                            let o = 0;
+                            for (const [a, e] of rs)
+                                out.set(bytes.subarray(a, e), o),
+                                o += e - a;
+                            await cache.put(keyOf(id), new Response(out))
                         }
-                        )().catch((e => console.warn(e)))
+                        if (prune)
+                            for (const k of await cache.keys())
+                                prune(k.url) || await cache.delete(k)
                     }
+                    )().catch((e => console.warn(e)))
+                };
+                // The Better Editor parts a track code uses, and its track id.
+                const partsOf = code => {
+                    const parsed = window.__nswsTrackHooks?.parse(code);
+                    if (!parsed?.trackData)
+                        return null;
+                    const ids = new Set;
+                    parsed.trackData.forEachPart(( (x, y, z, id) => self.TM.isTM(id) && ids.add(id)));
+                    let trackId = null;
+                    try {
+                        trackId = parsed.trackData.getId()
+                    } catch (e) {}
+                    return { ids: [...ids], trackId }
+                };
+                const partBlocks = async (ids, plan, took) => {
+                    const TM = self.TM
+                      , D = self.TM_DATA;
+                    if ("function" != typeof TM?.useBlocks || !D?.hash)
+                        return !1;
+                    if (TM.hasBlocks(ids))
+                        return !0;
+                    const held = new Set(TM.blocksParts() ?? [])
+                      , key = location.origin + "/nsws-be-blocks/" + D.hash + "-" + D.binBytes
+                      , buf = partBuf ?? new ArrayBuffer(D.binBytes);
+                    await fillParts({
+                        ids: ids.filter((id => !held.has(id))),
+                        rangesOf: TM.rangesOf,
+                        bytes: new Uint8Array(buf),
+                        url: (self.TM_BASE || "") + "models/tm_blocks.bin",
+                        store: "nsws-be-blocks",
+                        keyOf: id => key + "/" + id,
+                        whole: key,
+                        prune: pruned ? null : (pruned = !0,
+                        k => k.startsWith(key)),
+                        plan,
+                        took
+                    });
                     partBuf = buf;
-                    TM.useBlocks(buf, [...held, ...ids]);
+                    TM.useBlocks(buf, [...new Set([...held, ...ids])]);
                     return !0
+                };
+                // A pinned week (__nswsWeekBE) races on an older Better Editor commit once the live one has other physics, and
+                // its workers load that commit's files (simsFor). When that commit's block file isn't the live one, the page
+                // gets the track's parts of it too, from GitHub (the NSWS Worker's copy doesn't do Range), and hands them to
+                // those workers. Without them each of those workers downloads that whole file.
+                const BE_RAW = "https://raw.githubusercontent.com/brinleyww/Better-Editor-PT/"
+                  , pins = new Map
+                  , meshRanges = p => p ? [...p.m, p.ph, p.bw, p.mg].filter(Boolean).flatMap((m => [[m[1], m[1] + 4 * m[2]], [m[3], m[3] + 2 * m[4]]])) : [];
+                let pinsPruned = !1;
+                const pinCommits = () => {
+                    const all = new Set;
+                    for (const w of window.__nswsWeeks || [])
+                        for (const p of w.parts || [w])
+                            for (const x of [w, p, ...p.tracks || []])
+                                x?.be?.commit && all.add(x.be.commit);
+                    return all
+                };
+                const pinnedBlocks = async (be, ids, plan, took) => {
+                    let pin = pins.get(be.base);
+                    pin || pins.set(be.base, pin = { cat: null, same: !1, buf: null, held: new Set, rangesOf: null, packed: null, packs: [] });
+                    // That commit's tm_parts.js is the one its workers load, so it comes from the browser's cache then.
+                    pin.cat ??= fetch(be.base + "tm_parts.js", { signal: AbortSignal.timeout?.(2 * STALL_MS) }).then((r => {
+                        if (!r.ok)
+                            throw new Error("tm_parts.js of " + be.commit + ": " + r.status);
+                        return r.text()
+                    })).then((text => {
+                        const j = JSON.parse(text.slice(text.indexOf("{", text.indexOf("TM_DATA")), text.lastIndexOf("}") + 1));
+                        return { hash: j.hash, bytes: j.binBytes, byId: new Map(j.parts.map((p => [p.i, p]))) }
+                    })).catch((e => {
+                        throw pin.cat = null, e
+                    }));
+                    const cat = await pin.cat;
+                    // The same file as the live one: the page's own copy does for them.
+                    if (pin.same = cat.hash === self.TM_DATA?.hash && cat.bytes === self.TM_DATA.binBytes)
+                        return;
+                    const want = ids.filter((id => cat.byId.has(id) && !pin.held.has(id)));
+                    if (!want.length)
+                        return;
+                    pin.buf ??= new ArrayBuffer(cat.bytes);
+                    pin.rangesOf ??= id => meshRanges(cat.byId.get(id));
+                    await fillParts({
+                        ids: want,
+                        rangesOf: pin.rangesOf,
+                        bytes: new Uint8Array(pin.buf),
+                        url: BE_RAW + be.commit + "/models/tm_blocks.bin",
+                        store: "nsws-be-pinned",
+                        keyOf: id => location.origin + "/nsws-be-pinned/" + be.commit + "/" + id,
+                        whole: null,
+                        prune: pinsPruned ? null : (pinsPruned = !0,
+                        k => pinCommits().has(/\/nsws-be-pinned\/([0-9a-f]{40})\//.exec(k)?.[1])),
+                        plan,
+                        took,
+                        // GitHub takes 1-3 s per request while an old commit's file isn't in its cache, so fewer, bigger ones.
+                        gap: 262144
+                    });
+                    for (const id of want)
+                        pin.held.add(id)
+                };
+                const pinPack = b => {
+                    const pin = pins.get(b);
+                    return pin?.buf && pin.held.size ? (pin.packed = packOf(pin.buf, [...pin.held], pin.rangesOf, pin.packed, pin.packs)).message : null
                 };
                 let registered = !1;
                 const register = () => {
@@ -66019,7 +66106,20 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     // The parts go into the game's table first: a track code is read with them, and a part's mesh is only
                     // built from the block file when it is first drawn.
                     register();
-                    const part = null != code && await partBlocks(code).catch((e => (console.warn(e), !1)));
+                    // parts(): the table is all that was asked for.
+                    if (void 0 === code)
+                        return;
+                    const meter = { got: 0, total: 0 }
+                      , plan = n => blocksBar.progress(meter.got, meter.total += n)
+                      , took = n => blocksBar.progress(meter.got += n, meter.total)
+                      , track = null != code ? partsOf(code) : null;
+                    let part = !1;
+                    if (track) {
+                        const be = track.trackId ? window.__nswsWeekBE?.(track.trackId) : null
+                          , pinned = be && be.physics !== physics ? pinnedBlocks(be, track.ids, plan, took).catch((e => console.warn(e))) : null;
+                        part = await partBlocks(track.ids, plan, took).catch((e => (console.warn(e), !1)));
+                        await pinned
+                    }
                     part || await cachedBlocks(() => self.TM.load());
                     // The physics workers read the page's copy of the block file (mod/nsws_tracks.js sends them its address,
                     // which lists the parts in it when it holds only some).
@@ -66037,16 +66137,39 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         base = mirror,
                         await from(base, code)
                     }
-                    ready = null == self.TM.blocksParts?.()
+                    void 0 !== code && (ready = "function" == typeof self.TM.hasBlocks ? self.TM.hasBlocks() : null == self.TM.blocksParts?.())
                 };
                 let full = null
-                  , parts = Promise.resolve();
+                  , parts = Promise.resolve()
+                  , table = null;
+                const listeners = new Set;
+                {
+                    const draw = blocksBar.progress;
+                    blocksBar.progress = (g, t) => {
+                        draw(g, t);
+                        for (const f of listeners)
+                            try {
+                                f(g, t)
+                            } catch (e) {}
+                    }
+                }
                 return {
                     get base() {
                         return base
                     },
                     blocksUrl: () => self.TM?.blocksUrl?.() ?? null,
                     blocksPack: packBlocks,
+                    // What a physics worker gets of the blocks: {pack} (some parts), {bin} (the whole file) or null (it downloads
+                    // them itself). tmBase: the worker's own Better Editor files (a pinned week), else the page's.
+                    blocksFor: tmBase => {
+                        if (tmBase && tmBase !== base && !pins.get(tmBase)?.same) {
+                            const pack = pinPack(tmBase);
+                            return pack ? { pack } : null
+                        }
+                        const pack = packBlocks()
+                          , bin = pack ? null : self.TM?.blocksUrl?.();
+                        return pack ? { pack } : bin ? { bin } : null
+                    },
                     get physics() {
                         return physics
                     },
@@ -66055,15 +66178,33 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     },
                     // ready: the whole block file is in, so any Better Editor track can be read, drawn and driven.
                     ready: () => ready,
-                    // ensure(code) for an official week track: only that track's parts (one load at a time, so they add up in
-                    // one buffer). ensure() loads everything.
-                    ensure: code => ready ? Promise.resolve() : full ?? ("string" == typeof code && code.trim().startsWith("PolyTrackBE") ? parts = parts.catch(( () => {}
-                    )).then(( () => ready ? void 0 : run(code.trim()))).finally(blocksBar.stop) : full = parts.catch(( () => {}
-                    )).then(( () => run(null))).finally(blocksBar.stop).catch((e => {
-                        throw full = null,
+                    // loaded: Better Editor's parts are in the game's table, so its codes can be read (not yet drawn or driven).
+                    loaded: () => registered,
+                    // parts(): only that table, for reading codes (names, ids, maps).
+                    parts: () => registered ? Promise.resolve() : table ??= parts.catch(( () => {}
+                    )).then(( () => run(void 0))).catch((e => {
+                        throw table = null,
                         e
                     }
-                    )))
+                    )),
+                    // ensure(code) for a track about to be drawn or driven: only that track's parts (one load at a time, so they
+                    // add up in one copy), and a pinned week's parts of its own commit's file. ensure() loads everything.
+                    ensure: code => {
+                        const c = "string" == typeof code && code.trim().startsWith("PolyTrackBE") ? code.trim() : null;
+                        if (null == c)
+                            return ready ? Promise.resolve() : full ??= parts.catch(( () => {}
+                            )).then(( () => run(null))).finally(blocksBar.stop).catch((e => {
+                                throw full = null,
+                                e
+                            }
+                            ));
+                        const after = full ?? parts;
+                        return parts = after.catch(( () => {}
+                        )).then(( () => run(c))).finally(blocksBar.stop)
+                    },
+                    // fn(got, total) while blocks download.
+                    onProgress: fn => (listeners.add(fn),
+                    () => listeners.delete(fn))
                 }
             }
             )();
