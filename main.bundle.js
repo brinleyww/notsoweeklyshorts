@@ -59184,7 +59184,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     C.get(this, vc, "m", Yc).call(this)
                 }
             };
-            for (const [img, label, open] of [["load", "Custom Tracks", () => window.__nswsTracks?.openLibrary()], ["editor", "Custom Tracks Editor", () => window.__nswsEditor?.open()]]) {
+            for (const [img, label, open] of [["load", "Custom Tracks", () => window.__nswsTracks?.openLibrary()], ["editor", "Custom Tracks Editor", () => window.__nswsEditor?.openPreferred ? window.__nswsEditor.openPreferred() : window.__nswsEditor?.open()]]) {
                 const btn = document.createElement("button");
                 btn.className = "button button-image nsws-mb-" + img;
                 btn.innerHTML = '<img src="images/' + img + '.svg">';
@@ -66608,7 +66608,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                                 P.pS(),
                                 Q.dispose(),
                                 Q = new gh(p,v,A,m,y,b,E,w,S,h,l,e,n,r,x,t,!1,null,_,C,W,j,K,q),
-                                P.PM()
+                                P.PM(),
+                                window.__nswsStockEditorLeft?.()
                             }
                             ),( (t, n, i) => {
                                 const a = Q = new ts(p,f,v,A,m,b,h,l,w,S,e,r,s,E,T,y,t,n,"custom",[],null,null,!1,( () => {
@@ -66627,7 +66628,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             }
                             ));
                             P.PM(),
-                            P.tU()
+                            P.tU(),
+                            window.__nswsStockEditorShown?.()
                         } catch (i) {
                             console.error("Failed to load editor state: ", i);
                             const a = b.get("Failed to load editor.") + "\n\n" + b.get("Check your internet connection and try again.");
@@ -66638,6 +66640,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     }
                 }
                 ))
+            }
+              // PolyTrack's own editor, for players who turn Better Editor off (mod/nsws_editor.js). Opened from the main menu.
+              , stockEditor = window.__nswsStockEditor = {
+                open: () => C()
             }
               // The physics builds the race's car ahead of the race: it parks a car for the track (the worker's __park),
               // and the race's own car only has to put it back. Resolves once the worker has built it.

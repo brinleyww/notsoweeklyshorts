@@ -62,6 +62,17 @@
 #nsws-editor .nse-seg>button{background:transparent;border:0;border-bottom:2px solid transparent;color:rgba(255,255,255,.6);font-family:inherit;font-size:16px;padding:5px 9px;cursor:pointer;}
 #nsws-editor .nse-seg>button:hover{color:#fff;}
 #nsws-editor .nse-seg>button.on{color:#fff;border-bottom-color:#7272c2;}
+#nsws-editor .nse-auto{display:flex;align-items:center;gap:8px;margin:0;padding:4px 14px 4px 11px;border:2px solid #ffc94d;background:rgba(255,201,77,.16);color:#ffdc85;font-family:inherit;font-size:17px;white-space:nowrap;cursor:pointer;clip-path:polygon(7px 0,100% 0,calc(100% - 7px) 100%,0 100%);}
+#nsws-editor .nse-auto:hover{background:rgba(255,201,77,.3);color:#fff;}
+#nsws-editor .nse-auto>img{width:18px;height:18px;pointer-events:none;}
+#nsws-editor .nse-auto>i{width:11px;height:11px;border-radius:50%;background:#ffc94d;box-shadow:0 0 6px #ffc94d;animation:nseAutoOff 1.6s ease-in-out infinite;}
+#nsws-editor .nse-auto.on{border-color:#5fd97a;background:rgba(95,217,122,.2);color:#c4ffd0;}
+#nsws-editor .nse-auto.on:hover{background:rgba(95,217,122,.34);color:#fff;}
+#nsws-editor .nse-auto.on>i{background:#5fd97a;box-shadow:0 0 7px #5fd97a;animation:none;}
+#nsws-editor .nse-auto.saved{background:rgba(95,217,122,.55);color:#fff;transition:none;}
+#nsws-editor .nse-auto:not(.saved){transition:background .9s;}
+@keyframes nseAutoOff{50%{opacity:.35;}}
+#nsws-editor .nse-beoff{padding:5px 11px;font-size:15px;}
 #nsws-editor .nse-info{flex-shrink:0;display:flex;flex-wrap:wrap;gap:2px 16px;padding:0 12px 6px;background:#212b58;border-bottom:1px solid rgba(255,255,255,.15);font-size:14px;line-height:1.35;}
 #nsws-editor .nse-help{flex:1 1 360px;color:rgba(255,255,255,.55);font-style:italic;}
 #nsws-editor .nse-note{flex:0 1 auto;color:rgba(255,255,255,.8);}
@@ -80,6 +91,7 @@
 #nsws-editor .nse-cup .ttl>span{font-size:13px;color:rgba(255,255,255,.55);white-space:nowrap;}
 #nsws-editor .nse-cup .clock{min-width:84px;padding:1px 14px;font-size:26px;text-align:center;font-variant-numeric:tabular-nums;background:#192042;clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%);}
 #nsws-editor .nse-cup .clock.warn{color:#ff9a9a;}
+#nsws-editor .nse-cup .clock.final{color:#fff;background:#b8262f;}
 #nsws-editor .nse-cup .row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;padding:4px 10px 5px 12px;background:#28346a;font-size:15px;}
 #nsws-editor .nse-cup .row .button{padding:3px 10px;font-size:15px;}
 #nsws-editor .nse-cup .st{flex:1 1 240px;color:rgba(255,255,255,.75);}
@@ -122,6 +134,21 @@
 #nsws-editor .nse-load.busy .nse-lbar>div{width:35%;transition:none;animation:nseLoad 1.1s linear infinite;}
 @keyframes nseLoad{from{transform:translateX(-100%);}to{transform:translateX(320%);}}
 #nsws-editor .nse-load p{margin:0;font-size:16px;font-style:italic;color:rgba(255,255,255,.65);}
+#nsws-editor .nse-final{position:absolute;inset:0;z-index:2;pointer-events:none;display:flex;flex-direction:column;align-items:center;padding-top:8vh;}
+#nsws-editor .nse-final.hidden{display:none;}
+#nsws-editor .nse-final::before{content:"";position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 0 8px rgba(230,40,50,.95),inset 0 0 130px rgba(230,40,50,.55);}
+#nsws-editor .nse-final.alert::before{animation:nseEdge 1s ease-out infinite;}
+@keyframes nseEdge{from{opacity:1;}to{opacity:.3;}}
+#nsws-editor .nse-final b{position:relative;font-weight:normal;font-size:120px;line-height:1;color:#fff;text-shadow:0 0 22px rgba(230,40,50,.9),0 5px 0 #8a1820;font-variant-numeric:tabular-nums;}
+#nsws-editor .nse-final.end b{color:#ffb0b0;}
+#nsws-editor .nse-final b.beat{animation:nseBeat .6s ease-out;}
+@keyframes nseBeat{from{transform:scale(1.4);}to{transform:scale(1);}}
+#nsws-editor .nse-final span{position:relative;margin-top:8px;padding:3px 18px;font-size:24px;background:rgba(184,38,47,.92);clip-path:polygon(8px 0,100% 0,calc(100% - 8px) 100%,0 100%);}
+@media (max-height:500px){
+#nsws-editor .nse-final{padding-top:2vh;}
+#nsws-editor .nse-final b{font-size:64px;}
+#nsws-editor .nse-final span{font-size:16px;}
+}
 #nsws-editor .nse-wait{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:16px;background:rgba(25,32,66,.88);text-align:center;}
 #nsws-editor .nse-wait.hidden{display:none;}
 #nsws-editor .nse-wait h2{margin:0;font-size:32px;font-weight:normal;font-style:italic;}
@@ -327,7 +354,8 @@
         if (!ui) return;
         const on = autosaveOn();
         ui.autoBtn.classList.toggle("on", on);
-        ui.autoBtn.textContent = on ? "Autosave: On" : "Autosave: Off";
+        ui.autoText.textContent = on ? "Autosave: On" : "Autosave: Off";
+        ui.autoBtn.title = on ? "Your track is saved every 30 seconds and when you go Back. Click to turn it off." : "Your track is only saved when you press Save. Click to save it every 30 seconds and when you go Back.";
         clearInterval(autosaveTimer);
         autosaveTimer = on ? setInterval(() => autosave(), AUTOSAVE_EVERY_MS) : null;
     }
@@ -341,6 +369,10 @@
             return;
         }
         if (reply?.saved) {
+            if (ui) {
+                ui.autoBtn.classList.add("saved");
+                setTimeout(() => ui.autoBtn.classList.remove("saved"), 700);
+            }
             if (host && !host.classList.contains("hidden")) note("Autosaved \"" + reply.name + "\" at " + new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + ".");
         } else if (reply?.reason === "unnamed" && !unnamedTold && host && !host.classList.contains("hidden")) {
             unnamedTold = true;
@@ -349,6 +381,66 @@
             note("Autosave couldn't save the track. The editor's storage may be full.", "bad");
         }
     }
+
+    // Better Editor turned off: the main menu's editor button opens PolyTrack's own editor (main.bundle.js
+    // __nswsStockEditor) until its "Turn on Better Editor" button is pressed. Build Off and opening a track always use Better Editor.
+    const STOCK_KEY = "nswsEditorStock";
+    const stockOn = () => {
+        try {
+            return localStorage.getItem(STOCK_KEY) === "1";
+        } catch {
+            return false;
+        }
+    };
+    let beAfterStock = false;
+
+    function turnOffBE() {
+        const stock = window.__nswsStockEditor;
+        if (!stock || !document.querySelector("#ui .menu-ui")) return note("PolyTrack's own editor opens from the main menu. Go Back and press the editor button there.", "bad");
+        try {
+            localStorage.setItem(STOCK_KEY, "1");
+        } catch {}
+        hide();
+        stock.open();
+    }
+
+    function openPreferred() {
+        if (stockOn() && window.__nswsStockEditor && !cupBar) window.__nswsStockEditor.open();
+        else open();
+    }
+
+    window.__nswsStockEditorShown = () => {
+        beAfterStock = false;
+        const root = document.querySelector("#ui .editor-ui");
+        if (!root || root.querySelector(".nsws-be-on")) return;
+        if (!document.getElementById("nsws-be-on-css")) {
+            const css = el("style");
+            css.id = "nsws-be-on-css";
+            css.textContent =
+                ".editor-ui>.nsws-be-on{position:absolute;top:calc(29px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));z-index:3;margin:0;padding:4px 14px;font-size:21px;line-height:26px;white-space:nowrap;box-shadow:inset 0 -3px 0 #7272c2;}" +
+                ".editor-ui>.nsws-be-on>img{width:22px;height:22px;margin-right:7px;vertical-align:-4px;pointer-events:none;}";
+            document.head.appendChild(css);
+        }
+        const b = el("button", "button nsws-be-on");
+        b.append(Object.assign(el("img"), { src: "images/editor.svg", alt: "" }), "Turn on Better Editor");
+        b.title = "Back to Better Editor, with all its blocks. This editor asks first if your track isn't saved.";
+        b.addEventListener("click", () => {
+            window.__nswsUIClick?.();
+            try {
+                localStorage.removeItem(STOCK_KEY);
+            } catch {}
+            beAfterStock = true;
+            const exit = root.querySelector(".top > .button-bar > button");
+            if (exit) exit.click();
+            else beAfterStock = false;
+        });
+        root.appendChild(b);
+    };
+    window.__nswsStockEditorLeft = () => {
+        if (!beAfterStock) return;
+        beAfterStock = false;
+        open();
+    };
 
     function note(text, kind) {
         if (!ui) return;
@@ -495,16 +587,20 @@
             seg.appendChild(b);
         }
         const send = button("Submit to Weekly Shorts", () => openSubmit(), "images/share.svg");
-        const auto = el("div", "nse-seg");
-        const autoBtn = el("button", null, "Autosave");
+        const auto = el("div");
+        const autoBtn = el("button", "nse-auto");
         autoBtn.type = "button";
-        autoBtn.title = "Saves the open track in the editor every 30 seconds and when you go Back";
+        const autoText = el("span", null, "Autosave");
+        autoBtn.append(el("i"), Object.assign(el("img"), { src: "images/save.svg", alt: "" }), autoText);
         autoBtn.addEventListener("click", () => {
             window.__nswsUIClick?.();
             setAutosave(!autosaveOn());
         });
         auto.appendChild(autoBtn);
-        bar.append(back, seg, auto, el("div", "gap"), send);
+        const beOff = button("Turn off Better Editor", () => turnOffBE(), "images/editor.svg");
+        beOff.classList.add("nse-beoff");
+        beOff.title = "Use PolyTrack's own editor instead. It has only the stock blocks; Better Editor stays one click away.";
+        bar.append(back, seg, auto, el("div", "gap"), send, beOff);
         // A click up here takes the keyboard from the editor below; its shortcuts get it back unless a dialog opened.
         bar.addEventListener("click", () => setTimeout(focusFrame, 0));
 
@@ -586,6 +682,12 @@
         const loaderTitle = el("h2", null, "Better Editor");
         loader.append(loaderTitle, loaderBar, loaderText);
         frameBox.appendChild(loader);
+        // A Build Off's last seconds, big over the editor.
+        const final = el("div", "nse-final hidden");
+        const finalNum = el("b");
+        const finalText = el("span");
+        final.append(finalNum, finalText);
+        frameBox.appendChild(final);
         // A Build Off's clock waits until everyone's editor has loaded; this covers the editor until then.
         const wait = el("div", "nse-wait hidden");
         const waitText = el("p");
@@ -594,7 +696,7 @@
         frameBox.appendChild(wait);
         host.append(bar, cup, info, fallback, frameBox);
         document.body.appendChild(host);
-        ui = { host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop };
+        ui = { host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
         renderCup();
         renderPicker();
         renderMode();
@@ -1862,7 +1964,7 @@
         clearInterval(cupTimer);
         cupTimer = null;
         renderWait();
-        if (!c) return;
+        if (!c) return void ui.final.classList.add("hidden");
         ui.cupTitle.textContent = c.title;
         ui.cupTitle.title = c.title;
         ui.cupPhase.textContent = c.phase || "Build Off";
@@ -1909,9 +2011,27 @@
             const s = Math.ceil(left / 1000);
             ui.cupClock.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
             ui.cupClock.classList.toggle("warn", left < 60000);
+            ui.cupClock.classList.toggle("final", !c.closed && left > 0 && left <= 10000);
+            renderFinal(c, left, s);
         };
         tick();
         cupTimer = setInterval(tick, 250);
+    }
+
+    // From 10 s left, or 15 s while the track still has no finish, for a builder working on their own track.
+    function renderFinal(c, left, secs) {
+        const show = !c.closed && !c.waiting && !c.watching && c.canSend !== false && left > 0 && (left <= 10000 || (!!cupAlert && left <= 15000));
+        ui.final.classList.toggle("hidden", !show);
+        if (!show) return void (ui.finalNum.dataset.s = "");
+        ui.final.classList.toggle("alert", !!cupAlert);
+        ui.final.classList.toggle("end", secs <= 3);
+        ui.finalText.textContent = cupAlert ? "Place a finish!" : "Time is almost up";
+        if (ui.finalNum.dataset.s === String(secs)) return;
+        ui.finalNum.dataset.s = String(secs);
+        ui.finalNum.textContent = String(secs);
+        ui.finalNum.classList.remove("beat");
+        void ui.finalNum.offsetWidth;
+        ui.finalNum.classList.add("beat");
     }
 
     // Over the editor once it has loaded, while the cup waits for the others' (the loading screen shows before that).
@@ -1985,6 +2105,7 @@
 
     window.__nswsEditor = {
         open,
+        openPreferred,
         unsaved,
         // Removed first, an editor with unsaved work can't hold the reload behind a "Leave site?" of its own.
         discard: unloadFrame,

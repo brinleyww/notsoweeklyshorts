@@ -1,5 +1,14 @@
 [
     {
+        "version": "v14.29",
+        "changes": [
+            "The editor autosave button is easier to see: amber when off, green when on",
+            "New Turn off Better Editor button in the editor switches to PolyTrack's own editor, which gets a button to turn it back on",
+            "Build Off: in the last 10 seconds only finishes can be placed, from a Finish blocks bar, with a big countdown on screen",
+            "Build Off: pressing Send puts you on watching the next player who is still building"
+        ]
+    },
+    {
         "version": "v14.28",
         "changes": [
             "Better Editor tracks load faster: weekly and custom tracks only download the blocks they use",

@@ -1654,7 +1654,8 @@
             return false;
         }
         closeAll();
-        editor.open(track || null);
+        if (!track && editor.openPreferred) editor.openPreferred();
+        else editor.open(track || null);
         return true;
     }
 

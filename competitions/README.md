@@ -207,11 +207,19 @@ hold it at `leaderPoints(s) + 1`.
   (`playlist`), a rounds cup lasting exactly tracks x rounds per track; with nothing built it goes back to the lobby.
   `state.built` marks a cup whose tracks are built: Race again races them again, Race again on new tracks builds anew.
   Outside the build phase only the organizer adds tracks. The organizer has **+2 min** and **End building now**.
+- **Finish guard** (Build Off, `#guardTick` in build.ts, BE `nsws_cup.js`): from 15 s left a builder whose own track has
+  no finish is told to place one. From 10 s (`LOCK_MS`) the editor only places finishes: everything but rotate, height
+  and a **Finish blocks** side bar is hidden, with every finish of every kit and the finish of the kit the track uses
+  most picked. The last 10 s (15 s without a finish) also show big over the editor. A track still without a finish at
+  time up gets one before it is sent: a finish on the road's last open end, or finish boxes (side by side across a wide
+  road) over the last tile of a road that runs into something.
 - **Watching builders** (Build Off): anyone not building, a racer once the cup has their track, and the organizer
   (`mayWatch` in host.ts, `canWatch` in build.ts) get **Watch** beside every other builder in the Cup tab's build
   list, and can click a name in the editor's cup bar. The editor then shows that builder's track as it is now, their
   camera (eased, ~1 s behind; moving your own camera stops following until **Follow their camera**) and the block in
-  their hand at the tile they point at; ◀ ▶ go to the next builder and **Back to my track** ends it. The watcher's
+  their hand at the tile they point at; ◀ ▶ go to the next builder and **Back to my track** ends it. Pressing Send
+  (not the send at time up) watches the first builder in the cup's order who hasn't sent a track, once the cup has
+  yours (`#autoWatch`). The watcher's
   own track and undo history wait untouched in Better Editor (`nsws_watch.js`, bridge 8): each new copy only changes
   the parts that differ (no reload, no unsaved mark), anything the watcher edits meanwhile is undone on the next sync,
   and the bridge answers `current` and autosave with the watcher's own track the whole time, so time up, Send and the

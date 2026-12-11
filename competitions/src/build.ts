@@ -13,6 +13,8 @@ import { isTouch } from './ui/touch.ts';
 // A watched builder's track goes out at most this often (only when it changed), its camera twice a second.
 const SNAP_MS = 2000;
 const TICK_MS = 500;
+// The last part of building, when a track with no finish can only get one.
+const LOCK_MS = 10_000;
 
 interface EditorTrack {
   name: string;
@@ -105,10 +107,13 @@ export class BuildDesk {
   // The empty track the editor started the build with: sending it unchanged means nothing was built.
   #blank = '';
   #blankWatch = 0;
-  // The finish guard: a warning in the last 15 s with no finish, then only a finish can be placed in the last 3 s.
+  // The finish guard: a warning in the last 15 s with no finish, then only a finish can be placed in the last 10 s (the
+  // editor's side bar holds only finish blocks then).
   #guardTimer = 0;
   #guardBusy = false;
   #locked = false;
+  // A send made with the button: once the cup has it, this page watches the first builder still building.
+  #watchNext = false;
 
   // The builder this page watches (their uid), the copy of their track on screen, and the latest copies received.
   watching: number | null = null;
@@ -230,6 +235,7 @@ export class BuildDesk {
       this.#key = key;
       this.#sent = '';
       this.#blank = '';
+      this.#watchNext = false;
       this.open(true);
       this.#watchBlank(key);
       this.#startGuard();
@@ -362,6 +368,21 @@ export class BuildDesk {
     }
   }
 
+  // After a send with the button: once the cup has the track, watch the first builder (in the cup's order) still building.
+  #autoWatch() {
+    if (!this.#watchNext) return;
+    const s = this.app.state;
+    if (!s || s.phase !== 'build' || !s.build || s.build.closing) return void (this.#watchNext = false);
+    if (!this.mine() || !this.canWatch()) return;
+    this.#watchNext = false;
+    if (this.watching != null) return;
+    const sent = new Set((s.custom ?? []).map((t) => t.by));
+    const next = this.builders().find((p) => p.u !== this.app.me && !sent.has(p.u));
+    if (!next) return;
+    this.watch(next.u);
+    this.#say(`Sent! Now watching ${next.name} build. Press Back to my track to keep working on yours.`, 'good');
+  }
+
   #tick() {
     const s = this.app.state,
       ed = this.editor;
@@ -370,6 +391,7 @@ export class BuildDesk {
       this.#reportLoaded();
       if (s.build?.wait || this.#barKey.startsWith('w')) this.#pushBar();
     }
+    this.#autoWatch();
     if (this.watching != null) {
       const target = s ? player(s, this.watching) : undefined;
       if (!this.canWatch() || !target || target.away) void this.stopWatching();
@@ -579,6 +601,7 @@ export class BuildDesk {
         return;
       }
       this.#sent = t.code;
+      if (!auto) this.#watchNext = true;
       if (!app.org) this.#say('Sending your track…', 'info');
     } finally {
       this.#busy = false;
@@ -652,7 +675,7 @@ export class BuildDesk {
       const open = !!ed.isOpen?.();
       // The editor lets go by itself when it is put away.
       if (!open) this.#locked = false;
-      else if (now <= 3000 && !this.#locked) this.#locked = !!(await ed.guard('lock', { ms: now + 1500 }))?.locked;
+      else if (now <= LOCK_MS && !this.#locked) this.#locked = !!(await ed.guard('lock', { ms: now + 1500 }))?.locked;
       if (this.#left() == null) return this.#guardOff();
       const secs = Math.max(1, Math.ceil(now / 1000));
       ed.cupAlert?.(this.#locked ? `Place a finish! ${secs} s left. Only the finish can be placed now.` : `Place a finish! ${secs} s left.`);
