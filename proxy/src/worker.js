@@ -5,6 +5,7 @@ import { TrafficStats, readBeat, readAnnouncement, readVote, readLike, describeC
 import { AntiCheat, RunChecker, SNAPSHOT_KEY, REVERT_ID_BASE } from "./anticheat.js";
 import { macroReason, MACRO_REASONS, recordingProblem } from "./macro.js";
 import { inputFlags } from "./inputflags.js";
+import { readGuardReport, guardClient, tripKey, readTripCodes, withTrip, MAX_GUARD_BODY } from "./guard.js";
 import { ChatRoom } from "./chat.js";
 import { Accounts, nameKey } from "./accounts.js";
 import { HALLOWEEN } from "./halloween.js";
@@ -1326,6 +1327,74 @@ function withMacro(flags, macro) {
     return JSON.stringify(f);
 }
 
+// Tripwire reports from mod/nsws_guard.js (PROXY.md, "Tripwires"). Only the owner sees them; nobody is stopped.
+const GUARD_PER_IP_10_MIN = 30;
+const guardHits = new Map();
+// "file|hash" pairs a site is known to have served; the rest go to AntiCheat.checkFiles.
+const knownFiles = new Set();
+
+function guardFlood(ip) {
+    if (!ip) return false;
+    const now = Date.now();
+    if (guardHits.size > 5000) guardHits.clear();
+    const hit = guardHits.get(ip);
+    if (!hit || now - hit.at > 600_000) {
+        guardHits.set(ip, { at: now, n: 1 });
+        return false;
+    }
+    return ++hit.n > GUARD_PER_IP_10_MIN;
+}
+
+async function handleGuard(request, env, cfg, origin, text) {
+    const report = readGuardReport(text);
+    if (!report) return plain(400, "Bad request", origin);
+    const events = report.events;
+    // The page's own address isn't the site the browser says it is on: a copy run from disk, or a forged Origin.
+    const site = report.base && report.base.origin === origin ? report.base.href : null;
+    if (report.base && !site) {
+        const at = /^https?:$/.test(report.base.protocol) ? report.base.origin : report.base.protocol + "//";
+        events.push({ k: "host", d: "page at " + at + " reached the API as " + origin, tr: null, n: 1 });
+    }
+    const unknown = site && report.files ? report.files.filter(([f, h]) => !knownFiles.has(f + "|" + h)) : [];
+    // Only reports that reach AntiCheat count against an address (a school shares one).
+    if (!events.length && !unknown.length) return json({ ok: true }, origin);
+    if (guardFlood(request.headers.get("CF-Connecting-IP"))) return json({ error: "slow down" }, origin, 429);
+    if (await isOwner(report.token, cfg)) return json({ ok: true }, origin);
+    const anti = antiCheat(env);
+    if (!anti) return json({ ok: true }, origin);
+    if (doLimited()) return busy(origin);
+    if (unknown.length) {
+        const result = await anti.checkFiles(site, unknown);
+        if (knownFiles.size > 2000) knownFiles.clear();
+        for (const [f, h] of result.known) knownFiles.add(f + "|" + h);
+        for (const m of result.mismatched) {
+            events.push({ k: "files", d: m.file + ": " + m.hash + " (site serves " + m.served + ")", tr: null, n: 1, ref: m.file + "|" + m.hash });
+        }
+    }
+    if (!events.length) return json({ ok: true }, origin);
+    for (const e of events) e.dkey = await tripKey(e);
+    await anti.trip({ userId: await sha256Hex(report.token), nickname: report.nickname, client: guardClient(request, report.app), site: new URL(origin).host, events });
+    return json({ ok: true }, origin);
+}
+
+// An upload should come from an open tab of the site (TrafficStats.onSite). Null when it did or when that can't be told.
+const QUICK_SLACK_MS = 60_000;
+async function siteCheck(env, request, token, sessionId, frames, achieved) {
+    if (!env.TRAFFIC || doLimited()) return null;
+    try {
+        const account = (await sha256Hex("nsws-online:" + token)).slice(0, 32);
+        const sid = /^[0-9a-f]{32}$/.test(sessionId ?? "") ? sessionId : null;
+        const at = await env.TRAFFIC.get(env.TRAFFIC.idFromName("global")).onSite(account, sid, request.headers.get("CF-Connecting-IP"));
+        if (!at.on) return at.capped ? null : sid ? "nobeat" : "offsite";
+        // A queued run (nswsAchievedAt) was set before this tab opened.
+        if (achieved == null && Date.now() - at.start + QUICK_SLACK_MS < frames) return "quick";
+        return null;
+    } catch (err) {
+        noteDoError(err);
+        return null;
+    }
+}
+
 // Pages from before macros stopped locking players out still report here. Nothing is kept and nobody is locked.
 async function handleMacroReport(request, env, cfg, origin) {
     return json({ left: 0 }, origin);
@@ -1409,6 +1478,7 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         // A macro only flags the run for the owner (Suspicious runs); it still uploads.
         const pageMacro = url.searchParams.get("nswsMacro");
         const macro = { upload: await macroReason(recording), page: MACRO_REASONS.has(pageMacro) ? pageMacro : null };
+        const onSite = siteCheck(env, request, token, url.searchParams.get("nswsS"), frames, url.searchParams.get("nswsAchievedAt"));
         let state = "pending";
         if (prep.payload) {
             const result = await runChecker(env).check(prep.payload, recording, frames);
@@ -1425,7 +1495,8 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
                 { track: trackId, week: track.week, userId: hash, nickname, frames, keep: recording, carStyle, ...effort });
         }
         await anti.expect({ track: trackId, userId: hash, frames, state });
-        check = { recording, nickname, state, carStyle, effort, macro };
+        const trip = { page: readTripCodes(url.searchParams.get("nswsTrip")), site: await onSite };
+        check = { recording, nickname, state, carStyle, effort, macro, trip };
     }
 
     let before = await loadView(cfg, request, track, read).catch(() => null);
@@ -1455,8 +1526,8 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
             state: check.state, recording: check.state === "pending" ? check.recording : null,
             achieved: await achievedAt(env, url.searchParams.get("nswsAchievedAt")),
             keep: check.recording, carStyle: check.carStyle, ...check.effort, played: await played,
-            flags: withMacro(await inputFlags(check.recording, frames, check.effort).catch(() => null), check.macro),
-            macro: !!(check.macro.upload || check.macro.page),
+            flags: withTrip(withMacro(await inputFlags(check.recording, frames, check.effort).catch(() => null), check.macro), check.trip),
+            macro: !!(check.macro.upload || check.macro.page || check.trip.page || check.trip.site),
         });
         if (track.week === HALLOWEEN.week && trackId === HALLOWEEN.horsemanTrack && check.state === "valid"
             && HALLOWEEN.horsemanFrames != null && frames <= HALLOWEEN.horsemanFrames) {
@@ -1800,8 +1871,10 @@ async function handleTraffic(request, url, env, cfg, origin, ctx) {
     const stub = env.TRAFFIC.get(env.TRAFFIC.idFromName("global"));
     const syncing = url.pathname === TRAFFIC_PREFIX + "anticheat/tracks";
     const keeping = url.pathname === TRAFFIC_PREFIX + "wrs/keep";
-    const text = await readSmallBody(request, syncing || keeping ? MAX_TRACK_SYNC_BODY : MAX_TRAFFIC_BODY);
+    const guarding = url.pathname === TRAFFIC_PREFIX + "guard";
+    const text = await readSmallBody(request, syncing || keeping ? MAX_TRACK_SYNC_BODY : guarding ? MAX_GUARD_BODY : MAX_TRAFFIC_BODY);
     if (text == null) return plain(413, "Too large", origin);
+    if (guarding) return handleGuard(request, env, cfg, origin, text);
 
     if (url.pathname === TRAFFIC_PREFIX + "beat") {
         const beat = readBeat(text);
@@ -1923,6 +1996,10 @@ async function handleTraffic(request, url, env, cfg, origin, ctx) {
     if (url.pathname === TRAFFIC_PREFIX + "anticheat/unflag") {
         if (!Number.isSafeInteger(body.id)) return plain(400, "Bad request", origin);
         return json(await anti.unflag(body.id), origin);
+    }
+    if (url.pathname === TRAFFIC_PREFIX + "anticheat/trips/forget") {
+        if (!HEX64.test(body.userId ?? "")) return plain(400, "Bad request", origin);
+        return json(await anti.forgetTrips(body.userId), origin);
     }
     if (url.pathname === TRAFFIC_PREFIX + "anticheat/scanflags") return json(await anti.scanFlags(), origin);
     if (url.pathname === TRAFFIC_PREFIX + "anticheat/approve") {
@@ -3168,7 +3245,7 @@ export default {
                 }
             }
             // Owner endpoints check the owner's key themselves, so they work from anywhere.
-            if (!fromSite && ["beat", "poll", "like"].some((p) => url.pathname === TRAFFIC_PREFIX + p)) return forbidden();
+            if (!fromSite && ["beat", "poll", "like", "guard"].some((p) => url.pathname === TRAFFIC_PREFIX + p)) return forbidden();
             const origin = requestOrigin || "*";
             if (request.method === "OPTIONS") {
                 return new Response(null, { status: 204, headers: corsHeaders(origin) });

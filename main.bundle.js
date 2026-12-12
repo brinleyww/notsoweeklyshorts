@@ -46994,6 +46994,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             window.__nswsGrind?.newCar(s, __nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
             window.__nswsRecordsPanel?.newCar(__nswsTrackId, C.get(this, Xr, "f").name, C.get(this, jr, "f") && null == C.get(this, Sa, "f") && !__nswsPractice);
             window.__nswsPracticeMode?.newCar(s, C.get(this, Xr, "f"), C.get(this, Yr, "f"), __nswsPractice, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
+            window.__nswsGuard?.newCar(s, __nswsTrackId, __nswsPractice, C.get(this, jr, "f") && null == C.get(this, Sa, "f"));
             // Bolts pay for this car's race clock (mod/nsws_crates.js); test drives have records off and earn nothing.
             window.__nswsCrates?.newCar(s, C.get(this, jr, "f"));
             window.__nswsNR?.newCar(s, C.get(this, ea, "f")?.element);
@@ -63814,7 +63815,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         else {
                             window.__nswsTraffic?.event("uploads", r);
                             const __nswsWeek = window.__nswsTrackWeek(r)
-                              , o = window.__nswsApiBase + "" + C.get(this, ku, "f") + "leaderboard" + (null == __nswsWeek ? "" : "?nswsWeek=" + __nswsWeek + (window.__nswsUploadQueue?.achievedTag?.(r, s.numberOfFrames) ?? "") + (window.__nswsTraffic?.driveTag?.(r) ?? "") + (window.__nswsMacro?.tag?.() ?? ""));
+                              , o = window.__nswsApiBase + "" + C.get(this, ku, "f") + "leaderboard" + (null == __nswsWeek ? "" : "?nswsWeek=" + __nswsWeek + (window.__nswsUploadQueue?.achievedTag?.(r, s.numberOfFrames) ?? "") + (window.__nswsTraffic?.driveTag?.(r) ?? "") + (window.__nswsMacro?.tag?.() ?? "") + (window.__nswsGuard?.tag?.(r, s.numberOfFrames) ?? ""));
                             let d = "version=0.6.2&userToken=" + encodeURIComponent(e) + "&nickname=" + encodeURIComponent(t) + (null == n ? "" : "&countryCode=" + encodeURIComponent(n)) + "&carStyle=" + i.serialize() + "&trackId=" + r + "&frames=" + s.numberOfFrames.toString() + "&recording=" + h;
                             null != a && (d += "&onlyVerified=false");
                             const u = new XMLHttpRequest;

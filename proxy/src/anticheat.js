@@ -11,6 +11,7 @@ import initData from "./sim/init.bin";
 import { Simulator, readInit } from "./sim/run-check.js";
 import { recordingProblem } from "./macro.js";
 import { inputFlags } from "./inputflags.js";
+import { fileHash } from "./guard.js";
 
 const CHECK_BATCH = 8;
 // 5 Kodub reads at once. Kodub refuses more than about 10 ids in one read.
@@ -31,6 +32,11 @@ export const REVERT_ID_BASE = 2 ** 48;
 const HELD_RUN_BASE = 1e12;
 const RECORDINGS_PER_PLAYER = 50;
 const REJECT_RECORDINGS = 60;
+const TRIP_ROWS_PER_PLAYER = 60;
+const TRIP_LIST = 300;
+// A run's flags name the tripwires its player set off this recently.
+const TRIP_RECENT_MS = 7 * 86_400_000;
+const SERVED_TTL_MS = 60_000;
 
 function hex(buffer) {
     return Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, "0")).join("");
@@ -151,6 +157,14 @@ export class AntiCheat extends DurableObject {
         const fresh = !this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'snap_tracks'").toArray().length;
         this.sql.exec("CREATE TABLE IF NOT EXISTS snap_tracks (track TEXT PRIMARY KEY, part TEXT NOT NULL) WITHOUT ROWID");
         this.sql.exec("CREATE TABLE IF NOT EXISTS snap_dirty (track TEXT PRIMARY KEY) WITHOUT ROWID");
+        // Tripwires (PROXY.md): one row per player and finding (dkey, see guard.js tripKey). ref: "file|hash" for files.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS tripwires (
+            user_id TEXT NOT NULL, dkey TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT, track TEXT, ref TEXT, nickname TEXT,
+            client TEXT, site TEXT, first INTEGER NOT NULL, last INTEGER NOT NULL, n INTEGER NOT NULL,
+            PRIMARY KEY (user_id, dkey)) WITHOUT ROWID`);
+        this.sql.exec("CREATE INDEX IF NOT EXISTS tripwires_last ON tripwires(last)");
+        // Hashes of game files a site has served (guard.js fileHash), so a page on an older or newer version isn't flagged.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS site_files (hash TEXT NOT NULL, file TEXT NOT NULL, first INTEGER NOT NULL, PRIMARY KEY (hash, file)) WITHOUT ROWID");
         if (fresh) {
             this.sql.exec(`INSERT OR IGNORE INTO snap_dirty (track) SELECT track FROM boards UNION SELECT DISTINCT track FROM runs
                 WHERE state != 'valid' OR achieved IS NOT NULL UNION SELECT DISTINCT track FROM lobby_runs UNION SELECT ''`);
@@ -434,8 +448,18 @@ export class AntiCheat extends DurableObject {
         if (Number.isSafeInteger(r.uploadId) && r.uploadId > 0) {
             const now = Date.now();
             this.saveRun(r.track, r.week, entry, r.state, "proxy", null, now, r);
-            // A macro is flagged even on a first finish.
-            if (r.flags && (r.macro || !this.firstOnTrack(r.track, r.userId, r.uploadId))) this.sql.exec("UPDATE runs SET flags = ? WHERE id = ?", r.flags, r.uploadId);
+            let flags = r.flags;
+            const trips = this.recentTrips(r.userId);
+            if (trips.length) {
+                let f = {};
+                try {
+                    f = flags ? JSON.parse(flags) : {};
+                } catch {}
+                f.tw = trips.join(",");
+                flags = JSON.stringify(f);
+            }
+            // A macro or a tripwire is flagged even on a first finish.
+            if (flags && (r.macro || trips.length || !this.firstOnTrack(r.track, r.userId, r.uploadId))) this.sql.exec("UPDATE runs SET flags = ? WHERE id = ?", flags, r.uploadId);
             this.keepRecording(r.track, r.userId, r.uploadId, r.keep, r.carStyle);
             // Beat the hidden run: Kodub dropped it, so there is nothing left to stand in for.
             const gone = this.sql.exec("DELETE FROM reverts WHERE track = ? AND user_id = ? AND hidden_id != ?", r.track, r.userId ?? "", r.uploadId);
@@ -691,8 +715,9 @@ export class AntiCheat extends DurableObject {
         const lobby = this.sql.exec("SELECT lobby, state FROM lobby_runs WHERE upload_id = ?", runId).toArray()[0] ?? null;
         const banned = userId ? this.sql.exec("SELECT 1 FROM track_bans WHERE track = ? AND user_id = ?", track, userId).toArray().length > 0 : false;
         const kept = userId ? this.sql.exec("SELECT 1 FROM run_recordings WHERE track = ? AND user_id = ? AND id = ?", track, userId, runId).toArray().length > 0 : false;
+        const trips = userId ? this.markServed(this.sql.exec("SELECT * FROM tripwires WHERE user_id = ? ORDER BY last DESC", userId).toArray()) : [];
         return {
-            runId, history, hidden, lobby, banned, kept,
+            runId, history, hidden, lobby, banned, kept, trips,
             recording: await this.runRecording(id).catch(() => null),
             run: this.sql.exec("SELECT * FROM runs WHERE id = ?", runId).toArray()[0] ?? null,
             rejects: { total: rejects.reduce((n, r) => n + r.attempts, 0), runs: rejects.length, thisTrack: rejects.filter((r) => r.track === track).length, latest: rejects[0] ?? null },
@@ -701,6 +726,73 @@ export class AntiCheat extends DurableObject {
 
     flaggedOn(track) {
         return this.sql.exec("SELECT id FROM runs WHERE track = ? AND flags != ''", track).toArray().map((r) => r.id);
+    }
+
+    // Game files a page reported that no site has been seen serving: fetches that site's copy, past every cache, and
+    // compares. Every hash fetched is kept, so pages still on an older version (or already on a newer one) pass.
+    async checkFiles(base, files) {
+        const known = [], mismatched = [];
+        const now = Date.now();
+        this.served ??= new Map();
+        for (const [file, hash] of files) {
+            if (this.sql.exec("SELECT 1 FROM site_files WHERE hash = ? AND file = ?", hash, file).toArray().length) {
+                known.push([file, hash]);
+                continue;
+            }
+            const at = base + file;
+            let served = this.served.get(at);
+            if (!served || now - served.at > SERVED_TTL_MS) {
+                try {
+                    const r = await fetch(at + "?nswsfiles=" + now, { headers: { "Cache-Control": "no-cache" } });
+                    if (!r.ok) continue;
+                    served = { hash: await fileHash(await r.arrayBuffer()), at: now };
+                } catch {
+                    continue;
+                }
+                this.served.set(at, served);
+                this.sql.exec("INSERT OR IGNORE INTO site_files (hash, file, first) VALUES (?, ?, ?)", served.hash, file, now);
+            }
+            if (served.hash === hash) known.push([file, hash]);
+            else mismatched.push({ file, hash, served: served.hash });
+        }
+        return { known, mismatched };
+    }
+
+    async trip(r) {
+        const now = Date.now();
+        let rows = this.sql.exec("SELECT COUNT(*) AS c FROM tripwires WHERE user_id = ?", r.userId).one().c;
+        for (const e of r.events) {
+            const exists = this.sql.exec("SELECT 1 FROM tripwires WHERE user_id = ? AND dkey = ?", r.userId, e.dkey).toArray().length > 0;
+            if (!exists && rows >= TRIP_ROWS_PER_PLAYER) continue;
+            if (!exists) rows++;
+            this.sql.exec(`INSERT INTO tripwires (user_id, dkey, kind, detail, track, ref, nickname, client, site, first, last, n)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, dkey) DO UPDATE SET detail = excluded.detail, nickname = COALESCE(excluded.nickname, nickname),
+                    client = excluded.client, site = excluded.site, last = excluded.last, n = MIN(n + excluded.n, 1000000)`,
+                r.userId, e.dkey, e.k, e.d, e.tr ?? null, e.ref ?? null, r.nickname ?? null, r.client, r.site, now, now, e.n);
+        }
+        return { ok: true };
+    }
+
+    // A files row whose hash a site has since been seen serving was a page on another version, not an edit.
+    markServed(rows) {
+        for (const row of rows) {
+            if (row.kind !== "files" || !row.ref) continue;
+            const [file, hash] = row.ref.split("|");
+            row.served = this.sql.exec("SELECT 1 FROM site_files WHERE hash = ? AND file = ?", hash, file).toArray().length > 0;
+        }
+        return rows;
+    }
+
+    recentTrips(userId) {
+        if (!userId) return [];
+        const rows = this.sql.exec("SELECT kind, ref FROM tripwires WHERE user_id = ? AND last > ?", userId, Date.now() - TRIP_RECENT_MS).toArray();
+        return [...new Set(this.markServed(rows).filter((row) => !row.served).map((row) => row.kind))];
+    }
+
+    async forgetTrips(userId) {
+        this.sql.exec("DELETE FROM tripwires WHERE user_id = ?", userId);
+        return { ok: true };
     }
 
     // The owner looked and it's fine. A run is only flagged once, so this stays.
@@ -771,6 +863,7 @@ export class AntiCheat extends DurableObject {
             WHERE flags != '' AND state != 'invalid' ORDER BY at DESC LIMIT ?`, LOG_LIMIT).toArray();
         const lobby = this.sql.exec(`SELECT id, upload_id, track, week, user_id, nickname, frames, lobby, at FROM lobby_runs
             WHERE state = 'review' ORDER BY at DESC LIMIT ?`, LOG_LIMIT).toArray();
-        return { tracks, counts, queue, rejects, rejectTotals, blocked, flagged, boards, lobby, lobbyCounts, trackBans };
+        const trips = this.markServed(this.sql.exec("SELECT * FROM tripwires ORDER BY last DESC LIMIT ?", TRIP_LIST).toArray());
+        return { tracks, counts, queue, rejects, rejectTotals, blocked, flagged, boards, lobby, lobbyCounts, trackBans, trips };
     }
 }

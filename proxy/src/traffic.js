@@ -46,6 +46,8 @@ const MAX_BEAT_S = MAX_NEXT_S + 60;
 const RESTORE_LIVE_S = 400;
 // A session counts as online until its promised next beat is this late.
 const LIVE_GRACE_MS = 45_000;
+// A named session that beat this recently still counts for onSite after a restart; a shown tab beats at most 15 min apart.
+const ON_SITE_RECENT_MS = 20 * 60_000;
 // A hidden tab sends nothing. Once its promised beat is late it counts as away, still online, until
 // it says goodbye (closing the tab). One that dies without a goodbye stays until the object restarts.
 const MINUTE_RING = 180;
@@ -557,6 +559,28 @@ export class TrafficStats extends DurableObject {
             ann: this.liveAnnouncement(), pv: b.pl ? this.pollState(b.pl) : null, nv: this.visibleGap(counts),
             ct: this.clubTagsAt,
         };
+    }
+
+    // Whether an upload came from a tab of the site: the session the page named, or any open one with the uploader's
+    // account (beats carry it as `a`). start = when the earliest such tab opened. Memory only, unless the named
+    // session was dropped from memory by a restart (one row).
+    onSite(account, sessionId, ip) {
+        const now = Date.now();
+        this.restoreLive();
+        let start = null;
+        const named = sessionId ? this.online.get(sessionId) : null;
+        if (named && (!named.account || !account || named.account === account)) start = named.start;
+        if (account) {
+            for (const s of this.online.values()) if (s.account === account && !s.ended) start = Math.min(start ?? s.start, s.start);
+        }
+        if (start == null && sessionId) {
+            const row = this.sql.exec("SELECT start, last, account FROM sessions WHERE id = ?", sessionId).toArray()[0];
+            if (row && (!row.account || !account || row.account === account) && row.last > now - ON_SITE_RECENT_MS) start = row.start;
+        }
+        if (start != null) return { on: true, start };
+        // An address past its hourly session cap has tabs this object never took in.
+        const opens = ip ? this.opensByIp.get(ip) : null;
+        return { on: false, capped: !!opens && opens.hour === Math.floor(now / 3_600_000) && opens.opens > OPENS_PER_IP_HOUR };
     }
 
     // The club tag list's version, which every beat reply carries.

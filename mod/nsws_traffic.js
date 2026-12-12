@@ -271,6 +271,7 @@
     });
 
     window.__nswsTraffic = {
+        session: sessionId,
         event(name, track) {
             events[name] = (events[name] || 0) + 1;
             // The weekly bingo (mod/nsws_bingo.js) counts the same things.

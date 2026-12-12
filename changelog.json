@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.30",
+        "changes": [
+            "Better cheat detection"
+        ]
+    },
+    {
         "version": "v14.29",
         "changes": [
             "The editor autosave button is easier to see: amber when off, green when on",

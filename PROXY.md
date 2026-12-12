@@ -419,6 +419,62 @@ That is why the upload check needs a longer streak than the page.
   `POST /nsws/macro` and the `macro_locks` table are left over from the lockout; the endpoint answers `{left: 0}` and keeps nothing.
 - Better Editor boards (`/nsws/tracks/board/submit`) and game maps with no NSWS week aren't checked.
 
+## Tripwires
+
+Built from an anticheat log another PolyTrack server kept on a TAS player: a TAS browser extension's globals and scripts on
+the page, a replaced `Worker`, edited game files, savestates (the car already seconds into a run on its first update) and runs
+uploaded without being driven on the site. Like macro flags, a tripwire stops nobody: it is a row for the owner on the
+Anti-cheat tab (**Tripwires** card, and on the **Check run** sheet), and a run uploaded after one is flagged under
+**Suspicious runs**, even on a first finish.
+
+`mod/nsws_guard.js` is the first deferred script on the page. It sends `POST /nsws/guard` (`{t, nk, b, ev, fh, app}`): what it
+found, plus once per page load a 16-hex SHA-256 of each game file. `proxy/src/guard.js` reads it, `AntiCheat.trip` keeps it in
+the `tripwires` table (one row per player and finding, with a count), and the Worker compares the file hashes with what the site
+serves (`AntiCheat.checkFiles`, `site_files` table).
+
+| Code | Race Control says | Seen by | What sets it off |
+| --- | --- | --- | --- |
+| `tas` | TAS tool on the page | page | a page global named like a TAS (`__PTAS`, `PP6...`, `...TAS...`, `PTSESSION`) or whose code says so, or a script whose file name is `tas` |
+| `code` | Outside code reaching into the game | page | an obfuscated global (`_0x36a7`) or one whose code names game internals (`numberOfFrames`, `getControls`, `__getPlayerState`, ...) |
+| `natives` | Browser functions replaced | page | `Worker`, its `postMessage`, `WebSocket`, `requestAnimationFrame`, `performance.now`, `Date.now`, timers, `addEventListener`, `dispatchEvent`, `KeyboardEvent`, `Function.toString`, `WebAssembly.instantiate*`, `getGamepads`, XHR, `MessagePort.postMessage` or `open` not native |
+| `ext` | Extension script on the page | page | a `chrome-extension:` (or moz/safari) script element or loaded resource |
+| `files` | Game files differ from the site's | Worker | a file hash the site never served |
+| `host` | Page not loaded from the site | Worker | the page's own address isn't the Origin it reached the API from (a copy run from disk) |
+| `late` | Run picked up part-way in (savestate) | race | the car is over 1.5 s into the run on its first started update, under 500 ms after the last one |
+| `rewind` | Race clock went back (savestate loaded) | race | the clock goes back over 30 frames |
+| `skip` | Race clock jumped ahead | race | the clock gains 1.5 s more than the wall clock in one step |
+| `paused` | Race clock ran while paused | race | over 1 s of race time passes while the game is paused |
+| `slow` / `fast` | Race clock slower / faster than real time | race | over at least 3 s of driving, race time ran under 0.85x or over 1.05x the wall clock |
+| `nokeys` | Inputs with no key presses behind them | race | 20+ driving key changes in the recording, with real key/pointer events under 30% of that (touch and gamepad runs are skipped) |
+| `offsite` | Uploaded with no site tab open | upload | no open session for the account, and no session named |
+| `nobeat` | Uploaded from a tab that never reached the server | upload | the session the page named never beat |
+| `quick` | Run longer than the site had been open | upload | the run is over a minute longer than the account's oldest open tab (a queued run, `nswsAchievedAt`, is skipped) |
+
+- **Race checks** run only in solo races (not practice, cups or lobbies). A real race clock keeps to the wall clock: measured
+  1.0001x, 1.0014x with the CPU slowed 6x, 1 s windows 0.98 to 1.02, worst single step 16 to 18 ms. A hidden tab draws
+  nothing, so steps over 1 s stay out of the slow/fast ratio and `late` needs the previous update to be recent.
+- **Uploads:** the page adds `nswsTrip=<codes>` (that run's race codes plus any page codes) and `nswsS=<session>` to a week
+  upload. The Worker asks `TrafficStats.onSite` whether the session or the account had a tab open. Codes land in the run's
+  `flags` as `trip` (from the page), `site` (offsite/nobeat/quick) and `tw` (kinds of this player's tripwires from the last 7
+  days). `offsite` and `nobeat` alone are weak: an ad blocker that stops beats looks the same, and an address over its
+  hourly session cap is never marked.
+- **Files:** the Worker fetches `<site>/<file>?nswsfiles=<time>` once for a hash it hasn't seen in this isolate and keeps every
+  hash the site has served in `site_files`, so players on a cached older version aren't marked. A row whose hash the site has
+  served since is shown faded. `GUARD_FILES` in `proxy/src/guard.js` must list the same files as `FILES` in the page.
+- **When changing the site:** a new page global should start with `__nsws` (or be added to `OWN_GLOBAL` in
+  `mod/nsws_guard.js`), or one whose code names game internals would put a `code` row on every player. A new class the site puts
+  over a browser function (like `NswsWorker` over `Worker`) needs its source start in `OWN_CLASS`.
+- **Free plan:** one small POST per page load. Nothing reaches the Durable Object unless there is a finding or a file hash this
+  isolate hasn't seen; such reports are capped at 30 per IP per 10 minutes (per isolate), 60 rows per player and 20 findings
+  per report. One `TrafficStats` call per week upload. Race Control lists the latest 300 rows.
+- **Kept:** the player's id and nickname, browser, system and "desktop app" from the User-Agent, the site's host, and the
+  finding: the names of up to 30 page globals the site didn't make and up to 160 characters of code for the suspicious ones,
+  extension script URLs, file hashes. No IP address. Globals are only sent when one of them looks like a TAS or reaches into
+  the game. **Forget these** on a player's Details sheet deletes their rows (`/nsws/anticheat/trips/forget`).
+- **Limits:** this catches tools that don't hide. A cheater who reads `mod/nsws_guard.js` can block its request, hide replaced
+  functions behind a Proxy, or drive a clean page from outside the browser. A run uploaded with no page at all still gets
+  `offsite`.
+
 ## Chat
 
 `mod/nsws_chat.js` is the universal chat window. It is off until a player turns on
@@ -1406,6 +1462,7 @@ updates carry a player's `userToken` — an account secret — through this Work
 Invocation logs are turned off in `wrangler.toml` because they would record
 request URLs. Do not enable Logpush with request bodies or query strings for
 this Worker, and do not add logging of `request.url`.
+Tripwire reports (see Tripwires) keep no IP address.
 
 ## Reverting
 

@@ -59,6 +59,26 @@
         "macro-replay": "Macro: repeated an attempt to the ms",
         "macro-script": "Macro: keys sent by a script",
     };
+    // Tripwires (PROXY.md): what a player's page, or the server at upload, saw. Listed in this order.
+    const TRIPS = {
+        tas: "TAS tool on the page",
+        code: "Outside code reaching into the game",
+        natives: "Browser functions replaced",
+        ext: "Extension script on the page",
+        files: "Game files differ from the site's",
+        host: "Page not loaded from the site",
+        late: "Run picked up part-way in (savestate)",
+        rewind: "Race clock went back (savestate loaded)",
+        skip: "Race clock jumped ahead",
+        paused: "Race clock ran while paused",
+        slow: "Race clock slower than real time",
+        fast: "Race clock faster than real time",
+        nokeys: "Inputs with no key presses behind them",
+        offsite: "Uploaded with no site tab open",
+        nobeat: "Uploaded from a tab that never reached the server (an ad blocker looks the same)",
+        quick: "Run longer than the site had been open",
+    };
+    const TRIP_ORDER = Object.keys(TRIPS);
     const BAD = "#ff6b6b";
     // From the top 40 runs on 11 boards (PROXY.md "Check run"): one of ~400 ordinary runs set one off, every TAS or AI run did.
     const FLAG_FAST_PRESS_MS = 10;
@@ -141,6 +161,7 @@
 .nrc-table td{padding:8px;border-bottom:1px solid rgba(255,255,255,.05);white-space:nowrap;font-variant-numeric:tabular-nums;}
 .nrc-table tr:hover td{background:rgba(255,255,255,.03);}
 .nrc-table .num{text-align:right;}
+.nrc-table td.wrap{white-space:normal;min-width:220px;}
 .nrc-sort{margin:0;padding:4px 0;border:0;background:none;color:inherit;font:inherit;white-space:nowrap;cursor:pointer;}
 .nrc-sort:hover{color:#fff;}
 .nrc-sort.on{color:${ACCENT};}
@@ -188,6 +209,10 @@
 .nrc-sheet{width:min(880px,96vw);max-height:94vh;overflow-y:auto;padding:18px 20px;background:var(--surface-color);color:var(--text-color);}
 .nrc-sheet h1{margin:0;font-size:28px;font-weight:normal;overflow-wrap:anywhere;}
 .nrc-smell{padding:6px 12px;margin-bottom:4px;font-size:15px;background:var(--surface-secondary-color);border-left:4px solid var(--c);}
+.nrc-trip{margin:0 0 12px;}
+.nrc-trip h3{margin:0 0 4px;font-size:16px;font-weight:normal;}
+.nrc-trip pre{margin:0;padding:8px 10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.45;background:var(--surface-tertiary-color);}
+.nrc-trip.served{opacity:.5;}
 .nrc-compare{margin-top:14px;}
 .nrc-compare canvas{display:block;margin-bottom:8px;background:var(--surface-tertiary-color);}
 .nrc-compare .lanes{overflow-x:auto;margin-top:10px;}
@@ -1385,6 +1410,7 @@
         body.appendChild(sync);
         body.appendChild(buildRunFinder());
         body.appendChild(buildFlagged(a));
+        body.appendChild(buildTrips(a));
 
         const rej = card("Rejected uploads", "cancel", "Runs refused at upload because the replay didn't match. They never reached Kodub. Inputs are kept for the newest 60 refused after this feature shipped.");
         if (!a.rejects.length) rej.appendChild(el("div", "nrc-empty", "No rejected uploads."));
@@ -1464,7 +1490,85 @@
         if (f.tries != null) why.push("page counted no attempts since the last PB");
         if (f.macro) why.push(REASONS["macro-" + f.macro] || "Macro: " + f.macro);
         if (f.pageMacro) why.push((REASONS["macro-" + f.pageMacro] || "Macro: " + f.pageMacro).replace("Macro:", "Page saw a macro:"));
+        const trips = (codes) => codes.split(",").map((k) => TRIPS[k] || k).join(", ");
+        if (f.trip) why.push("Page saw: " + trips(f.trip));
+        if (f.site) why.push(TRIPS[f.site] || f.site);
+        if (f.tw) why.push("Tripwires on this player: " + trips(f.tw));
         return why.join(", ");
+    }
+
+    function tripTitle(row) {
+        return (TRIPS[row.kind] || row.kind) + (row.track ? " · " + trackName(row.track) : "");
+    }
+
+    // One block per finding, laid out like a log: what, the detail the page or server wrote, then where and when.
+    function tripRows(rows) {
+        const wrap = el("div");
+        const sorted = [...rows].sort((x, y) => (TRIP_ORDER.indexOf(x.kind) - TRIP_ORDER.indexOf(y.kind)) || y.last - x.last);
+        for (const r of sorted) {
+            const block = el("div", "nrc-trip" + (r.served ? " served" : ""));
+            block.appendChild(el("h3", null, tripTitle(r) + (r.n > 1 ? " · " + num(r.n) + " times" : "")));
+            const when = r.first === r.last ? fmt.dateTime(r.last) : "first " + fmt.dateTime(r.first) + "   last " + fmt.dateTime(r.last);
+            const where = [r.client, r.site].filter(Boolean).join(" · ");
+            block.appendChild(el("pre", null, r.detail + "\n" + where + "   " + when
+                + (r.served ? "\nA site has since served this exact file: an older or newer version, not an edit." : "")));
+            wrap.appendChild(block);
+        }
+        return wrap;
+    }
+
+    function tripSheet(nickname, userId, rows) {
+        closeCheck();
+        ensureStyle();
+        const overlay = el("div");
+        overlay.id = "nrc-check";
+        overlay.addEventListener("click", (e) => {
+            if (e.target === overlay) closeCheck();
+        });
+        const box = el("div", "nrc-sheet");
+        box.appendChild(el("h1", null, nickname || "Unnamed"));
+        box.appendChild(el("p", "nrc-sub", "Player " + userId.slice(0, 8) + " · times in your time zone. A tripwire isn't proof on its own: a TAS tool, savestates or edited files leave several."));
+        box.appendChild(tripRows(rows));
+        const acts = el("div", "nrc-acts");
+        const forget = el("button", "button", "Forget these");
+        forget.addEventListener("click", async () => {
+            forget.disabled = true;
+            await post("anticheat/trips/forget", { userId }).catch(() => null);
+            closeCheck();
+            loadAnti();
+        });
+        const close = el("button", "button", "Close");
+        close.addEventListener("click", closeCheck);
+        acts.append(forget, close);
+        box.appendChild(acts);
+        overlay.appendChild(box);
+        document.body.appendChild(overlay);
+        sheet = overlay;
+        window.addEventListener("keydown", checkKeys, true);
+    }
+
+    function buildTrips(a) {
+        const box = card("Tripwires", "state_invalid", "What players' pages saw: TAS tools and outside code on the page, replaced browser functions, edited game files, savestates, a race clock that ran slow, fast or backwards, and inputs no key pressed. Nobody is stopped. Faded rows turned out to be another site version.");
+        const players = new Map();
+        for (const r of a.trips || []) (players.get(r.user_id) ?? players.set(r.user_id, []).get(r.user_id)).push(r);
+        const list = [...players.entries()].map(([userId, rows]) => {
+            const live = rows.filter((r) => !r.served);
+            const kinds = TRIP_ORDER.filter((k) => live.some((r) => r.kind === k));
+            return { userId, rows, live, kinds, last: Math.max(...rows.map((r) => r.last)), nickname: rows.find((r) => r.nickname)?.nickname };
+        }).sort((x, y) => (y.live.length ? 1 : 0) - (x.live.length ? 1 : 0) || y.last - x.last);
+        if (!list.length) box.appendChild(el("div", "nrc-empty", "No tripwires set off."));
+        else {
+            box.appendChild(table(
+                [["Player", "name"], ["What", "wrap"], ["Last", "num"], [""]],
+                list.map((p) => {
+                    const look = el("button", "button", "Details");
+                    look.style.cssText = "font-size:13px;padding:4px 12px;";
+                    look.addEventListener("click", () => tripSheet(p.nickname, p.userId, p.rows));
+                    return [p.nickname || "Unnamed", p.kinds.length ? p.kinds.map((k) => TRIPS[k]).join(", ") : "Only other site versions", fmt.dateTime(p.last), look];
+                })));
+        }
+        box.style.marginBottom = "14px";
+        return box;
     }
 
     // Older runs have no verdict until scanned; new uploads get theirs at upload.
@@ -1474,7 +1578,7 @@
         if (!flagged.length) box.appendChild(el("div", "nrc-empty", "No runs flagged."));
         else {
             box.appendChild(table(
-                [["Player", "name"], ["Track", "name"], ["Time", "num"], ["Why"], [""]],
+                [["Player", "name"], ["Track", "name"], ["Time", "num"], ["Why", "wrap"], [""]],
                 flagged.map((r) => {
                     const check = el("button", "button", "Check");
                     check.style.cssText = "font-size:13px;padding:4px 12px;margin-right:4px;";
@@ -1865,6 +1969,8 @@
         if (habits && habits.peak >= FLAG_BURST_PRESSES && habits.peak >= FLAG_BURST_RATIO * habits.usual) {
             add(BAD, habits.peak + " presses in one second, but " + habits.usual + " in a usual second. No ordinary run checked went above 16.");
         }
+        const trips = TRIP_ORDER.filter((k) => (info.trips ?? []).some((r) => r.kind === k && !r.served));
+        if (trips.length) add(BAD, "Tripwires: " + trips.map((k) => TRIPS[k]).join(", ") + ". Details below.");
         const self = info.run;
         if (self?.driven_ms != null && self.driven_ms < run.frames) add(BAD, "Their page drove " + spell(self.driven_ms) + " since the last PB, less than this run takes.");
         else if (self?.tries === 0) add(BAD, "Their page counted no attempts on this track since the last PB.");
@@ -1960,6 +2066,11 @@
                 info.history.map((h) => [raceTime(h.frames), h.state === "invalid" ? "Hidden" : h.source === "held" ? "Kept here" : "Shown or replaced",
                     h.uploaded ? fmt.dateTime(h.uploaded) : "–", spell(h.driven_ms), h.tries ?? "–"])));
             content.appendChild(past);
+        }
+        if (info.trips?.length) {
+            const trips = card("Tripwires on this player", "state_invalid");
+            trips.appendChild(tripRows(info.trips));
+            content.appendChild(trips);
         }
 
         const acts = el("div", "nrc-acts");
