@@ -73,6 +73,7 @@
 #nsws-editor .nse-auto:not(.saved){transition:background .9s;}
 @keyframes nseAutoOff{50%{opacity:.35;}}
 #nsws-editor .nse-beoff{padding:5px 11px;font-size:15px;}
+#nsws-editor .nse-beoff.off{box-shadow:inset 0 -3px 0 #c98a1b;}
 #nsws-editor .nse-info{flex-shrink:0;display:flex;flex-wrap:wrap;gap:2px 16px;padding:0 12px 6px;background:#212b58;border-bottom:1px solid rgba(255,255,255,.15);font-size:14px;line-height:1.35;}
 #nsws-editor .nse-help{flex:1 1 360px;color:rgba(255,255,255,.55);font-style:italic;}
 #nsws-editor .nse-note{flex:0 1 auto;color:rgba(255,255,255,.8);}
@@ -382,65 +383,53 @@
         }
     }
 
-    // Better Editor turned off: the main menu's editor button opens PolyTrack's own editor (main.bundle.js
-    // __nswsStockEditor) until its "Turn on Better Editor" button is pressed. Build Off and opening a track always use Better Editor.
+    // Better Editor turned off: the same editor in its plain mode (BE's tm_menu.js setPlain). Its tools stay (Select, cut and copy, the
+    // driving line, Test from a checkpoint) and everything a stock track code can't carry goes (the new blocks, the fine grid, 45 degree
+    // turns, checkpoint colours, Royale spawn picks, Assets, Auto deco), so the track's code still loads in PolyTrack itself.
+    // A Build Off always has all of Better Editor.
     const STOCK_KEY = "nswsEditorStock";
-    const stockOn = () => {
+    const PLAIN_BRIDGE = 11;
+    const beOffPref = () => {
         try {
             return localStorage.getItem(STOCK_KEY) === "1";
         } catch {
             return false;
         }
     };
-    let beAfterStock = false;
+    let plainSent = null;
 
-    function turnOffBE() {
-        const stock = window.__nswsStockEditor;
-        if (!stock || !document.querySelector("#ui .menu-ui")) return note("PolyTrack's own editor opens from the main menu. Go Back and press the editor button there.", "bad");
+    function syncPlain() {
+        renderBeOff();
+        if (!ready || bridgeVersion < PLAIN_BRIDGE) return;
+        const on = beOffPref() && !cupBar;
+        if (on === plainSent) return;
+        plainSent = on;
+        post({ type: "plain", on });
+    }
+
+    function renderBeOff() {
+        if (!ui) return;
+        const off = beOffPref();
+        ui.beOff.lastChild.textContent = off ? "Turn on Better Editor" : "Turn off Better Editor";
+        ui.beOff.classList.toggle("off", off);
+        ui.beOff.title = off
+            ? "Bring back Better Editor's blocks, the fine grid, 45 degree turns, checkpoint colours, Assets and Auto deco."
+            : "Keep the editor's tools, but leave out what PolyTrack itself can't load (the new blocks, the fine grid, 45 degree turns, checkpoint colours, Assets and Auto deco), so your track's code works in the main game.";
+    }
+
+    function toggleBE() {
+        const off = !beOffPref();
+        if (off && ready && bridgeVersion < PLAIN_BRIDGE) return note("This needs the newest editor. Reload the page and try again.", "bad");
         try {
-            localStorage.setItem(STOCK_KEY, "1");
+            off ? localStorage.setItem(STOCK_KEY, "1") : localStorage.removeItem(STOCK_KEY);
         } catch {}
-        hide();
-        stock.open();
+        syncPlain();
+        note(off ? "Better Editor is off: only the main game's blocks, so your track's code works in PolyTrack itself. Select and the other tools stay." : "Better Editor is back on, with all its blocks.");
     }
 
     function openPreferred() {
-        if (stockOn() && window.__nswsStockEditor && !cupBar) window.__nswsStockEditor.open();
-        else open();
-    }
-
-    window.__nswsStockEditorShown = () => {
-        beAfterStock = false;
-        const root = document.querySelector("#ui .editor-ui");
-        if (!root || root.querySelector(".nsws-be-on")) return;
-        if (!document.getElementById("nsws-be-on-css")) {
-            const css = el("style");
-            css.id = "nsws-be-on-css";
-            css.textContent =
-                ".editor-ui>.nsws-be-on{position:absolute;top:calc(29px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));z-index:3;margin:0;padding:4px 14px;font-size:21px;line-height:26px;white-space:nowrap;box-shadow:inset 0 -3px 0 #7272c2;}" +
-                ".editor-ui>.nsws-be-on>img{width:22px;height:22px;margin-right:7px;vertical-align:-4px;pointer-events:none;}";
-            document.head.appendChild(css);
-        }
-        const b = el("button", "button nsws-be-on");
-        b.append(Object.assign(el("img"), { src: "images/editor.svg", alt: "" }), "Turn on Better Editor");
-        b.title = "Back to Better Editor, with all its blocks. This editor asks first if your track isn't saved.";
-        b.addEventListener("click", () => {
-            window.__nswsUIClick?.();
-            try {
-                localStorage.removeItem(STOCK_KEY);
-            } catch {}
-            beAfterStock = true;
-            const exit = root.querySelector(".top > .button-bar > button");
-            if (exit) exit.click();
-            else beAfterStock = false;
-        });
-        root.appendChild(b);
-    };
-    window.__nswsStockEditorLeft = () => {
-        if (!beAfterStock) return;
-        beAfterStock = false;
         open();
-    };
+    }
 
     function note(text, kind) {
         if (!ui) return;
@@ -597,9 +586,8 @@
             setAutosave(!autosaveOn());
         });
         auto.appendChild(autoBtn);
-        const beOff = button("Turn off Better Editor", () => turnOffBE(), "images/editor.svg");
+        const beOff = button("Turn off Better Editor", () => toggleBE(), "images/editor.svg");
         beOff.classList.add("nse-beoff");
-        beOff.title = "Use PolyTrack's own editor instead. It has only the stock blocks; Better Editor stays one click away.";
         bar.append(back, seg, auto, el("div", "gap"), send, beOff);
         // A click up here takes the keyboard from the editor below; its shortcuts get it back unless a dialog opened.
         bar.addEventListener("click", () => setTimeout(focusFrame, 0));
@@ -696,11 +684,12 @@
         frameBox.appendChild(wait);
         host.append(bar, cup, info, fallback, frameBox);
         document.body.appendChild(host);
-        ui = { host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
+        ui = { beOff, host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
         renderCup();
         renderPicker();
         renderMode();
         renderAutosave();
+        renderBeOff();
     }
 
     function renderPicker() {
@@ -1053,6 +1042,9 @@
         helloTimer = fallbackTimer = null;
         ui?.fallback.classList.add("hidden");
         if (!libWatch && lib()?.onChange) libWatch = lib().onChange(() => copyLibrary());
+        // A new frame starts with all of Better Editor.
+        plainSent = null;
+        syncPlain();
         if (bridgeVersion >= 9 && lib()) {
             startLibrary().then(() => {
                 if (!ready) return;
@@ -2123,6 +2115,7 @@
                 cupAlert = "";
                 if (ready && bridgeVersion >= 7) post({ type: "cup", op: "unlock" });
             }
+            syncPlain();
             renderCup();
         },
         cupAlert(text) {

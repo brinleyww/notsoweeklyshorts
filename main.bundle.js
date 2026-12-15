@@ -66574,9 +66574,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     P.bQ(),
                     P.pS(),
                     window.__nswsTraffic?.event("garage");
+                    // The menu is disposed once: a second dispose in the catch below threw (removeChild) and crashed the page
+                    // instead of showing "Failed to load".
+                    let gone = !1;
                     try {
                         const {default: t} = await i.e('garage').then(i.bind(i, 3280));
                         await t.initResources(),
+                        gone = !0,
                         Q.dispose(),
                         Q = new t(b,v,A,m,h,l,w,r,x,E,e,( () => {
                             M(!1, null)
@@ -66586,7 +66590,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     } catch (i) {
                         console.error("Failed to load customization state: ", i);
                         const a = b.get("Failed to load garage.") + "\n\n" + b.get("Check your internet connection and try again.");
-                        Q.dispose(),
+                        gone || Q.dispose(),
                         Q = new gh(p,v,A,m,y,b,E,w,S,h,l,e,n,r,x,t,!1,a,_,C,W,j,K,q),
                         P.PM()
                     }
@@ -66600,17 +66604,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         await P.RN("start-editor")
                     } finally {
                         P.pS();
+                        let gone = !1;
                         try {
                             const {default: a} = await i.e('editor').then(i.bind(i, 4124));
                             await a.initResources(),
+                            gone = !0,
                             Q.dispose();
                             const c = Q = new a(v,d,e,A,m,b,l,h,r,o,w,S,y,E,T,( () => {
                                 P.bQ(),
                                 P.pS(),
                                 Q.dispose(),
                                 Q = new gh(p,v,A,m,y,b,E,w,S,h,l,e,n,r,x,t,!1,null,_,C,W,j,K,q),
-                                P.PM(),
-                                window.__nswsStockEditorLeft?.()
+                                P.PM()
                             }
                             ),( (t, n, i) => {
                                 const a = Q = new ts(p,f,v,A,m,b,h,l,w,S,e,r,s,E,T,y,t,n,"custom",[],null,null,!1,( () => {
@@ -66629,22 +66634,17 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             }
                             ));
                             P.PM(),
-                            P.tU(),
-                            window.__nswsStockEditorShown?.()
+                            P.tU()
                         } catch (i) {
                             console.error("Failed to load editor state: ", i);
                             const a = b.get("Failed to load editor.") + "\n\n" + b.get("Check your internet connection and try again.");
-                            Q.dispose(),
+                            gone || Q.dispose(),
                             Q = new gh(p,v,A,m,y,b,E,w,S,h,l,e,n,r,x,t,!1,a,_,C,W,j,K,q),
                             P.PM()
                         }
                     }
                 }
                 ))
-            }
-              // PolyTrack's own editor, for players who turn Better Editor off (mod/nsws_editor.js). Opened from the main menu.
-              , stockEditor = window.__nswsStockEditor = {
-                open: () => C()
             }
               // The physics builds the race's car ahead of the race: it parks a car for the track (the worker's __park),
               // and the race's own car only has to put it back. Resolves once the worker has built it.

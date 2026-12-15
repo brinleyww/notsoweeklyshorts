@@ -1,5 +1,12 @@
 [
     {
+        "version": "v14.31",
+        "changes": [
+            "Turn off Better Editor now keeps the editor and its tools like Select, and only hides what the main game can't load: the new blocks, the smallest grid, 45 degree turns, checkpoint colours, Assets and Auto deco",
+            "Fixed a crash when turning off Better Editor"
+        ]
+    },
+    {
         "version": "v14.30",
         "changes": [
             "Better cheat detection"
