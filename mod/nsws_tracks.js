@@ -1,6 +1,6 @@
 // Custom Tracks: the player's own track library (IndexedDB), importing and exporting (plain codes,
 // NSWS pack codes and short links), per-track modes for the physics worker, and the native-styled
-// UI helpers that clubs, the editor, Cuppa and Race Control share.
+// UI helpers that clubs, the editor, Cuppa, Race Control and the Mapping Council's board share.
 (function () {
     "use strict";
 
@@ -1414,7 +1414,7 @@
         const method = opts.method || (hasBody ? "POST" : "GET");
         let response;
         const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || (/library\/put|pack$|submit$/.test(path) ? 90000 : 25000)) : 0;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeout || (/library\/put|pack$|submit$|submissions\/update$/.test(path) ? 90000 : 25000)) : 0;
         let data = null;
         try {
             response = await fetch(base + String(path).replace(/^\/+/, ""), {
@@ -3367,9 +3367,9 @@ select.nt-select{padding-right:10px;cursor:pointer;}
         if (single && tracks[0].id && !isKnown(tracks[0].trackId)) {
             const t = tracks[0];
             body.appendChild(section("Submit to Weekly Shorts"));
-            body.appendChild(el("p", "nt-text dim", "Suggest this track for a future Not So Weekly Shorts week" + (t.mode !== "normal" ? ", raced in " + MODE_LABEL[t.mode] : "") + ". Race Control reviews every track; follow yours under Submit to Weekly Shorts in the Track Editor."));
+            body.appendChild(el("p", "nt-text dim", "Suggest this track for a future Not So Weekly Shorts week" + (t.mode !== "normal" ? ", raced in " + MODE_LABEL[t.mode] : "") + ". The Mapping Council reviews every track; follow yours under Submit to Weekly Shorts in the Track Editor."));
             body.appendChild(el("p", "nt-text bad", "After you submit, you can't share this track any more, and you mustn't post it anywhere (code, link, video or screenshots). A submitted track that has been posted is disqualified."));
-            const noteBox = input({ multiline: true, placeholder: "Anything Race Control should know (optional)", maxLength: 500 });
+            const noteBox = input({ multiline: true, placeholder: "Anything the Mapping Council should know (optional)", maxLength: 500 });
             noteBox.classList.add("nt-prose");
             noteBox.style.minHeight = "60px";
             body.appendChild(noteBox);
@@ -3393,7 +3393,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
                     return;
                 }
                 share?.();
-                alertBox("Race Control will take a look. Remember: don't post this track anywhere, or it gets disqualified.", "Submitted!");
+                alertBox("The Mapping Council will take a look. Remember: don't post this track anywhere, or it gets disqualified.", "Submitted!");
             }, { icon: "share", primary: true });
             subLine.append(subStatus, subBtn);
             body.appendChild(subLine);

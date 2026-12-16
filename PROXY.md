@@ -1086,9 +1086,7 @@ than a WebSocket player, and one on POSTs can race for about 8 hours a day befor
 ## Custom tracks, clubs and submissions
 
 `src/trackhub.js`, the `TrackHub` Durable Object (one instance, `"global"`, binding `TRACKHUB`,
-migration `v7`), behind `/nsws/tracks/*`. Only the site may call it (the Accounts Origin check),
-except `/nsws/tracks/admin/*`, which takes the owner's key (`token` in the body, or `?nswsOwner=`)
-from anywhere and skips the IP ban check like the other owner routes. Every request is at most one
+migration `v7`), behind `/nsws/tracks/*`. Only the site may call it (the Accounts Origin check). Every request is at most one
 call to the object; errors are `{ error }` with a sentence for the player, 429 when rate-limited.
 An account is the userId (SHA-256 of the token); the token is never stored.
 
@@ -1101,17 +1099,32 @@ An account is the userId (SHA-256 of the token); the token is never stored.
   membership or the current invite code, so a new code locks out kicked members. Up to 3 owned and
   20 joined clubs per account, 20 campaigns of 25 tracks per club, 8 MB of codes per club. Each
   campaign keeps a JSON summary of its tracks, so a club page never reads the track codes.
-- **Submissions.** `submit` (3 a day per address and per account, 10 waiting per account, 2 MB per
-  code) and `submissions/mine`; Race Control reads and judges them through `admin/submissions`,
-  `admin/submission/<id>`, `.../status` and `.../delete`.
-- **Submission messages.** Table `sub_msgs` (one row a message, `who` owner or player, `seen` once the
-  other side has read it). Race Control sends with `admin/submission/<id>/message` (also becomes the
-  submission's note) and reads a thread with `.../messages`, which marks the replies read; its list
-  carries `msgs` and `replies` (unread) per submission. The page (`mod/nsws_submsgs.js`) asks
-  `submissions/inbox` when it loads, shows each thread with an unread owner message, marks it with
-  `submissions/seen` and answers with `submissions/reply` (500 characters, 3 in a row until Race
-  Control answers, 20 a day, none while chat-banned). The inbox also says whether the account has
-  ever submitted (`submitter`); a browser told no doesn't ask again for that account.
+- **Submissions.** `submit` (3 a day per address and per account, one an hour, 10 waiting per account, 2 MB per
+  code) and `submissions/mine`. A submission is `new`, `shortlist` (players see "In review"), `changes`
+  (the builder was asked for a new version), `planned` (week and map number) or `rejected`.
+  `submissions/update` replaces the code of the player's own `new` or `changes` submission (5 a day): `rev`
+  goes up, it returns to `new`, and reviews stay marked with the version they were written for.
+- **Mapping Council.** The board for submissions (`mod/nsws_council.js`), open to accounts holding the
+  `council` role (a grant tag, given in Race Control → Roles) and to the owner. All routes are
+  `POST council/...` with the member's `token`; the Worker asks Accounts `councilMember` (kept 60 s per
+  isolate, so a role taken away stops working within a minute) and passes `who = { userId, nickname,
+  owner }` to the hub. `council/submissions` is the whole list without codes or texts: per submission
+  the verdict tally, average mark, the member's own verdict, claim, unread council talk and unread player
+  replies, plus the council's names and a `stamp`. `council/pulse` returns only the stamp (one row in
+  `sub_stamp`, raised by every change), so an open board polls it every 45 s and re-reads the list only
+  when it moved. `council/submission/<id>` gives reviews, talk and the player thread and marks them read;
+  `.../code` the track code; `.../review` (one per member: yes, maybe or no, marks 1 to 5 for flow,
+  scenery, fun and fresh, a note, "drove it"); `.../note` (council-only talk, table `sub_notes`, which
+  also logs every decision, claim and new version as kind `log`); `.../claim` ("I'm testing this
+  one", one member at a time, `take` replaces another's, forgotten after 3 days); `.../status`
+  (`changes` needs a `message`, which is sent to the player); `.../message`; `.../delete` (owner only).
+  `GET /nsws/council` is the public list of council names for the credits, cached 5 minutes.
+- **Submission messages.** Table `sub_msgs` (one row a message, `who` owner (the council) or player, `seen`
+  once the other side has read it, `by_name` the member who wrote it, which only the council sees). The
+  page (`mod/nsws_submsgs.js`) asks `submissions/inbox` when it loads, shows each thread with an unread
+  council message, marks it with `submissions/seen` and answers with `submissions/reply` (500 characters,
+  3 in a row until the council answers, 20 a day, none while chat-banned). The inbox also says whether the
+  account has ever submitted (`submitter`); a browser told no doesn't ask again for that account.
 - **Storage.** SQLite refuses values over 2 MB, so pack and submission codes are split across
   `blobs` rows. Each address may store 30 MB of codes a day across packs, campaigns and
   submissions. Rate limits are daily counters in the `limits` table (yesterday's rows are dropped

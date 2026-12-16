@@ -127,6 +127,7 @@ export const TAGS = {
     author: { kind: "grant" },
     og: { kind: "grant" },
     cupchamp: { kind: "grant" },
+    council: { kind: "grant" },
     favorite: { kind: "favorite" },
     haunted: { kind: "haunted" },
     pumpkin: { kind: "pumpkin" },
@@ -1290,6 +1291,18 @@ export class Accounts extends DurableObject {
         if (on) this.sql.exec("INSERT OR IGNORE INTO tag_grants (user_id, tag, at) VALUES (?, ?, ?)", userId, tag, Date.now());
         else this.sql.exec("DELETE FROM tag_grants WHERE user_id = ? AND tag = ?", userId, tag);
         return { ...this.changed(userId), granted: this.grantsOf(userId) };
+    }
+
+    // Mapping Council: the accounts holding the council role open the map submission board and are named in the credits.
+    councilMember(userId) {
+        if (!HEX64.test(userId ?? "")) return null;
+        const held = this.sql.exec("SELECT 1 AS x FROM tag_grants WHERE user_id = ? AND tag = 'council'", userId).toArray().length > 0;
+        return { member: held, nickname: this.nicknameOf(userId) };
+    }
+
+    councilMembers() {
+        return this.sql.exec("SELECT user_id, at FROM tag_grants WHERE tag = 'council' ORDER BY at LIMIT 100").toArray()
+            .map((r) => ({ userId: r.user_id, nickname: this.nicknameOf(r.user_id) || "Unknown", at: r.at }));
     }
 
     // Only the Worker calls this, for a run the anti-cheat passed.

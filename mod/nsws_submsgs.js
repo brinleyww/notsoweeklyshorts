@@ -1,4 +1,4 @@
-// Messages from Race Control about a track the player submitted: a box on the main menu the next time they
+// Messages from the Mapping Council about a track the player submitted: a box on the main menu the next time they
 // open the site, with a reply. Only players who have submitted a track ask the server.
 (function () {
     if (window.__nswsSubMsgs || window.top !== window) return;
@@ -8,7 +8,7 @@
     const RECHECK_MS = 60 * 1000;
     const MENU_IDLE_MS = 1500;
     const MAX_TEXT = 500;
-    const STATUS = { new: "Waiting for review", planned: "Planned", rejected: "Not picked" };
+    const STATUS = { new: "Waiting for review", shortlist: "In review", changes: "Changes asked", planned: "Planned", rejected: "Not picked" };
 
     const CSS = `
 .nsws-sm{margin:0;padding:0;position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;background-color:rgba(20,20,30,.5);border:none;pointer-events:auto;color:var(--text-color,#fff);}
@@ -61,7 +61,7 @@
         if (document.visibilityState !== "visible") return false;
         const menu = document.querySelector(".menu-ui > .main-buttons-container");
         if (!menu || menu.classList.contains("hidden") || !menu.offsetParent) return false;
-        return !document.querySelector("dialog[open], #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
+        return !document.querySelector("dialog[open], #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
     }
 
     function waitForMenu() {
@@ -90,6 +90,8 @@
     // thread: { id, name, status, week, slot, messages: [{ who: "owner" | "player", text, at }] }
     function open(thread) {
         return talk({
+            title: "The Mapping Council wrote to you",
+            from: "Mapping Council",
             about: "About your track: " + (thread.name || "Untitled"),
             status: statusText(thread),
             good: thread.status === "planned",
@@ -103,7 +105,7 @@
     }
 
     // The message box, also used for feedback (mod/nsws_feedback.js). opts: { title?, about, status?, good?, quote?,
-    // messages, reply(text) -> messages, seen() } where an owner message is "Race Control" and a player's is "You".
+    // from?, messages, reply(text) -> messages, seen() } where an owner message is from (Race Control unless given) and a player's is "You".
     function talk(opts) {
         return new Promise((resolve) => {
             if (!document.getElementById("nsws-sm-style")) {
@@ -117,6 +119,7 @@
             dialog.appendChild(box);
             for (const type of ["keydown", "keyup", "keypress"]) dialog.addEventListener(type, (e) => e.stopPropagation());
 
+            const from = opts.from || "Race Control";
             box.appendChild(el("h2", null, opts.title || "Race Control wrote to you"));
             const about = el("div", "about");
             about.append(el("span", null, opts.about || ""), el("span", opts.good ? "planned" : null, opts.status || ""));
@@ -131,7 +134,7 @@
             const draw = (messages) => {
                 talk.textContent = "";
                 if (opts.quote?.text) bubble("me quote", "Your feedback", opts.quote.at, opts.quote.text);
-                for (const m of messages) bubble(m.who === "owner" ? "rc" : "me", m.who === "owner" ? "Race Control" : "You", m.at, m.text);
+                for (const m of messages) bubble(m.who === "owner" ? "rc" : "me", m.who === "owner" ? from : "You", m.at, m.text);
                 requestAnimationFrame(() => (talk.scrollTop = talk.scrollHeight));
             };
             let messages = opts.messages || [];
@@ -174,7 +177,7 @@
                     messages = await opts.reply(text);
                     draw(messages);
                     input.value = "";
-                    note.textContent = "Sent. If Race Control answers, it shows up the next time you open the site.";
+                    note.textContent = "Sent. If " + (opts.from ? "the " + from : from) + " answers, it shows up the next time you open the site.";
                 } catch (err) {
                     note.className = "note bad";
                     note.textContent = err?.message || "Couldn't send that. Try again in a moment.";
@@ -226,6 +229,52 @@
     }
 
     window.__nswsSubMsgs = { open, talk, later, markSubmitter };
+
+    // The Mapping Council's board (mod/nsws_council.js) loads only for accounts with the council role and the owner.
+    let boardScript = null, councilButton = null, councilCount = 0;
+    const onCouncil = () => !!window.__nswsTags?.state?.()?.owned?.includes("council");
+    async function councilCan() {
+        return onCouncil() || !!(await window.__nswsOwner?.check?.());
+    }
+    function councilPaint() {
+        const b = councilButton;
+        if (!b) return;
+        councilCan().then((ok) => {
+            b.style.display = ok ? "" : "none";
+            b.lastChild.textContent = councilCount ? "Mapping Council (" + councilCount + ")" : "Mapping Council";
+        }, () => {});
+    }
+    window.addEventListener("nsws-account", councilPaint);
+    window.__nswsCouncil = {
+        can: councilCan,
+        // The main menu's button, shown once this account turns out to be on the council.
+        button(b) {
+            councilButton = b;
+            councilPaint();
+        },
+        // Tracks waiting for this member's review plus unread player replies, from the open board.
+        count(n) {
+            councilCount = n;
+            councilPaint();
+        },
+        async open() {
+            if (!(await councilCan())) return;
+            if (!boardScript) {
+                boardScript = new Promise((resolve, reject) => {
+                    const script = document.createElement("script");
+                    script.src = "mod/nsws_council.js";
+                    script.onload = resolve;
+                    script.onerror = () => {
+                        boardScript = null;
+                        reject(new Error("Failed to load the Mapping Council board"));
+                    };
+                    document.head.appendChild(script);
+                });
+            }
+            await boardScript;
+            window.__nswsCouncilBoard.open();
+        },
+    };
     // The profile's token shows up a little after the page's scripts.
     let tries = 0;
     const start = () => {

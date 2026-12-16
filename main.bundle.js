@@ -59921,12 +59921,29 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             }
 
             {
+                const councilBtn = document.createElement("button");
+                councilBtn.className = "button nsws-more-item";
+                councilBtn.style.display = "none";
+                councilBtn.innerHTML = '<img src="images/checkmark.svg"> ';
+                councilBtn.append("Mapping Council");
+                councilBtn.addEventListener("click", ( () => {
+                    n.playUIClick();
+                    window.__nswsCouncil?.open().catch(( () => {}));
+                }
+                ));
+                C.get(this, Bc, "f").appendChild(councilBtn);
+                C.get(this, Gc, "f").push(councilBtn);
+                window.__nswsCouncil?.button(councilBtn);
+            }
+
+            {
                 const creditsBtn = document.createElement("button");
                 creditsBtn.className = "button nsws-more-item";
                 creditsBtn.textContent = "Credits";
                 creditsBtn.addEventListener("click", ( () => {
                     n.playUIClick();
                     document.getElementById("nsws-credits-overlay").style.display = "flex";
+                    window.__nswsCreditsCouncil?.();
                 }
                 ));
                 C.get(this, Bc, "f").appendChild(creditsBtn);
@@ -60009,11 +60026,31 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     body.appendChild(makeLinkRow("Kodub", "https://www.kodub.com/apps/polytrack"));
                     body.appendChild(makeLinkRow("Missonance", "https://missonance.github.io/misotweaks/"));
 
-                    body.appendChild(makeSectionTitle("NSWS Routing Council", false));
-                    body.appendChild(makeTextRow("wecouldbefriendz"));
-                    body.appendChild(makeTextRow("sandheadboi"));
-                    body.appendChild(makeTextRow("vanyayuyay_11133"));
-                    body.appendChild(makeTextRow("bringleyw"));
+                    body.appendChild(makeSectionTitle("NSWS Mapping Council", false));
+                    const councilList = document.createElement("div");
+                    body.appendChild(councilList);
+                    const councilFounders = ["wecouldbefriendz", "sandheadboi", "vanyayuyay_11133", "bringleyw"];
+                    // Everyone holding the Mapping Council role is added below the first four, by the name they play under.
+                    const drawCouncil = names => {
+                        councilList.textContent = "";
+                        const seen = new Set();
+                        for (const name of councilFounders.concat(names)) {
+                            const key = String(name).trim().toLowerCase();
+                            if (!key || seen.has(key)) continue;
+                            seen.add(key);
+                            councilList.appendChild(makeTextRow(String(name).trim()));
+                        }
+                    };
+                    drawCouncil([]);
+                    let councilAt = 0;
+                    window.__nswsCreditsCouncil = () => {
+                        if (!window.__nswsApiBase || Date.now() - councilAt < 300000) return;
+                        councilAt = Date.now();
+                        fetch(window.__nswsApiBase + "nsws/council", { credentials: "omit" }).then(r => r.ok ? r.json() : null).then(data => {
+                            if (Array.isArray(data?.members)) drawCouncil(data.members.filter(m => typeof m === "string" && m !== "Unknown").slice(0, 100));
+                            else councilAt = 0;
+                        }).catch(() => { councilAt = 0; });
+                    };
 
                     panel.appendChild(body);
                     overlay.appendChild(panel);

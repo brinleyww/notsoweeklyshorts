@@ -25,7 +25,7 @@
 #nsws-ann a:hover{color:#c4e0ff;}
 #nsws-ann .note{margin-left:.5em;font-size:.6em;opacity:.5;}
 #nsws-ann>.m.poll{order:1;padding-right:46px;max-height:calc(100vh - 40px);overflow-y:auto;pointer-events:auto;}
-body:has(#nrc-overlay) #nsws-ann>.m.poll{display:none;}
+body:has(#nrc-overlay) #nsws-ann>.m.poll,body:has(#nmc-overlay) #nsws-ann>.m.poll{display:none;}
 #nsws-ann .x{pointer-events:auto;position:absolute;right:6px;top:4px;padding:2px 10px;background:none;border:none;color:inherit;font:inherit;font-style:normal;font-size:24px;line-height:1.2;opacity:.5;cursor:pointer;}
 #nsws-ann .x:hover{opacity:1;}
 #nsws-ann .opts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}

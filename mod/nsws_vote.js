@@ -360,7 +360,7 @@
         const main = document.querySelector(".menu-ui > .main-buttons-container");
         const mainUp = main && !main.classList.contains("hidden") && main.offsetParent;
         if (!mainUp && !document.querySelector(".track-selection-ui:not(.hidden)")) return false;
-        return !document.querySelector("dialog[open], #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
+        return !document.querySelector("dialog[open], #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
     }
 
     function wantsAsk(week) {

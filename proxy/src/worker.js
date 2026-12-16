@@ -83,7 +83,7 @@ const SNAPSHOT_TTL_MS = 5 * 60_000;
 // Every instance rereads the ban list from KV this often; each read counts against the free plan's 100k a day.
 const IP_BANS_TTL_MS = 2 * 60_000;
 // These routes check the owner's key themselves, so the owner can always lift a ban from a banned network.
-const OWNER_ROUTE = /^\/nsws\/(live|stats|anticheat|announce|tagadmin|ipban|tracks\/admin|feedback\/admin|crates\/admin)(\/|$)/;
+const OWNER_ROUTE = /^\/nsws\/(live|stats|anticheat|announce|tagadmin|ipban|feedback\/admin|crates\/admin)(\/|$)/;
 // A track the list doesn't have yet (a new week) is looked up again after this long.
 const TRACK_WEEKS_RETRY_MS = 60_000;
 const VOTE_RESULTS_TTL_MS = 30_000;
@@ -2447,7 +2447,7 @@ async function handleCupLink(request, url, env, code, wantsCard) {
     });
 }
 
-// ---- Custom tracks: packs, clubs, campaigns and Race Control submissions (src/trackhub.js) ----
+// ---- Custom tracks: packs, clubs, campaigns and Mapping Council submissions (src/trackhub.js) ----
 
 const FEEDBACK_PREFIX = "/nsws/feedback/";
 
@@ -2606,7 +2606,7 @@ async function handleBeMirror(request, url) {
 // A 4 MB pack or campaign plus the JSON around it.
 const MAX_TRACKS_BODY = 4_400_000;
 const MAX_TRACKS_SMALL_BODY = 16_384;
-const BIG_TRACK_PATHS = new Set(["pack", "campaign/save", "submit", "library/put", "board/submit", "clip-track/put", "assets/publish", "assets/update"]);
+const BIG_TRACK_PATHS = new Set(["pack", "campaign/save", "submit", "submissions/update", "library/put", "board/submit", "clip-track/put", "assets/publish", "assets/update"]);
 // Reads an address may make in a minute; only there to stop sweeps of club codes and ids.
 const TRACK_READS_PER_MIN = 60;
 // Packs never change, so an instance keeps the small ones it has read.
@@ -2693,13 +2693,70 @@ async function clubTags(url, env, cfg, hub, ctx, origin) {
     return withCors(response, origin);
 }
 
+// The Mapping Council: accounts holding the council role (Race Control > Roles), plus the owner. Kept a minute, so an
+// open board doesn't ask Accounts on every request and a role taken away stops working within that minute.
+const COUNCIL_TTL_MS = 60_000;
+const councilSeen = new Map();
+let councilRoll = null;
+
+async function councilWho(token, env, cfg) {
+    if (!HEX64.test(token ?? "")) return null;
+    const userId = await sha256Hex(token);
+    const kept = councilSeen.get(userId);
+    if (kept && kept.until > Date.now()) return kept.who;
+    const owner = cfg.owner || (await isOwner(token, cfg));
+    const found = await accounts(env)?.councilMember(userId);
+    const who = owner || found?.member ? { userId, nickname: found?.nickname || (owner ? "Owner" : "Council member"), owner: !!owner } : null;
+    if (councilSeen.size > 200) councilSeen.clear();
+    councilSeen.set(userId, { who, until: Date.now() + COUNCIL_TTL_MS });
+    return who;
+}
+
+async function councilNames(env) {
+    if (councilRoll && councilRoll.until > Date.now()) return councilRoll.names;
+    const names = ((await accounts(env)?.councilMembers()) ?? []).map((m) => m.nickname);
+    councilRoll = { names, until: Date.now() + COUNCIL_TTL_MS };
+    return names;
+}
+
+async function handleCouncil(request, path, body, hub, env, cfg, origin, reply) {
+    const who = await councilWho(body.token, env, cfg);
+    if (!who) return json({ error: "Only the Mapping Council can open this." }, origin, 403);
+    if (path === "council/pulse") return reply(await hub.councilPulse());
+    if (path === "council/submissions") {
+        const [list, members] = await Promise.all([hub.councilList(who), councilNames(env)]);
+        return reply({ ...list, members, me: { nickname: who.nickname, owner: who.owner } });
+    }
+    const m = /^council\/submission\/([0-9A-Za-z]{12})(?:\/(code|review|note|claim|status|message|delete))?$/.exec(path);
+    if (!m) return reply(null);
+    const id = m[1];
+    switch (m[2]) {
+        case undefined: return reply(await hub.councilDetail(who, id));
+        case "code": return reply(await hub.councilCode(id));
+        case "review": return reply(await hub.councilReview(who, id, { verdict: body.verdict, scores: body.scores, note: body.note, driven: body.driven === true }));
+        case "note": return reply(await hub.councilNote(who, id, { text: body.text }));
+        case "claim": return reply(await hub.councilClaim(who, id, { on: body.on === true, take: body.take === true }));
+        case "status": return reply(await hub.councilStatus(who, id, { status: body.status, week: body.week, slot: body.slot, ownerNote: body.ownerNote, message: body.message }));
+        case "message": return reply(await hub.councilMessage(who, id, { text: body.text }));
+        case "delete": return who.owner ? reply(await hub.councilDelete(id)) : json({ error: "Only the owner can delete a submission." }, origin, 403);
+    }
+    return reply(null);
+}
+
+// The credits name everyone on the Mapping Council.
+async function handleCouncilCredits(request, env, origin) {
+    if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
+    if (request.method !== "GET") return json({ error: "Method not allowed." }, origin, 405);
+    const res = json({ members: await councilNames(env) }, origin);
+    res.headers.set("Cache-Control", "public, max-age=300");
+    return res;
+}
+
 async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx) {
     const path = url.pathname.slice(TRACKS_PREFIX.length);
-    const admin = path.startsWith("admin/");
-    // Race Control's owner routes check the owner's key themselves, so they work from anywhere. An asset's picture is
-    // an <img>, which sends no Origin; it is public and cached, so it works from anywhere too.
+    // An asset's picture is an <img>, which sends no Origin; it is public and cached, so it works from anywhere.
     const picture = request.method === "GET" && /^asset\/[0-9A-Za-z]{9}\/thumb$/.test(path);
-    if (!fromSite && !admin && !picture) return forbidden();
+    if (!fromSite && !picture) return forbidden();
     const origin = requestOrigin || "*";
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(origin) });
     if (request.method !== "GET" && request.method !== "POST") return json({ error: "Method not allowed." }, origin, 405);
@@ -2728,17 +2785,9 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
         if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Bad request." }, origin, 400);
     }
 
-    if (admin) {
-        if (!cfg.owner && !(await isOwner(body.token, cfg))) return json({ error: "Only the owner can do that." }, origin, 403);
-        if (path === "admin/submissions") return reply(await hub.adminSubmissions(String(url.searchParams.get("status") ?? body.status ?? "all")));
-        const m = /^admin\/submission\/([0-9A-Za-z]{12})(?:\/(status|delete|message|messages))?$/.exec(path);
-        if (!m) return reply(null);
-        if (!m[2]) return reply(await hub.adminSubmission(m[1]));
+    if (path.startsWith("council/")) {
         if (request.method !== "POST") return json({ error: "Method not allowed." }, origin, 405);
-        if (m[2] === "delete") return reply(await hub.adminDelete(m[1]));
-        if (m[2] === "message") return reply(await hub.adminMessage(m[1], { text: body.text }));
-        if (m[2] === "messages") return reply(await hub.adminMessages(m[1]));
-        return reply(await hub.adminSetStatus(m[1], { status: body.status, week: body.week, slot: body.slot, ownerNote: body.ownerNote }));
+        return handleCouncil(request, path, body, hub, env, cfg, origin, reply);
     }
 
     const ip = request.headers.get("CF-Connecting-IP") || "";
@@ -2828,6 +2877,10 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
         case "campaign/delete": return reply(await hub.deleteCampaign({ userId, clubId, campaignId: body.campaignId }));
         case "submit": return reply(await hub.submit({
             userId, ipKey, nickname, code: body.code, mode: body.mode, name: body.name, author: body.author,
+            trackId: body.trackId, env: body.env, note: body.note,
+        }));
+        case "submissions/update": return reply(await hub.submissionUpdate({
+            userId, ipKey, id: body.id, code: body.code, mode: body.mode, name: body.name, author: body.author,
             trackId: body.trackId, env: body.env, note: body.note,
         }));
         case "submissions/mine": return reply(await hub.mySubmissions({ userId }));
@@ -3188,6 +3241,14 @@ export default {
                     noteDoError(err);
                     console.error("feedback error:", err && err.message);
                     return doLimited() ? busy(origin) : json({ error: "Something went wrong on the server. Try again in a moment." }, origin, 500);
+                }
+            }
+            if (url.pathname === "/nsws/council") {
+                try {
+                    return await handleCouncilCredits(request, env, requestOrigin || "*");
+                } catch (err) {
+                    noteDoError(err);
+                    return json({ members: [] }, requestOrigin || "*", 503);
                 }
             }
             if (/^\/nsws\/(names|clips|share|refer|tags|bingo|grind|presets|blocks)\//.test(url.pathname)) {

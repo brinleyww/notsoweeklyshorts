@@ -1,5 +1,5 @@
 // TrackHub: shared track packs (?tracks= and /t/ links), clubs and their campaigns, and the
-// tracks players send to Race Control. One Durable Object ("global"). An account is the
+// tracks players send to the Mapping Council. One Durable Object ("global"). An account is the
 // game's userId, the SHA-256 of its private token, worked out by the Worker; no token reaches here.
 // Every method answers either its result or { status, error } with a sentence for the player.
 
@@ -16,7 +16,10 @@ const MEMBER_REF = /^[0-9a-f]{12,64}$/;
 const PACK_TEXT = /^NSWSPack1[A-Za-z0-9_-]+=*$/;
 const TAG = /^[A-Za-z0-9]{1,5}$/;
 const MODES = new Set(["normal", "rocket", "royale"]);
-const STATUSES = new Set(["new", "planned", "rejected"]);
+// shortlist: the council likes it but hasn't given it a week. changes: the player was asked for a new version.
+const STATUSES = new Set(["new", "shortlist", "changes", "planned", "rejected"]);
+const VERDICTS = new Set(["yes", "maybe", "no"]);
+const SCORES = ["flow", "scenery", "fun", "fresh"];
 const ROLE_ORDER = "CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END";
 
 // Characters; pack codes and track codes are ASCII, so also bytes.
@@ -55,6 +58,11 @@ const SUB_THREAD = 60;
 const SUB_REPLIES_IN_A_ROW = 3;
 const SUB_REPLIES_PER_DAY = 20;
 const ADMIN_LIST = 1000;
+const SUB_UPDATES_PER_DAY = 5;
+const COUNCIL_NOTES = 200;
+const COUNCIL_NOTES_PER_DAY = 300;
+// A claim nobody renewed stops counting, so a forgotten one never blocks a track.
+const CLAIM_MS = 3 * 86_400_000;
 const MAX_SLOT = 99;
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -186,11 +194,36 @@ export class TrackHub extends DurableObject {
         } catch {
             this.sql.exec("ALTER TABLE submissions ADD COLUMN slot INTEGER");
         }
-        // Messages between Race Control and a submission's player. seen: the other side has read it.
+        // Messages between the Mapping Council and a submission's player (who "owner" is the council). seen: the other side has read it.
         this.sql.exec(`CREATE TABLE IF NOT EXISTS sub_msgs (id INTEGER PRIMARY KEY AUTOINCREMENT, sub_id TEXT NOT NULL, user_id TEXT NOT NULL,
             who TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0)`);
         this.sql.exec("CREATE INDEX IF NOT EXISTS sub_msgs_sub ON sub_msgs(sub_id, id)");
         this.sql.exec("CREATE INDEX IF NOT EXISTS sub_msgs_unseen ON sub_msgs(user_id, who, seen)");
+        // claim_*: the council member testing the track right now. rev: 2 and up once the player has sent a new version.
+        for (const [col, type] of [["claim_id", "TEXT"], ["claim_name", "TEXT"], ["claim_at", "INTEGER"], ["rev", "INTEGER NOT NULL DEFAULT 1"], ["updated", "INTEGER"]]) {
+            try {
+                this.sql.exec(`SELECT ${col} FROM submissions LIMIT 0`);
+            } catch {
+                this.sql.exec(`ALTER TABLE submissions ADD COLUMN ${col} ${type}`);
+            }
+        }
+        // by_name: the council member who wrote it; players only ever see "Mapping Council".
+        try {
+            this.sql.exec("SELECT by_name FROM sub_msgs LIMIT 0");
+        } catch {
+            this.sql.exec("ALTER TABLE sub_msgs ADD COLUMN by_name TEXT");
+        }
+        // One review per council member and submission. rev: the version it was written for.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS sub_reviews (sub_id TEXT NOT NULL, user_id TEXT NOT NULL, nickname TEXT NOT NULL, verdict TEXT NOT NULL,
+            scores TEXT NOT NULL, note TEXT NOT NULL, driven INTEGER NOT NULL, rev INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (sub_id, user_id))`);
+        // The council's own talk about a submission (kind "note") and what was done to it (kind "log"). Players never see it.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS sub_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, sub_id TEXT NOT NULL, user_id TEXT NOT NULL,
+            nickname TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, at INTEGER NOT NULL)`);
+        this.sql.exec("CREATE INDEX IF NOT EXISTS sub_notes_sub ON sub_notes(sub_id, id)");
+        // The last sub_notes id each member has seen on a submission.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS sub_reads (user_id TEXT NOT NULL, sub_id TEXT NOT NULL, last INTEGER NOT NULL, PRIMARY KEY (user_id, sub_id))");
+        // Goes up with every change to a submission, so an open board asks for the list again only when it moved.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS sub_stamp (id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)");
         // Daily counters for the rate limits, keyed like "pack:ip:<hash>". Day = UTC days since 1970.
         this.sql.exec("CREATE TABLE IF NOT EXISTS limits (day INTEGER NOT NULL, key TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, key))");
         // Each account's My Tracks; the code is in blobs (kind "l", ref "<user_id>:<id>").
@@ -665,7 +698,11 @@ export class TrackHub extends DurableObject {
         return { campaign: { id: c.id, clubId: c.club_id, name: c.name, created: c.created, updated: c.updated, tracks } };
     }
 
-    // ---- Race Control submissions ----
+    // ---- Mapping Council submissions ----
+
+    subTouch() {
+        this.sql.exec("INSERT INTO sub_stamp (id, n) VALUES (0, 1) ON CONFLICT (id) DO UPDATE SET n = n + 1");
+    }
 
     submit({ userId, ipKey, nickname, code, mode, name, author, trackId, env, note }) {
         const text = typeof code === "string" ? code.trim() : "";
@@ -673,7 +710,7 @@ export class TrackHub extends DurableObject {
         if (!text.startsWith("NSWSPack1") && !text.startsWith("PolyTrack")) return fail(400, "That isn't a track code.");
         if (text.length > MAX_SUBMISSION) return fail(413, "That track is too big to send (2 MB at most).");
         const waiting = this.first("SELECT COUNT(*) AS n FROM submissions WHERE user_id = ? AND status = 'new'", userId).n;
-        if (waiting >= SUBMITS_WAITING) return fail(409, `You have ${SUBMITS_WAITING} tracks waiting for Race Control already. Wait until some are looked at.`);
+        if (waiting >= SUBMITS_WAITING) return fail(409, `You have ${SUBMITS_WAITING} tracks waiting for the Mapping Council already. Wait until some are looked at.`);
         const keys = ["sub:ip:" + ipKey, "sub:u:" + userId];
         if (this.overLimit(keys, SUBMITS_PER_DAY) || this.overBytes(ipKey, text.length)) return fail(429, `You can send ${SUBMITS_PER_DAY} tracks a day. Try again tomorrow.`);
         // One an hour: per account from its last submission, per address per clock hour.
@@ -694,8 +731,35 @@ export class TrackHub extends DurableObject {
             this.putBlob("s", id, text);
             this.countHit([...keys, hourKey]);
             this.countHit(["bytes:ip:" + ipKey], text.length);
+            this.subTouch();
         });
         return { ok: true, id };
+    }
+
+    // A new version of a track that is still waiting, or that the council asked changes for. Reviews stay, marked with
+    // the version they were written for.
+    submissionUpdate({ userId, ipKey, id, code, mode, name, author, trackId, env, note }) {
+        const row = HUB_ID.test(id ?? "") ? this.first("SELECT id, status, rev, nickname FROM submissions WHERE id = ? AND user_id = ?", id, userId) : null;
+        if (!row) return fail(404, "That submission isn't there any more.");
+        if (row.status !== "new" && row.status !== "changes") return fail(409, "That submission has been decided, so it can't be changed any more.");
+        const text = typeof code === "string" ? code.trim() : "";
+        if (!text.startsWith("NSWSPack1") && !text.startsWith("PolyTrack")) return fail(400, "That isn't a track code.");
+        if (text.length > MAX_SUBMISSION) return fail(413, "That track is too big to send (2 MB at most).");
+        if (text === this.getBlob("s", row.id)) return fail(409, "That's the same track the Mapping Council already has.");
+        const keys = ["subupd:u:" + userId];
+        if (this.overLimit(keys, SUB_UPDATES_PER_DAY) || this.overBytes(ipKey, text.length)) return fail(429, `You can send ${SUB_UPDATES_PER_DAY} new versions a day. Try again tomorrow.`);
+        const rev = (row.rev || 1) + 1, now = Date.now(), why = cleanLines(note, MAX_NOTE);
+        this.ctx.storage.transactionSync(() => {
+            this.sql.exec(`UPDATE submissions SET name = ?, author = ?, track_id = ?, env = ?, mode = ?, size = ?, rev = ?, updated = ?, status = 'new',
+                claim_id = NULL, claim_name = NULL, claim_at = NULL WHERE id = ?`, moderate(name, MAX_TRACK_NAME) || "Untitled", moderate(author, MAX_AUTHOR),
+                trackIdOf(trackId), moderate(env, MAX_ENV), modeOf(mode), text.length, rev, now, row.id);
+            this.dropBlob("s", row.id);
+            this.putBlob("s", row.id, text);
+            this.subLog(row.id, { userId, nickname: row.nickname }, "sent version " + rev + (why ? ": " + why : ""));
+            this.countHit(keys);
+            this.countHit(["bytes:ip:" + ipKey], text.length);
+        });
+        return { ok: true, id: row.id, rev };
     }
 
     // ---- track stats ----
@@ -951,11 +1015,11 @@ export class TrackHub extends DurableObject {
     }
 
     mySubmissions({ userId }) {
-        const rows = this.sql.exec("SELECT id, name, mode, status, week, slot, created, owner_note FROM submissions WHERE user_id = ? ORDER BY created DESC LIMIT ?",
+        const rows = this.sql.exec("SELECT id, name, mode, status, week, slot, created, owner_note, rev FROM submissions WHERE user_id = ? ORDER BY created DESC LIMIT ?",
             userId, MY_SUBMISSIONS).toArray();
         const talk = new Set(this.sql.exec("SELECT DISTINCT sub_id FROM sub_msgs WHERE user_id = ?", userId).toArray().map((m) => m.sub_id));
         return { submissions: rows.map((s) => ({
-            id: s.id, name: s.name, mode: s.mode, status: s.status, week: s.week, slot: s.slot ?? null, created: s.created, ownerNote: s.owner_note,
+            id: s.id, name: s.name, mode: s.mode, status: s.status, week: s.week, slot: s.slot ?? null, created: s.created, ownerNote: s.owner_note, rev: s.rev || 1,
             messages: talk.has(s.id) ? this.subThread(s.id) : [],
         })) };
     }
@@ -967,7 +1031,7 @@ export class TrackHub extends DurableObject {
         return rows.reverse().map((m) => ({ who: m.who, text: m.text, at: m.at, seen: !!m.seen }));
     }
 
-    // Submissions with a Race Control message this player hasn't opened yet; the page asks when it loads.
+    // Submissions with a council message this player hasn't opened yet; the page asks when it loads.
     subInbox({ userId }) {
         const ids = this.sql.exec("SELECT DISTINCT sub_id FROM sub_msgs WHERE user_id = ? AND who = 'owner' AND seen = 0 LIMIT 5", userId).toArray();
         const threads = [];
@@ -990,52 +1054,157 @@ export class TrackHub extends DurableObject {
         if (!body) return fail(400, "Write a reply first.");
         const last = this.sql.exec("SELECT who FROM sub_msgs WHERE sub_id = ? ORDER BY id DESC LIMIT ?", row.id, SUB_REPLIES_IN_A_ROW).toArray();
         if (!last.some((m) => m.who === "owner")) {
-            return fail(429, last.length ? "Race Control hasn't answered your last replies yet. Wait for an answer." : "You can reply once Race Control has written to you.");
+            return fail(429, last.length ? "The Mapping Council hasn't answered your last replies yet. Wait for an answer." : "You can reply once the Mapping Council has written to you.");
         }
         const keys = ["subreply:user:" + userId];
         if (this.overLimit(keys, SUB_REPLIES_PER_DAY)) return fail(429, "That's enough replies for today. Try again tomorrow.");
         this.countHit(keys);
         this.sql.exec("INSERT INTO sub_msgs (sub_id, user_id, who, text, at) VALUES (?, ?, 'player', ?, ?)", row.id, userId, body, Date.now());
         this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'owner' AND seen = 0", row.id);
+        this.subTouch();
         return { messages: this.subThread(row.id) };
     }
 
-    adminMessage(id, { text }) {
-        const row = HUB_ID.test(id ?? "") ? this.first("SELECT id, user_id FROM submissions WHERE id = ?", id) : null;
-        if (!row) return fail(404, "That submission was deleted.");
-        const body = cleanLines(String(text ?? ""), MAX_NOTE);
-        if (!body) return fail(400, "Write a message first.");
-        this.sql.exec("INSERT INTO sub_msgs (sub_id, user_id, who, text, at) VALUES (?, ?, 'owner', ?, ?)", row.id, row.user_id, body, Date.now());
-        this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'player' AND seen = 0", row.id);
-        this.sql.exec("UPDATE submissions SET owner_note = ? WHERE id = ?", body, row.id);
-        return { messages: this.subThread(row.id), ownerNote: body };
+    // ---- the Mapping Council's board ----
+    // who = { userId, nickname, owner }, worked out by the Worker from the member's token.
+
+    subLog(subId, who, text) {
+        this.sql.exec("INSERT INTO sub_notes (sub_id, user_id, nickname, kind, text, at) VALUES (?, ?, ?, 'log', ?, ?)", subId, who.userId, nick(who.nickname), text, Date.now());
+        this.subTouch();
     }
 
-    // Race Control opening a thread has read the player's replies.
-    adminMessages(id) {
-        const row = HUB_ID.test(id ?? "") ? this.first("SELECT id FROM submissions WHERE id = ?", id) : null;
-        if (!row) return fail(404, "That submission was deleted.");
-        this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'player' AND seen = 0", row.id);
-        return { messages: this.subThread(row.id) };
+    subRow(id) {
+        return HUB_ID.test(id ?? "") ? this.first("SELECT * FROM submissions WHERE id = ?", id) : null;
     }
 
-    adminSubmissions(status) {
-        const rows = STATUSES.has(status)
-            ? this.sql.exec("SELECT * FROM submissions WHERE status = ? ORDER BY created DESC LIMIT ?", status, ADMIN_LIST).toArray()
-            : this.sql.exec("SELECT * FROM submissions ORDER BY created DESC LIMIT ?", ADMIN_LIST).toArray();
+    councilPulse() {
+        return { stamp: this.first("SELECT n FROM sub_stamp WHERE id = 0")?.n ?? 0 };
+    }
+
+    // Everything the board's list shows, without codes or texts.
+    councilList(who) {
+        const rows = this.sql.exec("SELECT * FROM submissions ORDER BY created DESC LIMIT ?", ADMIN_LIST).toArray();
         const talk = new Map();
         for (const m of this.sql.exec("SELECT sub_id, COUNT(*) AS n, SUM(who = 'player' AND seen = 0) AS unread FROM sub_msgs GROUP BY sub_id").toArray()) talk.set(m.sub_id, m);
-        return { submissions: rows.map((s) => ({ ...submissionView(s), msgs: talk.get(s.id)?.n ?? 0, replies: talk.get(s.id)?.unread ?? 0 })) };
+        const reviews = new Map();
+        for (const r of this.sql.exec("SELECT sub_id, user_id, nickname, verdict, scores, rev FROM sub_reviews").toArray()) {
+            let t = reviews.get(r.sub_id);
+            if (!t) reviews.set(r.sub_id, (t = { yes: 0, maybe: 0, no: 0, n: 0, sum: 0, marks: 0, by: [], mine: null, mineRev: null }));
+            if (t[r.verdict] != null) t[r.verdict]++;
+            t.n++;
+            t.by.push(r.nickname);
+            for (const v of Object.values(readScores(r.scores))) {
+                t.sum += v;
+                t.marks++;
+            }
+            if (r.user_id === who.userId) {
+                t.mine = r.verdict;
+                t.mineRev = r.rev;
+            }
+        }
+        const notes = new Map();
+        for (const n of this.sql.exec("SELECT sub_id, COUNT(*) AS n, MAX(id) AS top FROM sub_notes WHERE kind = 'note' GROUP BY sub_id").toArray()) notes.set(n.sub_id, n);
+        const read = new Map();
+        for (const r of this.sql.exec("SELECT sub_id, last FROM sub_reads WHERE user_id = ?", who.userId).toArray()) read.set(r.sub_id, r.last);
+        return {
+            ...this.councilPulse(),
+            submissions: rows.map((s) => {
+                const t = reviews.get(s.id), n = notes.get(s.id);
+                return {
+                    ...submissionView(s), msgs: talk.get(s.id)?.n ?? 0, replies: talk.get(s.id)?.unread ?? 0,
+                    yes: t?.yes ?? 0, maybe: t?.maybe ?? 0, no: t?.no ?? 0, reviews: t?.n ?? 0, reviewers: t?.by ?? [],
+                    score: t?.marks ? Math.round((t.sum / t.marks) * 10) / 10 : null, mine: t?.mine ?? null, mineRev: t?.mineRev ?? null,
+                    notes: n?.n ?? 0, unread: !!n && n.top > (read.get(s.id) ?? 0), claim: claimView(s, who),
+                };
+            }),
+        };
     }
 
-    adminSubmission(id) {
-        const row = HUB_ID.test(id ?? "") ? this.first("SELECT * FROM submissions WHERE id = ?", id) : null;
+    // One submission with its reviews, the council's talk and the messages with the player. Opening it has read them.
+    councilDetail(who, id) {
+        const row = this.subRow(id);
         if (!row) return fail(404, "That submission was deleted.");
-        return { submission: { ...submissionView(row), code: this.getBlob("s", row.id) } };
+        const reviews = this.sql.exec("SELECT user_id, nickname, verdict, scores, note, driven, rev, at FROM sub_reviews WHERE sub_id = ? ORDER BY at", row.id).toArray();
+        const notes = this.sql.exec("SELECT id, user_id, nickname, kind, text, at FROM sub_notes WHERE sub_id = ? ORDER BY id DESC LIMIT ?", row.id, COUNCIL_NOTES).toArray().reverse();
+        const top = notes.length ? notes[notes.length - 1].id : 0;
+        if (top) this.sql.exec("INSERT INTO sub_reads (user_id, sub_id, last) VALUES (?, ?, ?) ON CONFLICT (user_id, sub_id) DO UPDATE SET last = MAX(last, excluded.last)", who.userId, row.id, top);
+        if (this.first("SELECT 1 AS x FROM sub_msgs WHERE sub_id = ? AND who = 'player' AND seen = 0 LIMIT 1", row.id)) {
+            this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'player' AND seen = 0", row.id);
+            this.subTouch();
+        }
+        const messages = this.sql.exec("SELECT who, text, at, seen, by_name FROM sub_msgs WHERE sub_id = ? ORDER BY id DESC LIMIT ?", row.id, SUB_THREAD).toArray().reverse();
+        return {
+            submission: { ...submissionView(row), claim: claimView(row, who) },
+            reviews: reviews.map((r) => ({
+                nickname: r.nickname, verdict: r.verdict, scores: readScores(r.scores), note: r.note, driven: !!r.driven, rev: r.rev, at: r.at, me: r.user_id === who.userId,
+            })),
+            notes: notes.map((n) => ({ id: n.id, nickname: n.nickname, kind: n.kind, text: n.text, at: n.at, me: n.user_id === who.userId })),
+            messages: messages.map((m) => ({ who: m.who, text: m.text, at: m.at, seen: !!m.seen, by: m.by_name ?? null })),
+        };
     }
 
-    adminSetStatus(id, { status, week, slot, ownerNote }) {
-        const row = HUB_ID.test(id ?? "") ? this.first("SELECT * FROM submissions WHERE id = ?", id) : null;
+    councilCode(id) {
+        const row = this.subRow(id);
+        if (!row) return fail(404, "That submission was deleted.");
+        return { code: this.getBlob("s", row.id), rev: row.rev || 1 };
+    }
+
+    // A member's own review; sending no verdict takes it back.
+    councilReview(who, id, { verdict, scores, note, driven }) {
+        const row = this.subRow(id);
+        if (!row) return fail(404, "That submission was deleted.");
+        if (verdict == null || verdict === "") {
+            this.sql.exec("DELETE FROM sub_reviews WHERE sub_id = ? AND user_id = ?", row.id, who.userId);
+        } else {
+            if (!VERDICTS.has(verdict)) return fail(400, "Pick Yes, Maybe or No.");
+            const marks = {};
+            for (const key of SCORES) {
+                const v = Number(scores?.[key]);
+                if (Number.isInteger(v) && v >= 1 && v <= 5) marks[key] = v;
+            }
+            this.sql.exec(`INSERT INTO sub_reviews (sub_id, user_id, nickname, verdict, scores, note, driven, rev, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (sub_id, user_id) DO UPDATE SET nickname = excluded.nickname, verdict = excluded.verdict, scores = excluded.scores,
+                note = excluded.note, driven = excluded.driven, rev = excluded.rev, at = excluded.at`,
+                row.id, who.userId, nick(who.nickname), verdict, JSON.stringify(marks), cleanLines(String(note ?? ""), MAX_NOTE), driven ? 1 : 0, row.rev || 1, Date.now());
+        }
+        this.subTouch();
+        return this.councilDetail(who, row.id);
+    }
+
+    councilNote(who, id, { text }) {
+        const row = this.subRow(id);
+        if (!row) return fail(404, "That submission was deleted.");
+        const body = cleanLines(String(text ?? ""), MAX_NOTE);
+        if (!body) return fail(400, "Write something first.");
+        const keys = ["cnote:u:" + who.userId];
+        if (this.overLimit(keys, COUNCIL_NOTES_PER_DAY)) return fail(429, "That's a lot of notes for one day. Try again tomorrow.");
+        this.countHit(keys);
+        this.sql.exec("INSERT INTO sub_notes (sub_id, user_id, nickname, kind, text, at) VALUES (?, ?, ?, 'note', ?, ?)", row.id, who.userId, nick(who.nickname), body, Date.now());
+        this.subTouch();
+        return this.councilDetail(who, row.id);
+    }
+
+    // "I'm testing this one": one member at a time, so two don't do the same work. take replaces someone else's claim.
+    councilClaim(who, id, { on, take }) {
+        const row = this.subRow(id);
+        if (!row) return fail(404, "That submission was deleted.");
+        const held = claimView(row, who);
+        if (on) {
+            if (held && !held.me && !take) return fail(409, held.name + " is already testing this one.");
+            this.sql.exec("UPDATE submissions SET claim_id = ?, claim_name = ?, claim_at = ? WHERE id = ?", who.userId, nick(who.nickname), Date.now(), row.id);
+            if (!held?.me) this.subLog(row.id, who, held ? "took over testing from " + held.name : "is testing it");
+        } else if (held) {
+            if (!held.me && !who.owner) return fail(403, "Only " + held.name + " can let go of it.");
+            this.sql.exec("UPDATE submissions SET claim_id = NULL, claim_name = NULL, claim_at = NULL WHERE id = ?", row.id);
+            this.subLog(row.id, who, held.me ? "stopped testing it" : "cleared " + held.name + "'s claim");
+        }
+        this.subTouch();
+        return this.councilDetail(who, row.id);
+    }
+
+    // ownerNote is the quiet note under My submissions; message also pops up for the player, who can answer it.
+    councilStatus(who, id, { status, week, slot, ownerNote, message }) {
+        const row = this.subRow(id);
         if (!row) return fail(404, "That submission was deleted.");
         if (!STATUSES.has(status)) return fail(400, "Unknown status.");
         let planned = row.week;
@@ -1050,21 +1219,55 @@ export class TrackHub extends DurableObject {
             else if (Number.isInteger(Number(slot)) && Number(slot) >= 1 && Number(slot) <= MAX_SLOT) map = Number(slot);
             else return fail(400, `The map number must be a whole number from 1 to ${MAX_SLOT}.`);
         }
-        if (status !== "planned" || planned == null) map = null;
-        const note = ownerNote === undefined ? row.owner_note : cleanLines(String(ownerNote ?? ""), MAX_NOTE);
-        this.sql.exec("UPDATE submissions SET status = ?, week = ?, slot = ?, owner_note = ? WHERE id = ?", status, planned, map, note, row.id);
-        return { submission: submissionView({ ...row, status, week: planned, slot: map, owner_note: note }) };
+        if (status !== "planned") planned = null;
+        if (planned == null) map = null;
+        if (status === "planned" && planned == null) return fail(400, "A planned track needs a week.");
+        const told = cleanLines(String(message ?? ""), MAX_NOTE);
+        if (status === "changes" && !told) return fail(400, "Tell the player what to change first.");
+        const note = told || (ownerNote === undefined ? row.owner_note : cleanLines(String(ownerNote ?? ""), MAX_NOTE));
+        const same = status === row.status && planned === row.week && map === (row.slot ?? null);
+        const done = status === "planned" || status === "rejected";
+        this.ctx.storage.transactionSync(() => {
+            this.sql.exec("UPDATE submissions SET status = ?, week = ?, slot = ?, owner_note = ? WHERE id = ?", status, planned, map, note, row.id);
+            if (done) this.sql.exec("UPDATE submissions SET claim_id = NULL, claim_name = NULL, claim_at = NULL WHERE id = ?", row.id);
+            if (told) this.addCouncilMessage(row, who, told);
+            if (!same) {
+                this.subLog(row.id, who, status === "planned" ? "planned it for week " + planned + (map ? ", map " + map : "")
+                    : status === "rejected" ? "rejected it" : status === "shortlist" ? "shortlisted it"
+                    : status === "changes" ? "asked the player for changes" : "moved it back to New");
+            }
+            this.subTouch();
+        });
+        return this.councilDetail(who, row.id);
     }
 
-    adminDelete(id) {
+    addCouncilMessage(row, who, body) {
+        this.sql.exec("INSERT INTO sub_msgs (sub_id, user_id, who, text, at, by_name) VALUES (?, ?, 'owner', ?, ?, ?)", row.id, row.user_id, body, Date.now(), nick(who.nickname));
+        this.sql.exec("UPDATE sub_msgs SET seen = 1 WHERE sub_id = ? AND who = 'player' AND seen = 0", row.id);
+    }
+
+    councilMessage(who, id, { text }) {
+        const row = this.subRow(id);
+        if (!row) return fail(404, "That submission was deleted.");
+        const body = cleanLines(String(text ?? ""), MAX_NOTE);
+        if (!body) return fail(400, "Write a message first.");
+        this.addCouncilMessage(row, who, body);
+        this.sql.exec("UPDATE submissions SET owner_note = ? WHERE id = ?", body, row.id);
+        this.subTouch();
+        return this.councilDetail(who, row.id);
+    }
+
+    councilDelete(id) {
         if (!HUB_ID.test(id ?? "")) return fail(404, "That submission was already deleted.");
         this.ctx.storage.transactionSync(() => {
+            for (const table of ["sub_msgs", "sub_reviews", "sub_notes", "sub_reads"]) this.sql.exec(`DELETE FROM ${table} WHERE sub_id = ?`, id);
             this.sql.exec("DELETE FROM submissions WHERE id = ?", id);
-            this.sql.exec("DELETE FROM sub_msgs WHERE sub_id = ?", id);
             this.dropBlob("s", id);
+            this.subTouch();
         });
         return { ok: true };
     }
+
 
     // ---- public assets ----
 
@@ -1263,10 +1466,26 @@ function cleanKeywords(kw) {
     return [...words].join(" ").slice(0, ASSET_KW_MAX);
 }
 
+function readScores(text) {
+    try {
+        const o = JSON.parse(text);
+        const out = {};
+        for (const key of SCORES) if (Number.isInteger(o?.[key])) out[key] = o[key];
+        return out;
+    } catch {
+        return {};
+    }
+}
+
+function claimView(s, who) {
+    if (!s.claim_id || !(Date.now() - (s.claim_at || 0) < CLAIM_MS)) return null;
+    return { name: s.claim_name || "Someone", at: s.claim_at, me: s.claim_id === who.userId };
+}
+
 function submissionView(s) {
     return {
         id: s.id, name: s.name, author: s.author, trackId: s.track_id, env: s.env, mode: s.mode, note: s.note,
         nickname: s.nickname, userId12: s.user_id.slice(0, 12), created: s.created, status: s.status, week: s.week,
-        slot: s.slot ?? null, ownerNote: s.owner_note, size: s.size,
+        slot: s.slot ?? null, ownerNote: s.owner_note, size: s.size, rev: s.rev || 1, updated: s.updated ?? null,
     };
 }

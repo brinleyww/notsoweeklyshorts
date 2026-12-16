@@ -1569,7 +1569,7 @@
         T()?.openLibrary?.("clubs");
     }
 
-    // Race Control's "add all to a club campaign": tracks go into the club's campaigns named base, base 2, ... (25 tracks
+    // The Mapping Council board's "add all to a club campaign": tracks go into the club's campaigns named base, base 2, ... (25 tracks
     // and 4 MB each), after the last track already there; tracks already in one of them are left out.
     async function fillCampaigns({ code, base, tracks, progress }) {
         const u = needUser();

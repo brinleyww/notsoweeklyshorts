@@ -43,7 +43,7 @@
             help: "Royale: after you cross a checkpoint, a reset puts you at another checkpoint with that number, where the next section starts. With more than two, pick it: Select tool, click the checkpoint, Royale spawn (Shift + S). Picks show green.",
         },
     ];
-    const STATUS = { new: "Waiting for review", planned: "Planned", rejected: "Not picked" };
+    const STATUS = { new: "Waiting for review", shortlist: "In review", changes: "Changes asked", planned: "Planned", rejected: "Not picked" };
 
     const CSS = `
 #nsws-editor{position:fixed;inset:0;z-index:10000;display:flex;flex-direction:column;background:#192042;color:#fff;font-family:ForcedSquare,Arial,sans-serif;}
@@ -171,6 +171,9 @@
 #nsws-editor .nse-talk:hover{background:rgba(255,255,255,.2);}
 #nsws-editor .nse-sub .st-planned{color:#96ff96;}
 #nsws-editor .nse-sub .st-rejected{color:#ff9a9a;}
+#nsws-editor .nse-sub .st-changes{color:#ffc94a;}
+#nsws-editor .nse-talk:disabled{opacity:.5;cursor:default;}
+#nsws-editor .nse-sub .nse-talk{margin-right:6px;}
 #nsws-editor .nse-actions{flex-shrink:0;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:10px 18px;background:#212b58;}
 @media (max-width:700px){#nsws-editor .button{font-size:15px;padding:4px 9px;}#nsws-editor .nse-seg>button{font-size:14px;padding:4px 6px;}#nsws-editor select{max-width:150px;font-size:14px;}#nsws-editor .nse-help{flex-basis:100%;}}
 `;
@@ -1652,7 +1655,7 @@
         if (await editTrack(reply.name, { before, quiet: true })) note('Editing "' + reply.name + '".', "good");
     }
 
-    // Library mode: a My Tracks entry opens as itself. A code from elsewhere (Race Control) opens its My Tracks entry when
+    // Library mode: a My Tracks entry opens as itself. A code from elsewhere (the council board) opens its My Tracks entry when
     // there is one, else as a new track that the editor's Save adds.
     async function openFromLibrary(job) {
         const T = lib();
@@ -1780,13 +1783,13 @@
         const modeHelp = el("div", "nse-dimtext", MODES.find((m) => m.id === mode).help);
         const noteBox = el("textarea");
         noteBox.maxLength = 500;
-        noteBox.placeholder = "Anything Race Control should know (optional)";
+        noteBox.placeholder = "Anything the Mapping Council should know (optional)";
         const status = el("p");
         const mine = el("div");
         mine.appendChild(el("p", "nse-dimtext", "Loading..."));
 
         const body = [
-            el("p", null, "Suggest this track for a future Not So Weekly Shorts week. Race Control reviews every track, and you can follow it here."),
+            el("p", null, "Suggest this track for a future Not So Weekly Shorts week. The Mapping Council reviews every track, and you can follow it here."),
             el("p", "bad", "Keep this track to yourself after you submit it: don't post or share it anywhere (code, link, video or screenshots). A submitted track that has been posted is disqualified."),
             el("div", "nse-sec", "Track"),
             row("Name", info.name || t.name),
@@ -1832,20 +1835,41 @@
                 renderMode();
                 T.markSubmitted?.(t.code, { id: answer?.id || "", at: Date.now() }).catch(() => {});
                 status.className = "good";
-                status.textContent = "Submitted! Race Control will take a look. Remember: don't post this track anywhere, or it gets disqualified.";
+                status.textContent = "Submitted! The Mapping Council will take a look. Remember: don't post this track anywhere, or it gets disqualified.";
                 sent = true;
-                loadMine(mine, user.token);
+                loadMine(mine, user.token, update);
             }).then(() => {
                 if (sent) b.disabled = true;
             });
         }, "images/share.svg", true);
         dialog("Submit to Weekly Shorts", body, [button("Close", () => closeDialog(), "images/back.svg"), send]);
+        // The track open now replaces a submission that is still waiting or that the council asked changes for.
+        const update = async (s) => {
+            const me = T.user?.() || {};
+            const answer = await T.api("nsws/tracks/submissions/update", {
+                token: me.token,
+                id: s.id,
+                code: await T.packCode([{ code: t.code, mode }], info.name || t.name),
+                mode,
+                name: info.name || t.name,
+                author: info.author || "",
+                trackId: info.trackId || null,
+                env: info.env ?? null,
+                note: noteBox.value.trim().slice(0, 500),
+            });
+            setModeFor(t, mode);
+            renderMode();
+            T.markSubmitted?.(t.code, { id: s.id, at: Date.now() }).catch(() => {});
+            status.className = "good";
+            status.textContent = "Sent version " + (answer?.rev || 2) + " of \"" + (s.name || "your track") + "\". The Mapping Council will look at it again.";
+            loadMine(mine, me.token, update);
+        };
         const user = T.user?.() || {};
-        if (user.token) loadMine(mine, user.token);
+        if (user.token) loadMine(mine, user.token, update);
         else mine.firstChild.textContent = "Your submissions show here once your player token is ready.";
     }
 
-    async function loadMine(box, token) {
+    async function loadMine(box, token, update) {
         let list;
         try {
             list = (await lib().api("nsws/tracks/submissions/mine", { token }))?.submissions || [];
@@ -1863,15 +1887,43 @@
         for (const s of list) {
             const item = el("div", "nse-sub");
             const top = el("div");
-            top.append(el("span", null, s.name || "Untitled"), el("span", "st-" + s.status, s.status === "planned" && s.week ? "Planned for week " + s.week + (s.slot ? ", map " + s.slot : "") : STATUS[s.status] || s.status || ""));
+            top.append(el("span", null, (s.name || "Untitled") + (s.rev > 1 ? " (version " + s.rev + ")" : "")), el("span", "st-" + s.status, s.status === "planned" && s.week ? "Planned for week " + s.week + (s.slot ? ", map " + s.slot : "") : STATUS[s.status] || s.status || ""));
             const sub = el("div", "dim");
-            sub.append(el("span", null, s.created ? new Date(s.created).toLocaleDateString() : ""), el("span", null, s.ownerNote ? "Race Control: " + s.ownerNote : ""));
+            sub.append(el("span", null, s.created ? new Date(s.created).toLocaleDateString() : ""), el("span", null, s.ownerNote ? "Mapping Council: " + s.ownerNote : ""));
             item.append(top, sub);
             if (s.messages?.length && window.__nswsSubMsgs) {
-                const talk = el("button", "nse-talk", "Messages with Race Control (" + s.messages.length + ")");
+                const talk = el("button", "nse-talk", "Messages with the Mapping Council (" + s.messages.length + ")");
                 talk.type = "button";
-                talk.addEventListener("click", () => window.__nswsSubMsgs.open(s).then(() => box.isConnected && loadMine(box, token)));
+                talk.addEventListener("click", () => window.__nswsSubMsgs.open(s).then(() => box.isConnected && loadMine(box, token, update)));
                 item.appendChild(talk);
+            }
+            if (update && (s.status === "changes" || s.status === "new")) {
+                const again = el("button", "nse-talk", s.status === "changes" ? "Send the open track as the new version" : "Replace it with the open track");
+                again.type = "button";
+                again.title = "Sends the track open in the editor now as the next version of this submission. The note box above goes along.";
+                let armed = false;
+                again.addEventListener("click", async () => {
+                    if (!armed) {
+                        armed = true;
+                        again.textContent = "Press again to send the open track as version " + ((s.rev || 1) + 1);
+                        setTimeout(() => {
+                            if (!armed || !again.isConnected) return;
+                            armed = false;
+                            again.textContent = s.status === "changes" ? "Send the open track as the new version" : "Replace it with the open track";
+                        }, 5000);
+                        return;
+                    }
+                    armed = false;
+                    again.disabled = true;
+                    again.textContent = "Sending...";
+                    try {
+                        await update(s);
+                    } catch (err) {
+                        again.disabled = false;
+                        again.textContent = err?.message || "Couldn't send it. Try again in a moment.";
+                    }
+                });
+                item.appendChild(again);
             }
             box.appendChild(item);
         }

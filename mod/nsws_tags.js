@@ -55,6 +55,7 @@
         { id: "author", label: "AUTHOR TIME", group: "discord", need: "Set the Author Time medals for a week." },
         { id: "og", label: "OG", group: "discord", need: "Have played NSWS since the early weeks." },
         { id: "cupchamp", label: "CUP CHAMPION", group: "discord", need: "Given by the owner to cup winners." },
+        { id: "council", label: "MAPPING COUNCIL", group: "discord", need: "Sit on the NSWS Mapping Council, which reviews submitted maps and picks each week's tracks." },
         { id: "favorite", label: "FAN FAVORITE", group: "fan", need: "Build the most voted track of a week, with at least 10 votes." },
         { id: "horseman", label: "HORSEMAN SLAYER", group: "halloween", need: "Beat the Headless Horseman's time on Haunted - Fall to Hell, Halloween 2026." },
         { id: "haunted", label: "HAUNTED", group: "halloween", haunted: true, need: "Get a bingo on the Halloween card, Halloween 2026." },
@@ -99,6 +100,7 @@
 .nsws-tag.t-youtuber::before{content:"";flex-shrink:0;border-style:solid;border-width:.32em 0 .32em .52em;border-color:transparent transparent transparent #fff;}
 .nsws-tag.t-author{background:#103d3b;color:#5ff2d6;}
 .nsws-tag.t-og{background:#111;color:#ffcc66;}
+.nsws-tag.t-council{background:#2b2b70;color:#cfcfff;box-shadow:inset 0 -2px #7272c2;}
 .nsws-tag.t-king{background:linear-gradient(90deg,#662edb,#0202b8,#662edb);background-size:200% 100%;color:#ffd76a;box-shadow:inset 0 -2px #ffd76a;animation:nsws-tag-slide 3s linear infinite;}
 .nsws-tag.t-king::before{content:"";flex-shrink:0;width:.95em;height:.68em;background:currentColor;clip-path:polygon(0 100%,0 18%,26% 58%,50% 0,74% 58%,100% 18%,100% 100%);}
 .nsws-tag>.wr{margin-left:.05em;padding-left:.4em;border-left:1px solid currentColor;font-variant-numeric:tabular-nums;}
