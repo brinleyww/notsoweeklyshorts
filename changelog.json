@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.33",
+        "changes": [
+            "Credits list updated"
+        ]
+    },
+    {
         "version": "v14.32",
         "changes": [
             "New Mapping Council role, with a board where its members review submitted maps",

@@ -60024,19 +60024,19 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
 
                     body.appendChild(makeSectionTitle("Site Credits", true));
                     body.appendChild(makeLinkRow("Kodub", "https://www.kodub.com/apps/polytrack"));
-                    body.appendChild(makeLinkRow("Missonance", "https://missonance.github.io/misotweaks/"));
 
                     body.appendChild(makeSectionTitle("NSWS Mapping Council", false));
                     const councilList = document.createElement("div");
                     body.appendChild(councilList);
-                    const councilFounders = ["wecouldbefriendz", "sandheadboi", "vanyayuyay_11133", "bringleyw"];
-                    // Everyone holding the Mapping Council role is added below the first four, by the name they play under.
+                    const councilFounders = ["bringleyw"];
+                    const councilHidden = new Set(["wecouldbefriendz", "sandheadboi", "vanyayuyay_11133", "missonance"]);
+                    // Everyone holding the Mapping Council role is added below, by the name they play under.
                     const drawCouncil = names => {
                         councilList.textContent = "";
                         const seen = new Set();
                         for (const name of councilFounders.concat(names)) {
                             const key = String(name).trim().toLowerCase();
-                            if (!key || seen.has(key)) continue;
+                            if (!key || seen.has(key) || councilHidden.has(key)) continue;
                             seen.add(key);
                             councilList.appendChild(makeTextRow(String(name).trim()));
                         }
