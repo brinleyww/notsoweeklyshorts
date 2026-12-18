@@ -3281,6 +3281,8 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             }
         }
         const anyMode = tracks.some((t) => t.mode !== "normal");
+        const plain = tracks.every((t) => t.kind === "stock");
+        const codeLabel = plain ? (single ? "PolyTrack code" : "PolyTrack codes") : "NSWS Track code";
         const body = el("div");
         let packName = typeof name === "string" ? name : "";
 
@@ -3313,8 +3315,10 @@ select.nt-select{padding-right:10px;cursor:pointer;}
         linkLine.append(linkInput, linkMake, linkCopy);
         body.appendChild(linkLine);
 
-        body.appendChild(section("NSWS Track code"));
-        body.appendChild(el("p", "nt-text dim", (single ? "Text that holds the track, exported in " + MODE_LABEL[tracks[0].mode] + " mode" : "Text that holds every track, each in the mode shown above") + ". Works offline: paste it into Import on NSWS, which shows the mode too."));
+        body.appendChild(section(codeLabel));
+        body.appendChild(el("p", "nt-text dim", plain
+            ? (single ? "The track's own code. Paste it" : "One code per track. Paste them") + " into Import in PolyTrack or on NSWS." + (anyMode ? " A PolyTrack code can't hold a mode; the NSWS link keeps it." : "")
+            : (single ? "Text that holds the track, exported in " + MODE_LABEL[tracks[0].mode] + " mode" : "Text that holds every track, each in the mode shown above") + ". Works offline: paste it into Import on NSWS, which shows the mode too."));
         if (single) {
             const modeLine = el("div", "nt-meta");
             modeLine.append(el("span", null, "Mode"), el("span", "nt-chip mode", MODE_LABEL[tracks[0].mode]));
@@ -3323,7 +3327,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
         const packBox = el("div");
         body.appendChild(packBox);
         let packText = "";
-        const packCopy = button("Copy NSWS Track code", () => copyText(packText), { icon: "copy", disabled: true });
+        const packCopy = button("Copy " + codeLabel, () => copyText(packText), { icon: "copy", disabled: true });
         const packInfo = el("p", "nt-text dim", "Packing...");
         packInfo.style.margin = "0 auto 0 0";
         const packLine = el("div", "nt-line");
@@ -3336,7 +3340,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             packCopy.disabled = true;
             packInfo.textContent = "Packing...";
             try {
-                const code = await packCode(tracks, packName);
+                const code = plain ? tracks.map((t) => t.code).join("\n") : await packCode(tracks, packName);
                 if (token !== packToken) return;
                 packText = code;
                 packCopy.disabled = false;

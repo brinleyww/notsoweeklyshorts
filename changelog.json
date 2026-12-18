@@ -1,5 +1,11 @@
 [
     {
+        "version": "v14.34",
+        "changes": [
+            "Sharing a track made without Better Editor gives a PolyTrack code that works in PolyTrack too"
+        ]
+    },
+    {
         "version": "v14.33",
         "changes": [
             "Credits list updated"
