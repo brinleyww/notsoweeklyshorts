@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.0",
+        "changes": [
+            "Week 15 is out: Hachitary, HolyDay, YGPC, lu muvi Rocket League, Slalom",
+            "YGPC is a Royale track and lu muvi has the Rocket League mod",
+            "Week 14 is over, everyone's times on it show now"
+        ]
+    },
+    {
         "version": "v14.34",
         "changes": [
             "Sharing a track made without Better Editor gives a PolyTrack code that works in PolyTrack too"

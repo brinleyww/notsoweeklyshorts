@@ -61212,6 +61212,15 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             tracks: [{ id: "d623dfeea8f5e1763a11f3f226a3ce88e1f0634f9bd374541a6a6c562741daad", name: "1 - Winding Prospect", short: "Wind", author: "hazelnaut", env: "Summer", thumb: "tracks/community/thumbnails/week14_1.png", modified: 1796503562000 }, { id: "ffcc96212519da7089678bc98615da1f6974fb412d87f4029d4824ef5f472e4e", name: "2 - Stick drift", short: "Stick", author: "S|owest【Woiz】🦥", env: "Winter", thumb: "tracks/community/thumbnails/week14_2.png", modified: 1796514430000 }, { id: "895be1f91db03cba5da4f7402425a680e7c1e07a4a16051f54b34a2c5d59c75b", name: "3 - All Cars, All Surfaces", short: "All", author: "Schemzboi", env: "Summer", thumb: "tracks/community/thumbnails/week14_3.png", modified: 1796514776000 }, { id: "56a9bfb6760bcac088b96fe994f5c38cb0bbe57b4a95d6ab9d0c1d4cccd9cf0b", name: "4 - Blue Winter World", short: "Blue", author: "Slow + Schemzboi", env: "Winter", thumb: "tracks/community/thumbnails/week14_4.png", modified: 1796514004000 }, { id: "a1732c7002b585b910b9239f3892f9cbfd7ee7b90f34e386da98e8d7792e2f1d", name: "5 - where are we", short: "Where", author: "You fools (pc) but washed", env: "Winter", thumb: "tracks/community/thumbnails/week14_5.png", modified: 1796514415000 }]
         },
         {
+            week: 15,
+            chunks: ["6ce6a98294e95e63", "c2bc5c555fe1b00a", "97586f1a94ea254d", "4ad12fb1ff1b0b68"],
+            masks: ["fd258813ee71cce3", "dc53c106f5121299", "a2e6ea06ee16b923", "6361a1950a0a0e90"],
+            file: "tracks/community/week15.track",
+            // Pinned as in week 12.
+            be: { physics: 35, commit: "b9815b97f083d3f2b29f0ca878b31df519a493e5", bin: !0 },
+            tracks: [{ id: "3fec85bcfee0d15ce42e158b557256dd99a0ddf7fcca9df3e6b596ddff702c06", name: "1 - Hachitary", short: "Hachi", author: "hazelnaut", env: "Summer", thumb: "tracks/community/thumbnails/week15_1.png", modified: 1797400020000 }, { id: "97ed3ae6d587572e9214fb6f67d99ee2c8e4bccb5292cc217849b40a7e9be53f", name: "2 - HolyDay", short: "Holy", author: "hazelnaut", env: "Winter", thumb: "tracks/community/thumbnails/week15_2.png", modified: 1797564725000 }, { id: "8aa040549f321a5cb121b4e85cbe3b3d6fc8d6dc1138909d078cf9234c96e07b", name: "3 - YGPC", short: "YGPC", author: "Cookedbyapringle", env: "Summer", thumb: "tracks/community/thumbnails/week15_3.png", modified: 1796945870000 }, { id: "5f39b1f85451ec0e5f55961012498657b7f958dde98b506e8c52cdbfcf23174d", name: "4 - lu muvi Rocket League", short: "Muvi", author: "Noia", env: "Summer", thumb: "tracks/community/thumbnails/week15_4.png", modified: 1797717456000, rocket: true }, { id: "7ec9ff7ff1cb0d5e6c276e46062885c40ec5ffbc73e84c6e7562d4581617d4c5", name: "5 - Slalom", short: "Slalm", author: "yuhh", env: "Winter", thumb: "tracks/community/thumbnails/week15_5.png", modified: 1797399923000 }]
+        },
+        {
             week: 1031,
             label: "Halloween",
             event: { from: Date.UTC(2026, 9, 31, 0, 0), until: Date.UTC(2026, 10, 5, 5, 41) },
@@ -61222,8 +61231,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ];
         window.__nswsWeeks = __nswsWeeks;
-        // Week 12 to 14's thumbnails are pictures, not pixel maps: never pixel-sharp scaling, on any screen.
-        document.head.appendChild(Object.assign(document.createElement("style"), { textContent: 'img[src*="thumbnails/week12_"], img[src*="thumbnails/week13_"], img[src*="thumbnails/week14_"] { image-rendering: auto !important; }' }));
+        // Week 12 to 15's thumbnails are pictures, not pixel maps: never pixel-sharp scaling, on any screen.
+        document.head.appendChild(Object.assign(document.createElement("style"), { textContent: 'img[src*="thumbnails/week12_"], img[src*="thumbnails/week13_"], img[src*="thumbnails/week14_"], img[src*="thumbnails/week15_"] { image-rendering: auto !important; }' }));
 
         const __nswsWeekKey = (chunks, masks) => {
             const _x = (h1, h2) => {

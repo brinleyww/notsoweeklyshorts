@@ -13892,6 +13892,8 @@ try {
                     // This gate is rotated against its travel direction (+x).
                     [1, { x: 130, y: 18, z: 95, q: [0, Math.SQRT1_2, 0, Math.SQRT1_2], d: [-1.35, .35, 0] }]
                 ])],
+                // Week 15 track 3, a Better Editor track: grouped like a custom Royale track.
+                ["8aa040549f321a5cb121b4e85cbe3b3d6fc8d6dc1138909d078cf9234c96e07b", "custom"],
                 ["53c1ab56218454d4beb08db5c5d39e6b0efb08173cb8656d2e70443a881d3926", new Map([
                     [0, { x: 0, y: 30, z: -70 }],
                     [1, { x: 0, y: 30, z: -130 }],
@@ -14368,7 +14370,8 @@ try {
                 "4ec25597eb1d3fdd83bc463a9a6cf60c85b0792150763487c388c9cde43a6ea0",
                 "cbe44e38c0e7c7db1360dc80cf1aebeb219fc2baff237b2e6587221c1f0dfb93",
                 "75d1e81d2964e64a61163891f057f0f9cd9f825ed13ba5155664bb975fa2c8e7",
-                "bac8cd4a54aaa720038c0a2e1dc7ecb3349d4316b16707db8bc649b275ab714b"
+                "bac8cd4a54aaa720038c0a2e1dc7ecb3349d4316b16707db8bc649b275ab714b",
+                "5f39b1f85451ec0e5f55961012498657b7f958dde98b506e8c52cdbfcf23174d"
             ]);
             const __rocketCars = new Map();
             const __RL = (() => {
