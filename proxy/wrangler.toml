@@ -20,7 +20,7 @@ UPSTREAM_ORIGIN = "https://www.kodub.com"
 ALLOWED_ORIGINS = ["https://brinleyww.github.io", "https://notweeklyshorts.github.io"]
 
 # Where a shared cup link (/c/<code>) sends the player. Keep it in step with
-# `window.__nswsShareBase` in index.html, the copy every shared link opens.
+# `window.__nswsShareBase` in mod/nsws_config.js, the copy every shared link opens.
 SHARE_SITE = "https://notweeklyshorts.github.io/"
 
 # Connecting Discord (src/discord.js, PROXY.md "Discord"): the Discord application's client id, the NSWS

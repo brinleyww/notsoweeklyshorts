@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.3",
+        "changes": [
+            "Security improvements"
+        ]
+    },
+    {
         "version": "v15.2",
         "changes": [
             "Cheat detection fixes"

@@ -44,10 +44,12 @@ Deploy the Worker **before** pushing a site change that relies on it. The
 Worker works with the old page; the new page needs the new Worker (the ban
 list no longer lives in the page).
 
-Wrangler prints the deployed URL. It goes in `index.html`, **with a trailing
-slash** — that is the only place the hostname appears:
+Wrangler prints the deployed URL. It goes in `mod/nsws_config.js`, **with a trailing
+slash**:
 
     window.__nswsApiBase = "https://nsws-api.bringleyww.workers.dev/";
+
+The hostname is also in the policy in `index.html` (see "Content security policy").
 
 ## Every new week
 
@@ -610,7 +612,7 @@ uses WebSocket hibernation, so idle players cost nothing, and it keeps the last 
   through, when the models can't be reached. The owner's uploads skip the check.
 - **KLIPY GIFs:** KLIPY's terms say requests must come from the player's browser, not a server,
   and results must not be filtered or reordered by us. So the page calls KLIPY itself with the
-  app key in `window.__nswsKlipyKey` (index.html; no key = no search, favourites still work),
+  app key in `window.__nswsKlipyKey` (mod/nsws_config.js; no key = no search, favourites still work),
   with `content_filter=low` (up to PG-13, the same as the key's Partner Panel setting), and refuses to search terms on its own sexual-word list or the
   chat's slur list (loaded from `proxy/src/chatfilter.js`). The search box must say "Search
   KLIPY". The Worker only accepts KLIPY media URLs (`static*.klipy.com`) and censors the title.
@@ -1443,6 +1445,26 @@ Testing: copy `proxy/` next to the repo (not under %TEMP%), add a route that set
 and run `wrangler dev --test-scheduled` (`/__scheduled` runs the cron). `bad-day-test/` next to the
 repo has the scripts.
 
+## Content security policy
+
+`index.html` carries a `Content-Security-Policy` meta tag, so player text that ever reached the page as HTML could not run as
+script and take the account token out of `localStorage`. The page had no such hole when it was added (player text goes in
+with `textContent`, links are checked for `http(s)`); the policy is the second lock.
+
+- **Script** may come only from the site itself, Better Editor (`brinleyww.github.io/Better-Editor-PT/` and the Worker's
+  mirror under `/be/`), `disable-devtool` on jsDelivr (that one file), YouTube's player (`www.youtube.com`, the music
+  window) and `localhost` (a Better Editor copy under test). **No inline `<script>` and no `onclick=`-style attributes run**,
+  which is why the site's settings moved from `index.html` to `mod/nsws_config.js`.
+- **When adding to the site:** a script from a new host needs that host in the tag, or it silently doesn't load (the console
+  says so). Never write an inline script or an `on...=` attribute; use a file and `addEventListener`. A changed API hostname
+  changes the mirror entry too.
+- Workers may be the site's own files or `blob:` (the block, merge and Draco workers). `<object>`/`<embed>` and `<base>` to
+  another site are off. Images, media, frames, styles and connections are not limited: tab out frames any site, chat shows
+  GIFs from KLIPY, and the music window plays the player's own links.
+- `'unsafe-eval'` is in the list because Safari before 16 refuses WebAssembly without it. Nothing on the site calls `eval`.
+- The Worker's own pages (`/c/`, `/t/`, the Discord page) escape what they print, and uploaded chat and feedback files are
+  sent with `nosniff` and a sandbox policy.
+
 ## Abuse limits (v13.28)
 
 Checks added after a security pass. None of them is a setting; the numbers are constants next to the code.
@@ -1489,7 +1511,7 @@ To go back to the old proxy:
 
     cp main.bundle.js.bak main.bundle.js
 
-drop the `__nswsApiBase` block from `index.html`, and put back the
+drop the `__nswsApiBase` line from `mod/nsws_config.js`, and put back the
 `window.__nswsLeaderboardBanlist = [...]` script there — that bundle reads the
 ban list from the page. Times are then visible in the network panel again.
 

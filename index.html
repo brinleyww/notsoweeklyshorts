@@ -2,6 +2,10 @@
 <html>
     <head>
         <meta charset="utf-8">
+        <!-- Only these may run as script (PROXY.md, "Content security policy"): the site's own files, Better Editor's
+             (its site or the Worker's mirror), disable-devtool and YouTube's player. No inline scripts or handlers, so
+             player text that slipped onto the page as HTML could not run. A new script host must be added here. -->
+        <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-eval' https://brinleyww.github.io/Better-Editor-PT/ https://nsws-api.bringleyww.workers.dev/be/ https://cdn.jsdelivr.net/npm/disable-devtool@0.3.9 https://www.youtube.com http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; object-src 'none'; base-uri 'self'">
         <title>Not So Weekly Shorts</title>
         <meta name="description" content="Short PolyTrack tracks from the community, with times kept secret until the week ends. Chase medals, fill the weekly bingo card, and race friends in cups. Free in your browser.">
         <meta name="theme-color" content="#28346a">
@@ -22,21 +26,7 @@
         <link rel="manifest" href="manifest.json"/>
         <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
         <script src="https://cdn.jsdelivr.net/npm/disable-devtool@0.3.9" integrity="sha384-dQ5Exreh52MrWfMtoOELWn7B1ts7RZuDfu8GULQ31ZF+omECBEEG5kvRlhUCXvBO" crossorigin="anonymous"></script>
-        <script>
-            DisableDevtool({
-                ondevtoolopen: () => {
-                    document.body.innerHTML = "<h1 style='color:#fff;text-align:center;margin-top:20vh;font-family:sans-serif;'>Developer tools are disabled.</h1>";
-                }
-            });
-        </script>
-        <script>
-            // Must end with a slash.
-            window.__nswsApiBase = "https://nsws-api.bringleyww.workers.dev/";
-            // Shared links always open this copy of the site, whichever one made them.
-            window.__nswsShareBase = "https://notweeklyshorts.github.io/";
-            // KLIPY app key for the chat's GIF search (partner.klipy.com). Empty = favourites only.
-            window.__nswsKlipyKey = "ty7PlqUSMfD8nlV71Pni88V4Ij91GWamejhvQkwLRJtGxnfTpeqAL0vfAZhElZCd";
-        </script>
+        <script src="./mod/nsws_config.js"></script>
         <script defer="defer" src="./mod/nsws_guard.js"></script>
         <script defer="defer" src="./mod/nsws_debug.js"></script>
         <script defer="defer" src="./mod/nsws_ato.js"></script>

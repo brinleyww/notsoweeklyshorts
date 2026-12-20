@@ -2480,7 +2480,7 @@ async function handleFeedback(request, url, env, cfg, fromSite, requestOrigin) {
             const file = await box.fetch(new Request("https://feedback.internal/file/" + m[1]));
             return new Response(file.body, {
                 status: file.status,
-                headers: { "Content-Type": file.headers.get("Content-Type") || "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", ...corsHeaders(origin) },
+                headers: { "Content-Type": file.headers.get("Content-Type") || "application/octet-stream", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; sandbox", ...corsHeaders(origin) },
             });
         }
         return json({ error: "Not found." }, origin, 404);
