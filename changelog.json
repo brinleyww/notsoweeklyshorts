@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.4",
+        "changes": [
+            "Coloured lights on the new festive blocks glow at night"
+        ]
+    },
+    {
         "version": "v15.3",
         "changes": [
             "Security improvements"
