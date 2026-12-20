@@ -20,6 +20,8 @@
     const TAS_TEXT = /\bTAS\b|__PTAS|PTSESSION|BrowserTAS|tasSaveState|livePlayback/;
     const TAS_FILE = /(^|[^a-z])tas([^a-z]|$)/i;
     const EXTENSION = /^(chrome|moz|safari-web|ms-browser)-extension:/;
+    // Extensions with no part in the race replace these on ordinary players: reported, but no run is tagged for them.
+    const SOFT_NATIVES = new Set(["XMLHttpRequest.open", "XMLHttpRequest.send", "open"]);
     const OWN_CLASS = { Worker: /^class NswsWorker extends NativeWorker\b/, WebSocket: /^class WebSocket extends Native\b/ };
 
     // A race clock keeps to the wall clock within ~1%, even with the CPU slowed 6x, so these sit far out.
@@ -72,8 +74,8 @@
         row.n++;
         if (!sendTimer) sendTimer = setTimeout(send, SEND_AFTER_MS);
     }
-    function pageFinding(kind, detail) {
-        pageCodes.add(kind);
+    function pageFinding(kind, detail, soft) {
+        soft || pageCodes.add(kind);
         note(kind, detail, null);
     }
 
@@ -135,7 +137,7 @@
         pageFinding("natives", "replaced browser globals: " + bad.map(([name]) => name).join(", ") + "\n"
             + fresh.slice(0, 3).map(([name, get]) => [name, snippet(read(get))])
                 .filter(([, text], i, all) => all.findIndex(([, t]) => t === text) === i)
-                .map(([name, text]) => name + ": " + text).join("\n"));
+                .map(([name, text]) => name + ": " + text).join("\n"), bad.every(([name]) => SOFT_NATIVES.has(name)));
     }
 
     // ---- Globals ----
@@ -190,7 +192,7 @@
             const tas = TAS_TEXT.test(src) || TAS_FILE.test(src.split("/").pop());
             if (scriptsSeen.has(src) || !tas && !EXTENSION.test(src)) return;
             scriptsSeen.add(src);
-            pageFinding(tas ? "tas" : "ext", "script " + src.slice(0, 200));
+            pageFinding(tas ? "tas" : "ext", "script " + src.slice(0, 200), !tas);
             return;
         }
         const text = node.textContent || "";
@@ -213,7 +215,8 @@
         for (const entry of performance.getEntriesByType?.("resource") ?? []) {
             if (!EXTENSION.test(entry.name) || scriptsSeen.has(entry.name)) continue;
             scriptsSeen.add(entry.name);
-            pageFinding(TAS_FILE.test(entry.name.split("/").pop()) ? "tas" : "ext", "loaded " + entry.name.slice(0, 200));
+            const tas = TAS_FILE.test(entry.name.split("/").pop());
+            pageFinding(tas ? "tas" : "ext", "loaded " + entry.name.slice(0, 200), !tas);
         }
     }
 

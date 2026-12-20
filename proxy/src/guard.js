@@ -1,12 +1,26 @@
 // Tripwires (PROXY.md, "Tripwires"): what mod/nsws_guard.js reports, and what an upload says about the tab it came from.
 // Everything here only informs the owner.
 
+import PAST_FILES from "./past_files.js";
+
 const HEX64 = /^[0-9a-f]{64}$/;
 const HEX16 = /^[0-9a-f]{16}$/;
 
 // Must match FILES in mod/nsws_guard.js.
 export const GUARD_FILES = new Set(["index.html", "main.bundle.js", "simulation_worker.bundle.js", "polytrack_physics.wasm",
     "mod/nsws_guard.js", "mod/nsws_macro.js", "mod/nsws_practice.js", "mod/nsws_tracks.js", "mod/nsws_traffic.js"]);
+const PAST = new Set(Object.entries(PAST_FILES).flatMap(([file, hashes]) => hashes.split(" ").map((h) => file + "|" + h)));
+// A version of the file from the repo's history: a page on an old cached copy.
+export const pastFile = (file, hash) => PAST.has(file + "|" + hash);
+// Extensions that have nothing to do with the race (grammar checkers, request loggers) set these off on ordinary players.
+// Race Control lists them as notes; they flag no run. mod/nsws_guard.js and mod/nsws_owner.js hold the same list.
+const SOFT_NATIVES = new Set(["XMLHttpRequest.open", "XMLHttpRequest.send", "open"]);
+export function softTrip(kind, detail) {
+    if (kind === "ext") return true;
+    if (kind !== "natives") return false;
+    const names = /^replaced browser globals: (.*)$/m.exec(detail ?? "")?.[1].split(", ");
+    return !!names && names.every((n) => SOFT_NATIVES.has(n));
+}
 // One row per kind and track: a TAS can load thousands of savestates on one track.
 export const RACE_KINDS = new Set(["late", "rewind", "skip", "paused", "slow", "fast", "nokeys"]);
 const PAGE_KINDS = new Set(["tas", "code", "natives", "ext"]);
@@ -73,7 +87,8 @@ export async function tripKey(e) {
 
 export function readTripCodes(value) {
     if (typeof value !== "string" || value.length > 200) return null;
-    const codes = [...new Set(value.split("."))].filter((c) => TRIP_CODES.has(c));
+    // "ext" still comes from pages cached before it became a note.
+    const codes = [...new Set(value.split("."))].filter((c) => TRIP_CODES.has(c) && c !== "ext");
     return codes.length ? codes : null;
 }
 

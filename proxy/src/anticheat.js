@@ -11,7 +11,7 @@ import initData from "./sim/init.bin";
 import { Simulator, readInit } from "./sim/run-check.js";
 import { recordingProblem } from "./macro.js";
 import { inputFlags } from "./inputflags.js";
-import { fileHash } from "./guard.js";
+import { fileHash, pastFile, softTrip } from "./guard.js";
 
 const CHECK_BATCH = 8;
 // 5 Kodub reads at once. Kodub refuses more than about 10 ids in one read.
@@ -779,15 +779,15 @@ export class AntiCheat extends DurableObject {
         for (const row of rows) {
             if (row.kind !== "files" || !row.ref) continue;
             const [file, hash] = row.ref.split("|");
-            row.served = this.sql.exec("SELECT 1 FROM site_files WHERE hash = ? AND file = ?", hash, file).toArray().length > 0;
+            row.served = pastFile(file, hash) || this.sql.exec("SELECT 1 FROM site_files WHERE hash = ? AND file = ?", hash, file).toArray().length > 0;
         }
         return rows;
     }
 
     recentTrips(userId) {
         if (!userId) return [];
-        const rows = this.sql.exec("SELECT kind, ref FROM tripwires WHERE user_id = ? AND last > ?", userId, Date.now() - TRIP_RECENT_MS).toArray();
-        return [...new Set(this.markServed(rows).filter((row) => !row.served).map((row) => row.kind))];
+        const rows = this.sql.exec("SELECT kind, ref, detail FROM tripwires WHERE user_id = ? AND last > ?", userId, Date.now() - TRIP_RECENT_MS).toArray();
+        return [...new Set(this.markServed(rows).filter((row) => !row.served && !softTrip(row.kind, row.detail)).map((row) => row.kind))];
     }
 
     async forgetTrips(userId) {

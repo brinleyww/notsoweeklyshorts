@@ -5,7 +5,7 @@ import { TrafficStats, readBeat, readAnnouncement, readVote, readLike, describeC
 import { AntiCheat, RunChecker, SNAPSHOT_KEY, REVERT_ID_BASE } from "./anticheat.js";
 import { macroReason, MACRO_REASONS, recordingProblem } from "./macro.js";
 import { inputFlags } from "./inputflags.js";
-import { readGuardReport, guardClient, tripKey, readTripCodes, withTrip, MAX_GUARD_BODY } from "./guard.js";
+import { readGuardReport, guardClient, tripKey, readTripCodes, withTrip, pastFile, MAX_GUARD_BODY } from "./guard.js";
 import { ChatRoom } from "./chat.js";
 import { Accounts, nameKey } from "./accounts.js";
 import { HALLOWEEN } from "./halloween.js";
@@ -1355,7 +1355,7 @@ async function handleGuard(request, env, cfg, origin, text) {
         const at = /^https?:$/.test(report.base.protocol) ? report.base.origin : report.base.protocol + "//";
         events.push({ k: "host", d: "page at " + at + " reached the API as " + origin, tr: null, n: 1 });
     }
-    const unknown = site && report.files ? report.files.filter(([f, h]) => !knownFiles.has(f + "|" + h)) : [];
+    const unknown = site && report.files ? report.files.filter(([f, h]) => !knownFiles.has(f + "|" + h) && !pastFile(f, h)) : [];
     // Only reports that reach AntiCheat count against an address (a school shares one).
     if (!events.length && !unknown.length) return json({ ok: true }, origin);
     if (guardFlood(request.headers.get("CF-Connecting-IP"))) return json({ error: "slow down" }, origin, 429);

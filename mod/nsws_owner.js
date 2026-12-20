@@ -65,6 +65,15 @@
         quick: "Run longer than the site had been open",
     };
     const TRIP_ORDER = Object.keys(TRIPS);
+    // Not tripwires: ordinary extensions (grammar checkers, request loggers) do these. proxy/src/guard.js softTrip is the same rule.
+    const SOFT_NATIVES = new Set(["XMLHttpRequest.open", "XMLHttpRequest.send", "open"]);
+    function tripNote(row) {
+        if (row.kind === "ext") return true;
+        if (row.kind !== "natives") return false;
+        const names = /^replaced browser globals: (.*)$/m.exec(row.detail ?? "")?.[1].split(", ");
+        return !!names && names.every((n) => SOFT_NATIVES.has(n));
+    }
+    const tripLive = (row) => !row.served && !tripNote(row);
     const BAD = "#ff6b6b";
     // From the top 40 runs on 11 boards (PROXY.md "Check run"): one of ~400 ordinary runs set one off, every TAS or AI run did.
     const FLAG_FAST_PRESS_MS = 10;
@@ -1430,10 +1439,11 @@
         if (f.tries != null) why.push("page counted no attempts since the last PB");
         if (f.macro) why.push(REASONS["macro-" + f.macro] || "Macro: " + f.macro);
         if (f.pageMacro) why.push((REASONS["macro-" + f.pageMacro] || "Macro: " + f.pageMacro).replace("Macro:", "Page saw a macro:"));
-        const trips = (codes) => codes.split(",").map((k) => TRIPS[k] || k).join(", ");
-        if (f.trip) why.push("Page saw: " + trips(f.trip));
+        // Runs flagged before extension scripts became notes still carry "ext".
+        const trips = (codes) => codes.split(",").filter((k) => k !== "ext").map((k) => TRIPS[k] || k).join(", ");
+        if (f.trip && trips(f.trip)) why.push("Page saw: " + trips(f.trip));
         if (f.site) why.push(TRIPS[f.site] || f.site);
-        if (f.tw) why.push("Tripwires on this player: " + trips(f.tw));
+        if (f.tw && trips(f.tw)) why.push("Tripwires on this player: " + trips(f.tw));
         return why.join(", ");
     }
 
@@ -1444,14 +1454,16 @@
     // One block per finding, laid out like a log: what, the detail the page or server wrote, then where and when.
     function tripRows(rows) {
         const wrap = el("div");
-        const sorted = [...rows].sort((x, y) => (TRIP_ORDER.indexOf(x.kind) - TRIP_ORDER.indexOf(y.kind)) || y.last - x.last);
+        const sorted = [...rows].sort((x, y) => (tripLive(y) - tripLive(x)) || (TRIP_ORDER.indexOf(x.kind) - TRIP_ORDER.indexOf(y.kind)) || y.last - x.last);
         for (const r of sorted) {
-            const block = el("div", "nrc-trip" + (r.served ? " served" : ""));
+            const note = !r.served && tripNote(r);
+            const block = el("div", "nrc-trip" + (r.served || note ? " served" : ""));
             block.appendChild(el("h3", null, tripTitle(r) + (r.n > 1 ? " · " + num(r.n) + " times" : "")));
             const when = r.first === r.last ? fmt.dateTime(r.last) : "first " + fmt.dateTime(r.first) + "   last " + fmt.dateTime(r.last);
             const where = [r.client, r.site].filter(Boolean).join(" · ");
             block.appendChild(el("pre", null, r.detail + "\n" + where + "   " + when
-                + (r.served ? "\nA site has since served this exact file: an older or newer version, not an edit." : "")));
+                + (r.served ? "\nThe site has served this exact file: an older or newer version, not an edit." : "")
+                + (note ? "\nA note, not a tripwire: ordinary extensions do this, and it flags no run." : "")));
             wrap.appendChild(block);
         }
         return wrap;
@@ -1488,11 +1500,11 @@
     }
 
     function buildTrips(a) {
-        const box = card("Tripwires", "state_invalid", "What players' pages saw: TAS tools and outside code on the page, replaced browser functions, edited game files, savestates, a race clock that ran slow, fast or backwards, and inputs no key pressed. Nobody is stopped. Faded rows turned out to be another site version.");
+        const box = card("Tripwires", "state_invalid", "What players' pages saw: TAS tools and outside code on the page, replaced browser functions, edited game files, savestates, a race clock that ran slow, fast or backwards, and inputs no key pressed. Nobody is stopped. Faded rows are notes: another site version, or an ordinary extension.");
         const players = new Map();
         for (const r of a.trips || []) (players.get(r.user_id) ?? players.set(r.user_id, []).get(r.user_id)).push(r);
         const list = [...players.entries()].map(([userId, rows]) => {
-            const live = rows.filter((r) => !r.served);
+            const live = rows.filter(tripLive);
             const kinds = TRIP_ORDER.filter((k) => live.some((r) => r.kind === k));
             return { userId, rows, live, kinds, last: Math.max(...rows.map((r) => r.last)), nickname: rows.find((r) => r.nickname)?.nickname };
         }).sort((x, y) => (y.live.length ? 1 : 0) - (x.live.length ? 1 : 0) || y.last - x.last);
@@ -1504,7 +1516,7 @@
                     const look = el("button", "button", "Details");
                     look.style.cssText = "font-size:13px;padding:4px 12px;";
                     look.addEventListener("click", () => tripSheet(p.nickname, p.userId, p.rows));
-                    return [p.nickname || "Unnamed", p.kinds.length ? p.kinds.map((k) => TRIPS[k]).join(", ") : "Only other site versions", fmt.dateTime(p.last), look];
+                    return [p.nickname || "Unnamed", p.kinds.length ? p.kinds.map((k) => TRIPS[k]).join(", ") : "Only notes", fmt.dateTime(p.last), look];
                 })));
         }
         box.style.marginBottom = "14px";
@@ -1514,7 +1526,7 @@
     // Older runs have no verdict until scanned; new uploads get theirs at upload.
     function buildFlagged(a) {
         const box = card("Suspicious runs", "state_invalid", "Runs whose inputs look machine-made. They stay on the boards until you decide. A flag isn't proof. Clear removes the flag.");
-        const flagged = a.flagged || [];
+        const flagged = (a.flagged || []).filter((r) => flagReasons(r.flags));
         if (!flagged.length) box.appendChild(el("div", "nrc-empty", "No runs flagged."));
         else {
             box.appendChild(table(
@@ -1909,7 +1921,7 @@
         if (habits && habits.peak >= FLAG_BURST_PRESSES && habits.peak >= FLAG_BURST_RATIO * habits.usual) {
             add(BAD, habits.peak + " presses in one second, but " + habits.usual + " in a usual second. No ordinary run checked went above 16.");
         }
-        const trips = TRIP_ORDER.filter((k) => (info.trips ?? []).some((r) => r.kind === k && !r.served));
+        const trips = TRIP_ORDER.filter((k) => (info.trips ?? []).some((r) => r.kind === k && tripLive(r)));
         if (trips.length) add(BAD, "Tripwires: " + trips.map((k) => TRIPS[k]).join(", ") + ". Details below.");
         const self = info.run;
         if (self?.driven_ms != null && self.driven_ms < run.frames) add(BAD, "Their page drove " + spell(self.driven_ms) + " since the last PB, less than this run takes.");
@@ -2008,7 +2020,7 @@
             content.appendChild(past);
         }
         if (info.trips?.length) {
-            const trips = card("Tripwires on this player", "state_invalid");
+            const trips = info.trips.some(tripLive) ? card("Tripwires on this player", "state_invalid") : card("Notes on this player", "list");
             trips.appendChild(tripRows(info.trips));
             content.appendChild(trips);
         }

@@ -436,8 +436,8 @@ serves (`AntiCheat.checkFiles`, `site_files` table).
 | --- | --- | --- | --- |
 | `tas` | TAS tool on the page | page | a page global named like a TAS (`__PTAS`, `PP6...`, `...TAS...`, `PTSESSION`) or whose code says so, or a script whose file name is `tas` |
 | `code` | Outside code reaching into the game | page | an obfuscated global (`_0x36a7`) or one whose code names game internals (`numberOfFrames`, `getControls`, `__getPlayerState`, ...) |
-| `natives` | Browser functions replaced | page | `Worker`, its `postMessage`, `WebSocket`, `requestAnimationFrame`, `performance.now`, `Date.now`, timers, `addEventListener`, `dispatchEvent`, `KeyboardEvent`, `Function.toString`, `WebAssembly.instantiate*`, `getGamepads`, XHR, `MessagePort.postMessage` or `open` not native |
-| `ext` | Extension script on the page | page | a `chrome-extension:` (or moz/safari) script element or loaded resource |
+| `natives` | Browser functions replaced | page | `Worker`, its `postMessage`, `WebSocket`, `requestAnimationFrame`, `performance.now`, `Date.now`, timers, `addEventListener`, `dispatchEvent`, `KeyboardEvent`, `Function.toString`, `WebAssembly.instantiate*`, `getGamepads`, XHR, `MessagePort.postMessage` or `open` not native. Only XHR and `open`: a note (below) |
+| `ext` | Extension script on the page | page | a `chrome-extension:` (or moz/safari) script element or loaded resource. Always a note |
 | `files` | Game files differ from the site's | Worker | a file hash the site never served |
 | `host` | Page not loaded from the site | Worker | the page's own address isn't the Origin it reached the API from (a copy run from disk) |
 | `late` | Run picked up part-way in (savestate) | race | the car is over 1.5 s into the run on its first started update, under 500 ms after the last one |
@@ -458,9 +458,14 @@ serves (`AntiCheat.checkFiles`, `site_files` table).
   `flags` as `trip` (from the page), `site` (offsite/nobeat/quick) and `tw` (kinds of this player's tripwires from the last 7
   days). `offsite` and `nobeat` alone are weak: an ad blocker that stops beats looks the same, and an address over its
   hourly session cap is never marked.
+- **Notes:** grammar checkers, request loggers and school filters put extension scripts on the page and wrap XHR or `open`
+  on ordinary players, and none of it can drive the car. Such a row (`softTrip` in `proxy/src/guard.js`; the same list is in
+  the page and in `mod/nsws_owner.js`) is kept and shown faded, but it adds nothing to an upload's `nswsTrip`, to `tw`, to
+  Suspicious runs or to the Check run banner. A TAS-named extension script is still `tas`.
 - **Files:** the Worker fetches `<site>/<file>?nswsfiles=<time>` once for a hash it hasn't seen in this isolate and keeps every
   hash the site has served in `site_files`, so players on a cached older version aren't marked. A row whose hash the site has
-  served since is shown faded. `GUARD_FILES` in `proxy/src/guard.js` must list the same files as `FILES` in the page.
+  served since is shown faded. Versions from before the Worker was watching are in `proxy/src/past_files.js`, every version
+  of the guarded files in git history: `node proxy/tools/build-past-files.js` rebuilds it (a new week is a good time). `GUARD_FILES` in `proxy/src/guard.js` must list the same files as `FILES` in the page.
 - **When changing the site:** a new page global should start with `__nsws` (or be added to `OWN_GLOBAL` in
   `mod/nsws_guard.js`), or one whose code names game internals would put a `code` row on every player. A new class the site puts
   over a browser function (like `NswsWorker` over `Worker`) needs its source start in `OWN_CLASS`.

@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.2",
+        "changes": [
+            "Cheat detection fixes"
+        ]
+    },
+    {
         "version": "v15.1",
         "changes": [
             "Week 15 track 1 is now Temple Run, it replaces Hachitary"
