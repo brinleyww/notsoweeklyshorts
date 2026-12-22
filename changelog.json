@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.7",
+        "changes": [
+            "The main menu is tidier: a smaller logo, and the buttons line up in clean rows and columns"
+        ]
+    },
+    {
         "version": "v15.5",
         "changes": [
             "The editor works on phones: buttons for place, rotate, erase and cancel, and menus that fit the screen",
