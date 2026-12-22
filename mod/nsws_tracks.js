@@ -2408,11 +2408,11 @@ select.nt-select{padding-right:10px;cursor:pointer;}
                 if (p) p.style.zIndex = "100650";
             });
             nick.appendChild(name);
-            if (e.wheel) {
+            if (e.wheel || e.stick) {
                 const mark = el("span", "nsws-wheel-mark");
-                mark.title = "Set on a steering wheel. Only you can see this.";
-                mark.style.cssText = "display:inline-block;width:16px;height:16px;margin-left:8px;vertical-align:-2px;color:#8fe3ff;";
-                mark.innerHTML = window.__nswsWheelIcon ?? "";
+                mark.title = (e.stick ? "Steered with a controller's stick." : "Set on a steering wheel.") + " Only you can see this.";
+                mark.style.cssText = "display:inline-block;width:16px;height:16px;margin-left:8px;vertical-align:-2px;color:" + (e.stick ? "#c6b3ff" : "#8fe3ff") + ";";
+                mark.innerHTML = (e.stick ? window.__nswsStick?.ICON : window.__nswsWheelIcon) ?? "";
                 nick.appendChild(mark);
             }
             r.append(flag, nick, el("span", "time", e.hidden ? "hidden" : fmtTime(e.time.numberOfFrames)));
@@ -2540,7 +2540,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             } catch {}
             const q = "nsws/tracks/board?trackId=" + modeTrackId(t.trackId, t.mode) + "&skip=" + skip + "&amount=" + BOARD_PAGE + (physicsView ? "&physics=" + physicsView : "") + (hash ? "&userTokenHash=" + encodeURIComponent(hash) : "") + (window.__nswsOwner?.proof ?? "");
             const d = await api(q);
-            const wheels = new Set(d.wheel || []);
+            const wheels = new Set(d.wheel || []), sticks = new Set(d.stick || []);
             if (Number.isSafeInteger(d.current)) window.__nswsBEPhysicsNow = d.current;
             older = Array.isArray(d.older) ? d.older : [];
             if (physicsView && d.physics !== physicsView) physicsView = null;
@@ -2554,7 +2554,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             return {
                 total: d.total || 0,
                 userEntry: d.userEntry || null,
-                entries: (d.entries || []).map((e) => ({ id: e.id, nickname: e.nickname, countryCode: e.countryCode, carStyle: style(e.carStyle), time: { numberOfFrames: e.frames }, isSelf: !!hash && e.userId === hash, wheel: wheels.has(e.id) })),
+                entries: (d.entries || []).map((e) => ({ id: e.id, nickname: e.nickname, countryCode: e.countryCode, carStyle: style(e.carStyle), time: { numberOfFrames: e.frames }, isSelf: !!hash && e.userId === hash, wheel: wheels.has(e.id), stick: sticks.has(e.id) })),
             };
         }
 

@@ -334,6 +334,11 @@ don't, everything is judged as usual. Week uploads with a wheel are kept in the 
 board replies carry `wheel` (ids on that page), shown as a wheel mark. **Deploy the Worker before the site**: the old Worker
 would refuse or flag wheel runs as macros.
 
+**Steering stick runs.** A controller's stick bound to both Turn left and Turn right taps the same way (Stick steering in
+`mod/nsws_gamepad.js`), and is saved in the same channel as a wheel whose full steering is 501 (`STICK_FULL`; wheel
+settings move in tens, so none can be 501). It is checked exactly as a wheel is. `wheel_runs.stick` is 1 for these, and the
+owner's board replies carry them as `stick` instead of `wheel`, shown as a Stick mark.
+
 Flags hide nothing. Race Control's Anti-cheat tab lists them under Suspicious runs, and Clear removes a flag. New
 uploads are flagged at upload; "Scan older runs" goes through the rest 40 at a time (5 Kodub reads at once, since
 Kodub refuses 12 ids in one `/v6/recordings` read). A step is one Worker request, one Durable Object request, up to 5

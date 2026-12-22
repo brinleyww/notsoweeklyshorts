@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.8",
+        "changes": [
+            "Controller sticks steer like a steering wheel: a small push taps, a bigger push taps faster and holds longer, and a full push holds. Change it in Settings under Stick steering, or set it to On or off for the old steering",
+            "Runs steered with the stick show the stick moving next to the keys when you watch them",
+            "Plug in a new controller or steering wheel and the main menu asks whether to set it up, then opens Settings right at its section"
+        ]
+    },
+    {
         "version": "v15.7",
         "changes": [
             "The main menu is tidier: a smaller logo, and the buttons line up in clean rows and columns"

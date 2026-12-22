@@ -1227,6 +1227,7 @@ async function handleLeaderboard(request, url, env, cfg, origin, ctx) {
             const own = (id) => id >= REVERT_ID_BASE ? id - REVERT_ID_BASE : id;
             body.flagged = page.map((e) => e.id).filter((id) => marks.flagged.includes(id));
             body.wheel = page.map((e) => e.id).filter((id) => marks.wheel.includes(own(id)));
+            body.stick = page.map((e) => e.id).filter((id) => marks.stick?.includes(own(id)));
         }
     }
     const response = json(body, origin);
@@ -1423,7 +1424,7 @@ async function revertedUpload(request, env, cfg, origin, track, read, anti, run)
     }
     const id = await anti.heldRun(run);
     const wheel = id != null ? await wheelOf(run.keep) : null;
-    if (wheel) await anti.noteWheel(id - REVERT_ID_BASE, track.trackId, wheel.ok).catch(() => {});
+    if (wheel) await anti.noteWheel(id - REVERT_ID_BASE, track.trackId, wheel.ok, wheel.stick).catch(() => {});
     if (id != null) await refreshVerdicts(env, anti, track.trackId);
     const rank = shown ? rankOf(shown, run.userId, cfg) : null;
     const newPosition = shown?.complete ? recountPositions(shown, run.userId, run.frames, 0, cfg).newPosition : rank?.position ?? 1;
@@ -1527,11 +1528,11 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         played = accounts(env)?.uploaded(hash).catch(() => null) ?? null;
         if (played) ctx.waitUntil(played);
     }
-    // The owner sees which runs were set on a steering wheel, their own too (those skip the anti-cheat).
+    // The owner sees which runs were set on a steering wheel or steering stick, their own too (those skip the anti-cheat).
     if (response.ok && track.week != null && !doLimited()) {
         const uploadId = typeof result === "number" ? result : result?.uploadId;
         const wheel = Number.isSafeInteger(uploadId) && uploadId > 0 ? await wheelOf(form.get("recording") ?? "") : null;
-        if (wheel) ctx.waitUntil(antiCheat(env)?.noteWheel(uploadId, trackId, wheel.ok).catch(() => {}));
+        if (wheel) ctx.waitUntil(antiCheat(env)?.noteWheel(uploadId, trackId, wheel.ok, wheel.stick).catch(() => {}));
     }
     if (check && response.ok) {
         const uploadId = typeof result === "number" ? result : result?.uploadId;
@@ -2824,11 +2825,15 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
             const board = await hub.beBoard({ trackId: url.searchParams.get("trackId"), skip: url.searchParams.get("skip"), amount: url.searchParams.get("amount"), userId: url.searchParams.get("userTokenHash"), physics: ph.version, view: Number(url.searchParams.get("physics")) });
             if (Array.isArray(board?.older)) for (const o of board.older) o.ref = ph.old[o.physics] ?? null;
             if (Array.isArray(board?.entries)) board.entries = board.entries.filter((e) => !isBanned(e, cfg));
-            // Only the owner's reply says which runs were set on a steering wheel.
+            // Only the owner's reply says which runs were set on a steering wheel or steering stick.
             if (cfg.owner && board?.entries?.length) {
-                const wheel = [];
-                for (const r of await hub.beKept(board.entries.map((e) => e.id))) if (await wheelOf(r.recording)) wheel.push(r.id);
+                const wheel = [], stick = [];
+                for (const r of await hub.beKept(board.entries.map((e) => e.id))) {
+                    const w = await wheelOf(r.recording);
+                    if (w) (w.stick ? stick : wheel).push(r.id);
+                }
                 board.wheel = wheel;
+                board.stick = stick;
             }
             return reply(board);
         }

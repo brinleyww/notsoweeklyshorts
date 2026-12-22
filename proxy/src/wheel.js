@@ -2,6 +2,8 @@
 // the angle in the recording, as one more channel after the physics version (Recording.wheelChannel in main.bundle.js).
 // Those taps look like a macro, so the macro and input checks leave out steering, but only when the presses are what
 // that wheel would have made. Accelerate and brake are always judged.
+// A controller's stick steers the same way and is saved as a wheel whose full steering is STICK_FULL (no wheel setting can
+// be that number), so it is checked just as a wheel is; `stick` tells the two apart.
 
 const DRIVING_AND_ROCKET = 12;
 const RIGHT = 1;
@@ -17,6 +19,8 @@ const MAX_OFF = 0.35;
 // Or in ms per second, for a run that hardly steers: the smallest turns still tap a tenth of the time.
 const MAX_OFF_MS = 100;
 const MAX_BYTES = 4_000_000;
+// As window.__nswsStick.FULL in mod/nsws_wheel.js.
+export const STICK_FULL = 501;
 export const STEERING_CHANNELS = new Set([RIGHT, LEFT]);
 
 function readChannels(raw) {
@@ -50,7 +54,8 @@ function turnOf(deg, full) {
     return Math.sign(deg) * (d >= HOLD_AT ? 1 : d);
 }
 
-// null: no wheel in this recording. ok: the steering is what that wheel makes. off: how far from it (0 = exactly).
+// null: no wheel or steering stick in this recording. ok: the steering is what it makes. off: how far from it (0 = exactly).
+// stick: a controller's stick, not a wheel.
 export function wheelIn(raw) {
     const channels = readChannels(raw);
     const wheel = channels?.[DRIVING_AND_ROCKET + 1];
@@ -61,7 +66,8 @@ export function wheelIn(raw) {
     for (let i = 1; i < wheel.length; i++) points.push([t += wheel[i] >>> 12, (wheel[i] & 4095) - 2048]);
     const right = toggles(channels[RIGHT]), left = toggles(channels[LEFT]);
     const end = Math.max(points[points.length - 1][0], right[right.length - 1] ?? 0, left[left.length - 1] ?? 0);
-    if (!(full >= 20 && full <= 900) || end > 1_200_000) return { ok: false, off: 1, points: points.length };
+    const stick = full === STICK_FULL;
+    if (!(full >= 20 && full <= 900) || end > 1_200_000) return { ok: false, off: 1, points: points.length, stick };
 
     // want[i]: the summed turn over the first i samples.
     const want = [0];
@@ -81,7 +87,7 @@ export function wheelIn(raw) {
         all += Math.max(Math.abs(pressed), Math.abs(asked));
     }
     const off = all ? apart / all : 0;
-    return { ok: off <= MAX_OFF || apart / windows <= MAX_OFF_MS, off: Math.round(off * 100) / 100, points: points.length };
+    return { ok: off <= MAX_OFF || apart / windows <= MAX_OFF_MS, off: Math.round(off * 100) / 100, points: points.length, stick };
 }
 
 export async function wheelOf(recording) {

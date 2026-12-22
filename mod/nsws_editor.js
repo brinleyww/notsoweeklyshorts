@@ -265,7 +265,7 @@
         };
         const slot = read(P + "user_slot") ?? 0;
         const profile = read(P + "user_" + (Number.isSafeInteger(slot) && slot >= 0 ? slot : 0));
-        const prefs = { settings: read(P + "settings"), keys: read(P + "key_bindings"), unlocked: read(P + "unlocked_car_styles"), pad: read("_nswsPadBinds"), wheel: read("_nswsWheel") };
+        const prefs = { settings: read(P + "settings"), keys: read(P + "key_bindings"), unlocked: read(P + "unlocked_car_styles"), pad: read("_nswsPadBinds"), wheel: read("_nswsWheel"), stick: read("_nswsStick") };
         if (profile && typeof profile.carStyle === "string") {
             prefs.carStyle = profile.carStyle;
             prefs.nickname = profile.nickname;

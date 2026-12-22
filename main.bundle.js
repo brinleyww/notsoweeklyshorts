@@ -3426,8 +3426,22 @@ window.__nswsAutoGhostNote = function(trackId) {
                     return this.wheelKept = { n: raw.length, slack, points },
                     points
                 }
+                // A controller's stick that steered like a wheel, saved as one with full steering at __nswsStick.FULL.
+                isStick() {
+                    return this.wheelFull === (window.__nswsStick?.FULL ?? 501)
+                }
+                // The stick's turn at frame e (-1 full left to 1), or null for a run not steered with one.
+                getStick(e) {
+                    if (!this.isStick())
+                        return null;
+                    const deg = this.wheelDegrees(e);
+                    return null == deg ? null : window.__nswsStick?.share(deg) ?? 0
+                }
                 // Degrees the wheel was turned at frame e (right is positive), or null for a run without a wheel.
                 getWheel(e) {
+                    return this.isStick() ? null : this.wheelDegrees(e)
+                }
+                wheelDegrees(e) {
                     const points = this.wheelPoints();
                     if (!points?.length)
                         return null;
@@ -3666,7 +3680,7 @@ window.__nswsAutoGhostNote = function(trackId) {
               , r = __webpack_require__.n(i)
               , a = __webpack_require__(6314)
               , s = __webpack_require__.n(a)()(r());
-            s.push([module.id, ".input-visualizer-ui {\n    position: absolute;\n    left: var(--safe-area-horizontal);\n    bottom: 106px;\n    margin: 20px;\n    padding: 0;\n    --size: 96px;\n    width: calc(var(--size) * 3);\n    height: calc(var(--size) * 2);\n    opacity: 0.9;\n}\n\n.input-visualizer-ui > div {\n    position: absolute;\n    margin: 0;\n    padding: 0;\n    width: var(--size);\n    height: var(--size);\n    background-color: var(--surface-color);\n}\n\n.input-visualizer-ui > .arrow-up {\n    left: var(--size);\n    top: 0;\n}\n\n.input-visualizer-ui > .arrow-right {\n    left: calc(var(--size) * 2);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-down {\n    left: var(--size);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-left {\n    left: 0;\n    top: var(--size);\n}\n\n.input-visualizer-ui > div.active {\n    background-color: var(--surface-tertiary-color);\n}\n\n.input-visualizer-ui > div > img {\n    margin: 0;\n    padding: 20px;\n    width: 100%;\n    height: 100%;\n    box-sizing: border-box;\n}\n.input-visualizer-ui > div.active > img {\n    padding: 25px;\n}\n.input-visualizer-ui > .rk {\n    display: none;\n    box-sizing: border-box;\n    align-items: center;\n    justify-content: center;\n    color: var(--text-color);\n    font-size: 22px;\n    white-space: nowrap;\n}\n.input-visualizer-ui.rocket > .rk {\n    display: flex;\n}\n.input-visualizer-ui > .rk-jump { left: 0; top: 0; }\n.input-visualizer-ui > .rk-boost { left: calc(var(--size) * 2); top: 0; }\n.input-visualizer-ui > .rk-roll, .input-visualizer-ui > .rk-roll-left, .input-visualizer-ui > .rk-roll-right, .input-visualizer-ui > .rk-nose-down, .input-visualizer-ui > .rk-nose-up {\n    top: calc(var(--size) * -0.42);\n    width: calc(var(--size) * 0.6 - 4px);\n    height: calc(var(--size) * 0.36);\n    font-size: 12px;\n}\n.input-visualizer-ui > .rk-roll { left: 0; }\n.input-visualizer-ui > .rk-roll-left { left: calc(var(--size) * 0.6); }\n.input-visualizer-ui > .rk-roll-right { left: calc(var(--size) * 1.2); }\n.input-visualizer-ui > .rk-nose-down { left: calc(var(--size) * 1.8); }\n.input-visualizer-ui > .rk-nose-up { left: calc(var(--size) * 2.4); }\n.input-visualizer-ui > .wheel {\n    display: none;\n    left: calc(var(--size) * 3 + 14px);\n    top: 0;\n    width: calc(var(--size) * 2);\n    height: calc(var(--size) * 2);\n    background: none;\n    color: #fff;\n    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.6));\n}\n.input-visualizer-ui.wheeled > .wheel {\n    display: block;\n}\n.input-visualizer-ui > .wheel > svg {\n    display: block;\n    width: 100%;\n    height: 100%;\n}\n.input-visualizer-ui > .wheel > span {\n    position: absolute;\n    left: calc(100% + 6px);\n    bottom: 4px;\n    font-size: calc(var(--size) * 0.28);\n}\n.input-visualizer-ui.live {\n    bottom: 50px;\n    --size: 64px;\n}\n.input-visualizer-ui.live > div > img {\n    padding: 13px;\n}\n.input-visualizer-ui.live > div.active > img {\n    padding: 16px;\n}\n.input-visualizer-ui.live > .rk {\n    font-size: 15px;\n}\n.input-visualizer-ui.live > .rk-roll, .input-visualizer-ui.live > .rk-roll-left, .input-visualizer-ui.live > .rk-roll-right, .input-visualizer-ui.live > .rk-nose-down, .input-visualizer-ui.live > .rk-nose-up {\n    font-size: 9px;\n}\nbody.nsws-touch .input-visualizer-ui.live {\n    left: 50%;\n    bottom: auto;\n    top: 125px;\n    margin: 0;\n    transform: translateX(-50%);\n}", ""]);
+            s.push([module.id, ".input-visualizer-ui {\n    position: absolute;\n    left: var(--safe-area-horizontal);\n    bottom: 106px;\n    margin: 20px;\n    padding: 0;\n    --size: 96px;\n    width: calc(var(--size) * 3);\n    height: calc(var(--size) * 2);\n    opacity: 0.9;\n}\n\n.input-visualizer-ui > div {\n    position: absolute;\n    margin: 0;\n    padding: 0;\n    width: var(--size);\n    height: var(--size);\n    background-color: var(--surface-color);\n}\n\n.input-visualizer-ui > .arrow-up {\n    left: var(--size);\n    top: 0;\n}\n\n.input-visualizer-ui > .arrow-right {\n    left: calc(var(--size) * 2);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-down {\n    left: var(--size);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-left {\n    left: 0;\n    top: var(--size);\n}\n\n.input-visualizer-ui > div.active {\n    background-color: var(--surface-tertiary-color);\n}\n\n.input-visualizer-ui > div > img {\n    margin: 0;\n    padding: 20px;\n    width: 100%;\n    height: 100%;\n    box-sizing: border-box;\n}\n.input-visualizer-ui > div.active > img {\n    padding: 25px;\n}\n.input-visualizer-ui > .rk {\n    display: none;\n    box-sizing: border-box;\n    align-items: center;\n    justify-content: center;\n    color: var(--text-color);\n    font-size: 22px;\n    white-space: nowrap;\n}\n.input-visualizer-ui.rocket > .rk {\n    display: flex;\n}\n.input-visualizer-ui > .rk-jump { left: 0; top: 0; }\n.input-visualizer-ui > .rk-boost { left: calc(var(--size) * 2); top: 0; }\n.input-visualizer-ui > .rk-roll, .input-visualizer-ui > .rk-roll-left, .input-visualizer-ui > .rk-roll-right, .input-visualizer-ui > .rk-nose-down, .input-visualizer-ui > .rk-nose-up {\n    top: calc(var(--size) * -0.42);\n    width: calc(var(--size) * 0.6 - 4px);\n    height: calc(var(--size) * 0.36);\n    font-size: 12px;\n}\n.input-visualizer-ui > .rk-roll { left: 0; }\n.input-visualizer-ui > .rk-roll-left { left: calc(var(--size) * 0.6); }\n.input-visualizer-ui > .rk-roll-right { left: calc(var(--size) * 1.2); }\n.input-visualizer-ui > .rk-nose-down { left: calc(var(--size) * 1.8); }\n.input-visualizer-ui > .rk-nose-up { left: calc(var(--size) * 2.4); }\n.input-visualizer-ui > .wheel {\n    display: none;\n    left: calc(var(--size) * 3 + 14px);\n    top: 0;\n    width: calc(var(--size) * 2);\n    height: calc(var(--size) * 2);\n    background: none;\n    color: #fff;\n    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.6));\n}\n.input-visualizer-ui.wheeled > .wheel:not(.stick), .input-visualizer-ui.sticked > .wheel.stick {\n    display: block;\n}\n.input-visualizer-ui > .wheel > svg {\n    display: block;\n    width: 100%;\n    height: 100%;\n}\n.input-visualizer-ui > .wheel > span {\n    position: absolute;\n    left: calc(100% + 6px);\n    bottom: 4px;\n    font-size: calc(var(--size) * 0.28);\n}\n.input-visualizer-ui.live {\n    bottom: 50px;\n    --size: 64px;\n}\n.input-visualizer-ui.live > div > img {\n    padding: 13px;\n}\n.input-visualizer-ui.live > div.active > img {\n    padding: 16px;\n}\n.input-visualizer-ui.live > .rk {\n    font-size: 15px;\n}\n.input-visualizer-ui.live > .rk-roll, .input-visualizer-ui.live > .rk-roll-left, .input-visualizer-ui.live > .rk-roll-right, .input-visualizer-ui.live > .rk-nose-down, .input-visualizer-ui.live > .rk-nose-up {\n    font-size: 9px;\n}\nbody.nsws-touch .input-visualizer-ui.live {\n    left: 50%;\n    bottom: auto;\n    top: 125px;\n    margin: 0;\n    transform: translateX(-50%);\n}", ""]);
             const o = s
         }
         ,
@@ -48543,7 +48557,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     down: e.down || t.down,
                     left: e.left || t.left,
                     rocket: window.__nswsRocket?.active ? C.get(this, ya, "f").rocket | t.rocket : null,
-                    wheel: window.__nswsGamepad?.wheelAngle?.() ?? null
+                    wheel: window.__nswsGamepad?.wheelAngle?.() ?? null,
+                    stick: window.__nswsGamepad?.stickTurn?.() ?? null
                 });
                 t.up = t.right = t.down = t.left = !1;
                 t.rocket = 0;
@@ -56887,7 +56902,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                       , r = C.get(this, Ao, "f") * i;
                     // The proxy has already taken banned players out and counted ranks and the
                     // total without them, so a row's rank is just its place in the list.
-                    C.get(this, $s, "f").getLeaderboard(C.get(this, to, "f").getCurrentUserProfile().tokenHash, C.get(this, Ys, "f"), r, i, false).then(( ({total: a, entries: s, userEntry: o, owner: __nswsOwner, flagged: __nswsFlagged, wheel: __nswsWheels, cleared: __nswsCleared}) => {
+                    C.get(this, $s, "f").getLeaderboard(C.get(this, to, "f").getCurrentUserProfile().tokenHash, C.get(this, Ys, "f"), r, i, false).then(( ({total: a, entries: s, userEntry: o, owner: __nswsOwner, flagged: __nswsFlagged, wheel: __nswsWheels, stick: __nswsSticks, cleared: __nswsCleared}) => {
                         if (!n.isCancelled) {
                             __nswsCleared && null != C.get(this, no, "f").getRecord(C.get(this, to, "f").profileSlot, C.get(this, Ys, "f")) && C.get(this, no, "f").clearRecord(C.get(this, to, "f").profileSlot, C.get(this, Ys, "f")),
                             C.set(this, vo, Math.ceil(a / i), "f"),
@@ -56901,12 +56916,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                                 __nswsNote.style.cssText = "margin:0 0 6px;padding:6px 10px;font-size:15px;color:var(--text-color);background:var(--surface-tertiary-color);",
                                 __nswsNote.textContent = "Only you can see this. " + (__nswsFlagged.length ? __nswsFlagged.length + (1 == __nswsFlagged.length ? " run" : " runs") + " on this page flagged for machine-like inputs. A flag isn't proof." : "No runs on this page are flagged."),
                                 __nswsWheels?.length && (__nswsNote.textContent += " " + __nswsWheels.length + (1 == __nswsWheels.length ? " run was" : " runs were") + " set on a steering wheel."),
+                                __nswsSticks?.length && (__nswsNote.textContent += " " + __nswsSticks.length + (1 == __nswsSticks.length ? " run was" : " runs were") + " steered with a controller's stick."),
                                 C.get(this, lo, "f").appendChild(__nswsNote)
                             }
                             for (let e = 0; e < s.length; e++) {
                                 const {id: t, nickname: i, countryCode: a, time: o, carStyle: l, verifiedState: c, isSelf: h, hidden: v} = s[e]
                                   , d = r + e + 1;
-                                C.get(this, Xs, "m", ko).call(this, d, i, a, o, l, c, h, t, n, v, __nswsOwner, s[e], !!__nswsFlagged?.includes(t), !!__nswsWheels?.includes(t))
+                                C.get(this, Xs, "m", ko).call(this, d, i, a, o, l, c, h, t, n, v, __nswsOwner, s[e], !!__nswsFlagged?.includes(t), !!__nswsWheels?.includes(t) ? "wheel" : !!__nswsSticks?.includes(t) ? "stick" : null)
                             }
                             C.get(this, $s, "f").determinismState == Js.Ok && (null != o ? (C.set(this, yo, Math.floor((o.position - 1) / i), "f"),
                             C.get(this, ho, "f").disabled = !1,
@@ -57049,15 +57065,16 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 c.style.position = "relative",
                 c.appendChild(__nswsMark)
             }
-            // So is this: a run set on a steering wheel (proxy/src/wheel.js).
+            // So is this: a run set on a steering wheel, or steered with a controller's stick (proxy/src/wheel.js).
             if (__nswsWheel) {
-                const __nswsMark = document.createElement("span");
+                const __nswsStickRun = "stick" === __nswsWheel
+                  , __nswsMark = document.createElement("span");
                 __nswsMark.className = "nsws-wheel-mark",
-                __nswsMark.title = "Set on a steering wheel. Only you can see this.",
-                __nswsMark.style.cssText = "position:absolute;right:6px;top:6px;display:flex;align-items:center;gap:5px;padding:2px 8px;font-size:14px;background:#8fe3ff;color:#1b1f3a;",
-                __nswsMark.innerHTML = window.__nswsWheelIcon ?? "",
+                __nswsMark.title = (__nswsStickRun ? "Steered with a controller's stick." : "Set on a steering wheel.") + " Only you can see this.",
+                __nswsMark.style.cssText = "position:absolute;right:6px;top:6px;display:flex;align-items:center;gap:5px;padding:2px 8px;font-size:14px;background:" + (__nswsStickRun ? "#c6b3ff" : "#8fe3ff") + ";color:#1b1f3a;",
+                __nswsMark.innerHTML = (__nswsStickRun ? window.__nswsStick?.ICON : window.__nswsWheelIcon) ?? "",
                 __nswsMark.firstElementChild?.setAttribute("style", "width:14px;height:14px;display:block"),
-                __nswsMark.append("Wheel"),
+                __nswsMark.append(__nswsStickRun ? "Stick" : "Wheel"),
                 c.style.position = "relative",
                 c.appendChild(__nswsMark)
             }
@@ -64458,7 +64475,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 this.wheel.innerHTML = window.__nswsWheelIcon ?? "",
                 this.wheelText = document.createElement("span"),
                 this.wheel.appendChild(this.wheelText),
-                C.get(this, Du, "f").appendChild(this.wheel)
+                C.get(this, Du, "f").appendChild(this.wheel),
+                // Or a controller's stick that steered like one: where it was pushed, and how much steering that was.
+                this.stick = document.createElement("div"),
+                this.stick.className = "wheel stick",
+                this.stick.innerHTML = window.__nswsStick?.ICON ?? "",
+                this.stickText = document.createElement("span"),
+                this.stick.appendChild(this.stickText),
+                C.get(this, Du, "f").appendChild(this.stick)
             }
             dispose() {
                 C.get(this, Nu, "f").removeChild(C.get(this, Du, "f"))
@@ -64472,6 +64496,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, Du, "f").classList.toggle("wheeled", null != e.wheel),
                 null != e.wheel && (this.wheel.firstElementChild.style.transform = "rotate(" + e.wheel.toFixed(1) + "deg)",
                 this.wheelText.textContent = Math.abs(Math.round(e.wheel)) + "\u00b0");
+                C.get(this, Du, "f").classList.toggle("sticked", null != e.stick && null == e.wheel),
+                null != e.stick && (this.stick.querySelector(".knob")?.setAttribute("cx", (22 * e.stick).toFixed(1)),
+                this.stickText.textContent = Math.round(100 * Math.abs(e.stick)) + "%");
                 C.get(this, Du, "f").classList.toggle("rocket", null != r);
                 for (const t of this.rocketKeys)
                     r & t.bit && (t.at = now),
@@ -65529,7 +65556,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const {car: e, settings: t} = C.get(this, uf, "f")[C.get(this, df, "f")]
                   , n = {
                     ...e.getControls(),
-                    wheel: t.recording.getWheel(Math.max(0, e.getTime().numberOfFrames - 1))
+                    wheel: t.recording.getWheel(Math.max(0, e.getTime().numberOfFrames - 1)),
+                    stick: t.recording.getStick(Math.max(0, e.getTime().numberOfFrames - 1))
                 }
                   , i = e.getTime().numberOfFrames - 1;
                 // A tap can fall between two screen frames. A gap over 250 ms is a seek, not playback.

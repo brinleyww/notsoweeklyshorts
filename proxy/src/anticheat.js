@@ -138,6 +138,12 @@ export class AntiCheat extends DurableObject {
         // Runs set on a steering wheel (wheel.js). ok: 0 when the steering isn't what that wheel would have pressed.
         this.sql.exec("CREATE TABLE IF NOT EXISTS wheel_runs (id INTEGER PRIMARY KEY, track TEXT NOT NULL, ok INTEGER NOT NULL)");
         this.sql.exec("CREATE INDEX IF NOT EXISTS wheel_runs_track ON wheel_runs(track)");
+        // stick: 1 for a controller's stick that steered like a wheel.
+        try {
+            this.sql.exec("ALTER TABLE wheel_runs ADD COLUMN stick INTEGER NOT NULL DEFAULT 0");
+        } catch {
+            /* already added */
+        }
         try {
             this.sql.exec("ALTER TABLE rejects ADD COLUMN recording TEXT");
         } catch {
@@ -727,14 +733,18 @@ export class AntiCheat extends DurableObject {
         };
     }
 
-    // The owner's marks on a board: runs flagged for their inputs, and runs set on a steering wheel.
+    // The owner's marks on a board: runs flagged for their inputs, and runs set on a steering wheel or steering stick.
     ownerMarks(track) {
         const ids = (sql) => this.sql.exec(sql, track).toArray().map((r) => r.id);
-        return { flagged: ids("SELECT id FROM runs WHERE track = ? AND flags != ''"), wheel: ids("SELECT id FROM wheel_runs WHERE track = ?") };
+        return {
+            flagged: ids("SELECT id FROM runs WHERE track = ? AND flags != ''"),
+            wheel: ids("SELECT id FROM wheel_runs WHERE track = ? AND stick = 0"),
+            stick: ids("SELECT id FROM wheel_runs WHERE track = ? AND stick = 1"),
+        };
     }
 
-    noteWheel(id, track, ok) {
-        this.sql.exec("INSERT OR REPLACE INTO wheel_runs (id, track, ok) VALUES (?, ?, ?)", id, track, ok ? 1 : 0);
+    noteWheel(id, track, ok, stick = false) {
+        this.sql.exec("INSERT OR REPLACE INTO wheel_runs (id, track, ok, stick) VALUES (?, ?, ?, ?)", id, track, ok ? 1 : 0, stick ? 1 : 0);
     }
 
     // Game files a page reported that no site has been seen serving: fetches that site's copy, past every cache, and

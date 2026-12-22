@@ -3886,6 +3886,34 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
                 g.textAlign = "left";
                 g.fillText(Math.abs(Math.round(c.wheel)) + "\u00b0", r + 5 * u, r - 4 * u);
                 g.restore();
+            } else if (null != c.stick) {
+                // A controller's stick that steered like a wheel: its ring, where it was pushed, and the steering.
+                const r = k + gap / 2, wx = x + (null != rocket ? 4 : 3) * (k + gap) + r + 6 * u, wy = bottom - r;
+                g.save();
+                g.translate(wx, wy);
+                g.save();
+                g.scale(r / 50, r / 50);
+                g.strokeStyle = g.fillStyle = "#fff";
+                g.globalAlpha = 0.55;
+                g.lineWidth = 7;
+                g.beginPath();
+                g.arc(0, 0, 42, 0, 2 * Math.PI);
+                g.stroke();
+                g.lineWidth = 5;
+                g.beginPath();
+                g.moveTo(-30, 0);
+                g.lineTo(30, 0);
+                g.stroke();
+                g.globalAlpha = 1;
+                g.beginPath();
+                g.arc(22 * c.stick, 0, 20, 0, 2 * Math.PI);
+                g.fill();
+                g.restore();
+                g.fillStyle = "#fff";
+                g.font = pal.style + " " + (14 * u).toFixed(1) + "px " + pal.font;
+                g.textAlign = "left";
+                g.fillText(Math.round(100 * Math.abs(c.stick)) + "%", r + 5 * u, r - 4 * u);
+                g.restore();
             }
             if (null == rocket) return;
             const lit = this.rocketLit ??= new Map();
