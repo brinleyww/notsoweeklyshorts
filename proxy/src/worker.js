@@ -5,6 +5,7 @@ import { TrafficStats, readBeat, readAnnouncement, readVote, readLike, describeC
 import { AntiCheat, RunChecker, SNAPSHOT_KEY, REVERT_ID_BASE } from "./anticheat.js";
 import { macroReason, MACRO_REASONS, recordingProblem } from "./macro.js";
 import { inputFlags } from "./inputflags.js";
+import { wheelOf } from "./wheel.js";
 import { readGuardReport, guardClient, tripKey, readTripCodes, withTrip, pastFile, MAX_GUARD_BODY } from "./guard.js";
 import { ChatRoom } from "./chat.js";
 import { Accounts, nameKey } from "./accounts.js";
@@ -1220,8 +1221,13 @@ async function handleLeaderboard(request, url, env, cfg, origin, ctx) {
     }
     // Only the owner's reply says which runs are flagged, so no one else can read it from the network panel.
     if (owner && track.week != null && !doLimited()) {
-        const flagged = await antiCheat(env)?.flaggedOn(track.trackId).catch(() => null);
-        if (flagged) body.flagged = page.map((e) => e.id).filter((id) => flagged.includes(id));
+        const marks = await antiCheat(env)?.ownerMarks(track.trackId).catch(() => null);
+        if (marks) {
+            // A hidden run's stand-in shows as REVERT_ID_BASE + its own id.
+            const own = (id) => id >= REVERT_ID_BASE ? id - REVERT_ID_BASE : id;
+            body.flagged = page.map((e) => e.id).filter((id) => marks.flagged.includes(id));
+            body.wheel = page.map((e) => e.id).filter((id) => marks.wheel.includes(own(id)));
+        }
     }
     const response = json(body, origin);
     // The profile window reads every board; its copy may stay in this caller's browser (the reply can hold their own entry).
@@ -1416,6 +1422,8 @@ async function revertedUpload(request, env, cfg, origin, track, read, anti, run)
         shown = applyReverts(shown, cfg.reverts);
     }
     const id = await anti.heldRun(run);
+    const wheel = id != null ? await wheelOf(run.keep) : null;
+    if (wheel) await anti.noteWheel(id - REVERT_ID_BASE, track.trackId, wheel.ok).catch(() => {});
     if (id != null) await refreshVerdicts(env, anti, track.trackId);
     const rank = shown ? rankOf(shown, run.userId, cfg) : null;
     const newPosition = shown?.complete ? recountPositions(shown, run.userId, run.frames, 0, cfg).newPosition : rank?.position ?? 1;
@@ -1518,6 +1526,12 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
     if (response.ok && track.week != null) {
         played = accounts(env)?.uploaded(hash).catch(() => null) ?? null;
         if (played) ctx.waitUntil(played);
+    }
+    // The owner sees which runs were set on a steering wheel, their own too (those skip the anti-cheat).
+    if (response.ok && track.week != null && !doLimited()) {
+        const uploadId = typeof result === "number" ? result : result?.uploadId;
+        const wheel = Number.isSafeInteger(uploadId) && uploadId > 0 ? await wheelOf(form.get("recording") ?? "") : null;
+        if (wheel) ctx.waitUntil(antiCheat(env)?.noteWheel(uploadId, trackId, wheel.ok).catch(() => {}));
     }
     if (check && response.ok) {
         const uploadId = typeof result === "number" ? result : result?.uploadId;
@@ -2035,7 +2049,7 @@ async function handleTraffic(request, url, env, cfg, origin, ctx) {
             anti.inspect(body.id, body.track, userId),
             userId ? accounts(env)?.playerFacts(userId).catch(() => null) ?? null : null,
         ]);
-        return json({ ...run, player, owner: cfg.ownerUserIds.includes(userId) }, origin);
+        return json({ ...run, wheel: run.recording ? await wheelOf(run.recording) : null, player, owner: cfg.ownerUserIds.includes(userId) }, origin);
     }
     if (url.pathname === TRAFFIC_PREFIX + "anticheat/runs") {
         if (!HEX64.test(body.track ?? "") || !HEX64.test(body.userId ?? "")) return plain(400, "Bad request", origin);
@@ -2810,6 +2824,12 @@ async function handleTracks(request, url, env, cfg, fromSite, requestOrigin, ctx
             const board = await hub.beBoard({ trackId: url.searchParams.get("trackId"), skip: url.searchParams.get("skip"), amount: url.searchParams.get("amount"), userId: url.searchParams.get("userTokenHash"), physics: ph.version, view: Number(url.searchParams.get("physics")) });
             if (Array.isArray(board?.older)) for (const o of board.older) o.ref = ph.old[o.physics] ?? null;
             if (Array.isArray(board?.entries)) board.entries = board.entries.filter((e) => !isBanned(e, cfg));
+            // Only the owner's reply says which runs were set on a steering wheel.
+            if (cfg.owner && board?.entries?.length) {
+                const wheel = [];
+                for (const r of await hub.beKept(board.entries.map((e) => e.id))) if (await wheelOf(r.recording)) wheel.push(r.id);
+                board.wheel = wheel;
+            }
             return reply(board);
         }
         if (path === "board/recordings") {

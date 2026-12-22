@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.5",
+        "changes": [
+            "The editor works on phones: buttons for place, rotate, erase and cancel, and menus that fit the screen",
+            "Controllers work in every menu and in the editor, on consoles too: stick or D-pad to move, A to press, B to go back",
+            "Steering wheels work: it still presses left and right, and the more you turn, the faster it taps and the longer it holds. Set yours up in Settings under Controls",
+            "Runs driven on a wheel show the wheel turning next to the keys when you watch them"
+        ]
+    },
+    {
         "version": "v15.4",
         "changes": [
             "Coloured lights on the new festive blocks glow at night"

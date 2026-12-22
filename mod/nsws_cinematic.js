@@ -3858,6 +3858,35 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             key(x, y1, c.left, -Math.PI / 2);
             key(x + k + gap, y1, c.down, Math.PI);
             key(x + 2 * (k + gap), y1, c.right, Math.PI / 2);
+            if (null != c.wheel) {
+                // A steering wheel beside the keys, past the Rocket League column when there is one.
+                const r = k + gap / 2, wx = x + (null != rocket ? 4 : 3) * (k + gap) + r + 6 * u, wy = bottom - r;
+                g.save();
+                g.translate(wx, wy);
+                g.save();
+                g.rotate(c.wheel * Math.PI / 180);
+                g.scale(r / 50, r / 50);
+                g.strokeStyle = g.fillStyle = "#fff";
+                g.lineWidth = 9;
+                g.beginPath();
+                g.arc(0, 0, 42, 0, 2 * Math.PI);
+                g.moveTo(-40, -3);
+                g.lineTo(40, -3);
+                g.moveTo(0, 0);
+                g.lineTo(0, 40);
+                g.stroke();
+                g.beginPath();
+                g.arc(0, 0, 11, 0, 2 * Math.PI);
+                g.fill();
+                g.fillStyle = "#ff6b6b";
+                g.fillRect(-6, -46, 12, 8);
+                g.restore();
+                g.fillStyle = "#fff";
+                g.font = pal.style + " " + (14 * u).toFixed(1) + "px " + pal.font;
+                g.textAlign = "left";
+                g.fillText(Math.abs(Math.round(c.wheel)) + "\u00b0", r + 5 * u, r - 4 * u);
+                g.restore();
+            }
             if (null == rocket) return;
             const lit = this.rocketLit ??= new Map();
             const label = (text, bit, lx, ly, h, rot) => {

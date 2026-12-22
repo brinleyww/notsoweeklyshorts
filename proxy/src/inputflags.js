@@ -1,4 +1,6 @@
 // Why a run's inputs look machine-made, for the owner to review. Nothing is hidden or refused because of these.
+import { wheelIn, STEERING_CHANNELS } from "./wheel.js";
+
 const FAST_PRESS_MS = 10;
 const FAST_PRESSES = 3;
 const KEYS_PER_SECOND = 15;
@@ -95,5 +97,8 @@ export function flagsFromKeys(keys, frames, effort = {}) {
 
 // "" = nothing stands out. Otherwise JSON holding only the rules the run set off.
 export async function inputFlags(recording, frames, effort) {
-    return flagsFromKeys(readKeys(await inflate(recording)), frames, effort);
+    const raw = await inflate(recording);
+    const keys = readKeys(raw);
+    // A steering wheel makes its own steering taps (wheel.js).
+    return flagsFromKeys(wheelIn(raw)?.ok ? keys.map((k, i) => STEERING_CHANNELS.has(i) ? [] : k) : keys, frames, effort);
 }

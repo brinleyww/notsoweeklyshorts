@@ -888,6 +888,11 @@ export class TrackHub extends DurableObject {
         return { total, entries, userEntry, physics: v, current: physics, older };
     }
 
+    // The recordings behind one page of a board, for the owner's steering wheel marks.
+    beKept(ids) {
+        return ids.slice(0, MAX_BOARD_PAGE).map((id) => ({ id, recording: this.first("SELECT recording FROM be_runs WHERE id = ?", id - BE_RUN_BASE)?.recording ?? "" }));
+    }
+
     beRecordings(ids) {
         return (Array.isArray(ids) ? ids : []).slice(0, 10).map((id) => {
             const n = Number(id) - BE_RUN_BASE;

@@ -176,6 +176,18 @@
 #nsws-editor .nse-sub .nse-talk{margin-right:6px;}
 #nsws-editor .nse-actions{flex-shrink:0;display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:10px 18px;background:#212b58;}
 @media (max-width:700px){#nsws-editor .button{font-size:15px;padding:4px 9px;}#nsws-editor .nse-seg>button{font-size:14px;padding:4px 6px;}#nsws-editor select{max-width:150px;font-size:14px;}#nsws-editor .nse-help{flex-basis:100%;}}
+@media (max-width:700px),(max-height:500px){
+#nsws-editor{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:#212b58;}
+#nsws-editor .nse-bar{flex-wrap:nowrap;gap:8px;padding:4px 8px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;}
+#nsws-editor .nse-bar::-webkit-scrollbar{display:none;}
+#nsws-editor .nse-bar>*{flex-shrink:0;}
+#nsws-editor .nse-bar .button,#nsws-editor .nse-seg>button,#nsws-editor .nse-auto{min-height:38px;}
+#nsws-editor .nse-seg>button{white-space:nowrap;}
+#nsws-editor .nse-info{padding:0 10px 3px;font-size:13px;}
+#nsws-editor .nse-note{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+#nsws-editor .nse-help:not(.special),#nsws-editor .nse-info:not(:has(.nse-help.special)):has(.nse-note:empty){display:none;}
+}
+@media (max-height:500px){#nsws-editor .nse-note{-webkit-line-clamp:1;}}
 `;
 
     let host = null;
@@ -253,7 +265,7 @@
         };
         const slot = read(P + "user_slot") ?? 0;
         const profile = read(P + "user_" + (Number.isSafeInteger(slot) && slot >= 0 ? slot : 0));
-        const prefs = { settings: read(P + "settings"), keys: read(P + "key_bindings"), unlocked: read(P + "unlocked_car_styles") };
+        const prefs = { settings: read(P + "settings"), keys: read(P + "key_bindings"), unlocked: read(P + "unlocked_car_styles"), pad: read("_nswsPadBinds"), wheel: read("_nswsWheel") };
         if (profile && typeof profile.carStyle === "string") {
             prefs.carStyle = profile.carStyle;
             prefs.nickname = profile.nickname;
@@ -755,6 +767,34 @@
         });
     }
 
+    // The controller works in the editor's frame, except while this page shows something to press: a window, the
+    // loading screen, or the bar, where the frame sends it with its "pad" message (Better Editor tm_pad.js).
+    let padInBar = false;
+    let padTold = null;
+    const editorShown = () => !!host && !host.classList.contains("hidden");
+    const padHere = () => padInBar || !!dialogClose || !!cupBar?.waiting || !!document.querySelector("dialog[open], .nt-host:not([hidden])") || !ui.loader.classList.contains("hidden") || !ui.fallback.classList.contains("hidden");
+    function tellPad() {
+        if (!editorShown() || !ready) return void (padTold = null);
+        const here = padHere();
+        if (here === padTold) return;
+        padTold = here;
+        post({ type: "pad", on: !here });
+    }
+    setInterval(tellPad, 200);
+    const barOnly = () => padInBar && !dialogClose && !document.querySelector("dialog[open], .nt-host:not([hidden])");
+    function leaveBar() {
+        padInBar = false;
+        window.__nswsPadNav?.off();
+        tellPad();
+        focusFrame();
+        return true;
+    }
+    window.__nswsPadGate = {
+        active: () => (editorShown() ? padHere() : null),
+        edge: (dir) => dir === "down" && editorShown() && barOnly() && leaveBar(),
+        back: () => editorShown() && barOnly() && leaveBar()
+    };
+
     window.addEventListener("message", (e) => {
         if (!frame || e.source !== frame.contentWindow || e.origin !== frameOrigin) return;
         const m = e.data;
@@ -773,6 +813,12 @@
             const got = Number(m.loaded) || 0;
             const total = Number(m.total) || 0;
             if (!editorOpen && !ui.loader.classList.contains("hidden")) loading(total && got >= total ? "Starting the editor..." : "Downloading blocks: " + mb(got) + (total ? " of " + mb(total) : "") + " MB", total ? got / total : null);
+            return;
+        }
+        if (m.type === "pad" && !m.reqId) {
+            padInBar = true;
+            tellPad();
+            window.__nswsPadNav?.show(ui.bar.querySelector(".button"));
             return;
         }
         if (m.type === "exit" && !m.reqId) {
@@ -845,6 +891,20 @@
         }
     }
 
+    // The steering wheel's angles come beside a Test's recording: the editor's own recordings have no place for them.
+    function withWheel(recording, wheel) {
+        if (!wheel || !Array.isArray(wheel.raw) || !Number.isSafeInteger(wheel.full) || wheel.full <= 0) return recording;
+        const rec = window.__clipRecordingClass?.deserialize?.(recording);
+        let last = -1;
+        for (const p of wheel.raw) {
+            if (!Number.isSafeInteger(p?.[0]) || p[0] <= last || !Number.isFinite(p[1])) return recording;
+            last = p[0];
+        }
+        if (!rec) return recording;
+        for (const [frame, deg] of wheel.raw) rec.recordWheel(frame, deg, wheel.full, true);
+        return rec.serialize();
+    }
+
     // A finished Test in the editor is a run on that track, saved and uploaded like a race.
     async function saveRun(m) {
         const save = window.__nswsTrackBoard?.saveRun;
@@ -854,7 +914,7 @@
         window.__nswsTracks?.registerModes?.([{ trackId: m.trackId, mode: "normal" }]);
         const toast = window.__nswsTracks?.ui?.toast;
         try {
-            const r = await save(m.trackId, m.frames, m.recording, Number.isSafeInteger(m.physics) && m.physics > 0 ? m.physics : null);
+            const r = await save(m.trackId, m.frames, withWheel(m.recording, m.wheel), Number.isSafeInteger(m.physics) && m.physics > 0 ? m.physics : null);
             if (!r?.pb) return;
             toast?.("New best saved");
             await r.upload;
@@ -1993,6 +2053,7 @@
     }
 
     function close() {
+        padInBar = false;
         hide();
     }
 

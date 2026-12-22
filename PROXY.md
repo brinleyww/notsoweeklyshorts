@@ -326,6 +326,14 @@ A player's first finish on a track is never flagged (no earlier run of theirs on
 little driving time are normal then. That lookup only happens for a run that set off a rule, so clean uploads read nothing
 more. Flags already on first runs were cleared once when the Durable Object started (`first-run-flags-1`).
 
+**Steering wheel runs.** The page turns a wheel's angle into quick presses of left and right (`mod/nsws_wheel.js`), which
+look like a macro. So those runs carry the wheel's angles in the recording, as one more channel after the Rocket League ones
+(main.bundle.js `wheelChannel`; the physics and older readers ignore it). `proxy/src/wheel.js` checks that the presses follow
+the angles. If they do, the macro and input checks leave the steering keys out, and still judge throttle and brake. If they
+don't, everything is judged as usual. Week uploads with a wheel are kept in the `wheel_runs` table, and only the owner's
+board replies carry `wheel` (ids on that page), shown as a wheel mark. **Deploy the Worker before the site**: the old Worker
+would refuse or flag wheel runs as macros.
+
 Flags hide nothing. Race Control's Anti-cheat tab lists them under Suspicious runs, and Clear removes a flag. New
 uploads are flagged at upload; "Scan older runs" goes through the rest 40 at a time (5 Kodub reads at once, since
 Kodub refuses 12 ids in one `/v6/recordings` read). A step is one Worker request, one Durable Object request, up to 5
