@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.9",
+        "changes": [
+            "The steering wheel and controller stick next to the keys look better: they sit in a tile like the keys, with an arc that fills as you turn and an arrow for which way"
+        ]
+    },
+    {
         "version": "v15.8",
         "changes": [
             "Controller sticks steer like a steering wheel: a small push taps, a bigger push taps faster and holds longer, and a full push holds. Change it in Settings under Stick steering, or set it to On or off for the old steering",

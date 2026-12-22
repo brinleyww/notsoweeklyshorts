@@ -3858,61 +3858,25 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             key(x, y1, c.left, -Math.PI / 2);
             key(x + k + gap, y1, c.down, Math.PI);
             key(x + 2 * (k + gap), y1, c.right, Math.PI / 2);
-            if (null != c.wheel) {
-                // A steering wheel beside the keys, past the Rocket League column when there is one.
-                const r = k + gap / 2, wx = x + (null != rocket ? 4 : 3) * (k + gap) + r + 6 * u, wy = bottom - r;
+            const draw = window.__nswsSteerDraw;
+            if (draw && (null != c.wheel || null != c.stick)) {
+                // A tile beside the keys, as in the input display: the steering wheel, or a controller's stick that
+                // steered like one, drawn by mod/nsws_wheel.js, with the turn or push below.
+                const w = k * 1.7, h = 2 * k + gap, tx = x + (null != rocket ? 4 : 3) * (k + gap) + 2 * gap, ty = bottom - h;
                 g.save();
-                g.translate(wx, wy);
+                g.fillStyle = "rgba(25, 32, 66, 0.78)";
+                g.fillRect(tx, ty, w, h);
+                const text = 13 * u, pad = 0.1 * k, side = Math.min(w - 2 * pad, h - 2 * pad - text * 1.4);
                 g.save();
-                g.rotate(c.wheel * Math.PI / 180);
-                g.scale(r / 50, r / 50);
-                g.strokeStyle = g.fillStyle = "#fff";
-                g.lineWidth = 9;
-                g.beginPath();
-                g.arc(0, 0, 42, 0, 2 * Math.PI);
-                g.moveTo(-40, -3);
-                g.lineTo(40, -3);
-                g.moveTo(0, 0);
-                g.lineTo(0, 40);
-                g.stroke();
-                g.beginPath();
-                g.arc(0, 0, 11, 0, 2 * Math.PI);
-                g.fill();
-                g.fillStyle = "#ff6b6b";
-                g.fillRect(-6, -46, 12, 8);
+                g.translate(tx + w / 2, ty + pad + side / 2);
+                g.scale(side / 120, side / 120);
+                null != c.wheel ? draw.paintWheel(g, c.wheel) : draw.paintStick(g, c.stick);
                 g.restore();
                 g.fillStyle = "#fff";
-                g.font = pal.style + " " + (14 * u).toFixed(1) + "px " + pal.font;
-                g.textAlign = "left";
-                g.fillText(Math.abs(Math.round(c.wheel)) + "\u00b0", r + 5 * u, r - 4 * u);
-                g.restore();
-            } else if (null != c.stick) {
-                // A controller's stick that steered like a wheel: its ring, where it was pushed, and the steering.
-                const r = k + gap / 2, wx = x + (null != rocket ? 4 : 3) * (k + gap) + r + 6 * u, wy = bottom - r;
-                g.save();
-                g.translate(wx, wy);
-                g.save();
-                g.scale(r / 50, r / 50);
-                g.strokeStyle = g.fillStyle = "#fff";
-                g.globalAlpha = 0.55;
-                g.lineWidth = 7;
-                g.beginPath();
-                g.arc(0, 0, 42, 0, 2 * Math.PI);
-                g.stroke();
-                g.lineWidth = 5;
-                g.beginPath();
-                g.moveTo(-30, 0);
-                g.lineTo(30, 0);
-                g.stroke();
-                g.globalAlpha = 1;
-                g.beginPath();
-                g.arc(22 * c.stick, 0, 20, 0, 2 * Math.PI);
-                g.fill();
-                g.restore();
-                g.fillStyle = "#fff";
-                g.font = pal.style + " " + (14 * u).toFixed(1) + "px " + pal.font;
-                g.textAlign = "left";
-                g.fillText(Math.round(100 * Math.abs(c.stick)) + "%", r + 5 * u, r - 4 * u);
+                g.font = pal.style + " " + text.toFixed(1) + "px " + pal.font;
+                g.textAlign = "center";
+                g.textBaseline = "alphabetic";
+                g.fillText(null != c.wheel ? draw.wheelLabel(c.wheel) : draw.stickLabel(c.stick), tx + w / 2, ty + h - pad);
                 g.restore();
             }
             if (null == rocket) return;

@@ -3680,7 +3680,7 @@ window.__nswsAutoGhostNote = function(trackId) {
               , r = __webpack_require__.n(i)
               , a = __webpack_require__(6314)
               , s = __webpack_require__.n(a)()(r());
-            s.push([module.id, ".input-visualizer-ui {\n    position: absolute;\n    left: var(--safe-area-horizontal);\n    bottom: 106px;\n    margin: 20px;\n    padding: 0;\n    --size: 96px;\n    width: calc(var(--size) * 3);\n    height: calc(var(--size) * 2);\n    opacity: 0.9;\n}\n\n.input-visualizer-ui > div {\n    position: absolute;\n    margin: 0;\n    padding: 0;\n    width: var(--size);\n    height: var(--size);\n    background-color: var(--surface-color);\n}\n\n.input-visualizer-ui > .arrow-up {\n    left: var(--size);\n    top: 0;\n}\n\n.input-visualizer-ui > .arrow-right {\n    left: calc(var(--size) * 2);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-down {\n    left: var(--size);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-left {\n    left: 0;\n    top: var(--size);\n}\n\n.input-visualizer-ui > div.active {\n    background-color: var(--surface-tertiary-color);\n}\n\n.input-visualizer-ui > div > img {\n    margin: 0;\n    padding: 20px;\n    width: 100%;\n    height: 100%;\n    box-sizing: border-box;\n}\n.input-visualizer-ui > div.active > img {\n    padding: 25px;\n}\n.input-visualizer-ui > .rk {\n    display: none;\n    box-sizing: border-box;\n    align-items: center;\n    justify-content: center;\n    color: var(--text-color);\n    font-size: 22px;\n    white-space: nowrap;\n}\n.input-visualizer-ui.rocket > .rk {\n    display: flex;\n}\n.input-visualizer-ui > .rk-jump { left: 0; top: 0; }\n.input-visualizer-ui > .rk-boost { left: calc(var(--size) * 2); top: 0; }\n.input-visualizer-ui > .rk-roll, .input-visualizer-ui > .rk-roll-left, .input-visualizer-ui > .rk-roll-right, .input-visualizer-ui > .rk-nose-down, .input-visualizer-ui > .rk-nose-up {\n    top: calc(var(--size) * -0.42);\n    width: calc(var(--size) * 0.6 - 4px);\n    height: calc(var(--size) * 0.36);\n    font-size: 12px;\n}\n.input-visualizer-ui > .rk-roll { left: 0; }\n.input-visualizer-ui > .rk-roll-left { left: calc(var(--size) * 0.6); }\n.input-visualizer-ui > .rk-roll-right { left: calc(var(--size) * 1.2); }\n.input-visualizer-ui > .rk-nose-down { left: calc(var(--size) * 1.8); }\n.input-visualizer-ui > .rk-nose-up { left: calc(var(--size) * 2.4); }\n.input-visualizer-ui > .wheel {\n    display: none;\n    left: calc(var(--size) * 3 + 14px);\n    top: 0;\n    width: calc(var(--size) * 2);\n    height: calc(var(--size) * 2);\n    background: none;\n    color: #fff;\n    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.6));\n}\n.input-visualizer-ui.wheeled > .wheel:not(.stick), .input-visualizer-ui.sticked > .wheel.stick {\n    display: block;\n}\n.input-visualizer-ui > .wheel > svg {\n    display: block;\n    width: 100%;\n    height: 100%;\n}\n.input-visualizer-ui > .wheel > span {\n    position: absolute;\n    left: calc(100% + 6px);\n    bottom: 4px;\n    font-size: calc(var(--size) * 0.28);\n}\n.input-visualizer-ui.live {\n    bottom: 50px;\n    --size: 64px;\n}\n.input-visualizer-ui.live > div > img {\n    padding: 13px;\n}\n.input-visualizer-ui.live > div.active > img {\n    padding: 16px;\n}\n.input-visualizer-ui.live > .rk {\n    font-size: 15px;\n}\n.input-visualizer-ui.live > .rk-roll, .input-visualizer-ui.live > .rk-roll-left, .input-visualizer-ui.live > .rk-roll-right, .input-visualizer-ui.live > .rk-nose-down, .input-visualizer-ui.live > .rk-nose-up {\n    font-size: 9px;\n}\nbody.nsws-touch .input-visualizer-ui.live {\n    left: 50%;\n    bottom: auto;\n    top: 125px;\n    margin: 0;\n    transform: translateX(-50%);\n}", ""]);
+            s.push([module.id, ".input-visualizer-ui {\n    position: absolute;\n    left: var(--safe-area-horizontal);\n    bottom: 106px;\n    margin: 20px;\n    padding: 0;\n    --size: 96px;\n    width: calc(var(--size) * 3);\n    height: calc(var(--size) * 2);\n    opacity: 0.9;\n}\n\n.input-visualizer-ui > div {\n    position: absolute;\n    margin: 0;\n    padding: 0;\n    width: var(--size);\n    height: var(--size);\n    background-color: var(--surface-color);\n}\n\n.input-visualizer-ui > .arrow-up {\n    left: var(--size);\n    top: 0;\n}\n\n.input-visualizer-ui > .arrow-right {\n    left: calc(var(--size) * 2);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-down {\n    left: var(--size);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-left {\n    left: 0;\n    top: var(--size);\n}\n\n.input-visualizer-ui > div.active {\n    background-color: var(--surface-tertiary-color);\n}\n\n.input-visualizer-ui > div > img {\n    margin: 0;\n    padding: 20px;\n    width: 100%;\n    height: 100%;\n    box-sizing: border-box;\n}\n.input-visualizer-ui > div.active > img {\n    padding: 25px;\n}\n.input-visualizer-ui > .rk {\n    display: none;\n    box-sizing: border-box;\n    align-items: center;\n    justify-content: center;\n    color: var(--text-color);\n    font-size: 22px;\n    white-space: nowrap;\n}\n.input-visualizer-ui.rocket > .rk {\n    display: flex;\n}\n.input-visualizer-ui > .rk-jump { left: 0; top: 0; }\n.input-visualizer-ui > .rk-boost { left: calc(var(--size) * 2); top: 0; }\n.input-visualizer-ui > .rk-roll, .input-visualizer-ui > .rk-roll-left, .input-visualizer-ui > .rk-roll-right, .input-visualizer-ui > .rk-nose-down, .input-visualizer-ui > .rk-nose-up {\n    top: calc(var(--size) * -0.42);\n    width: calc(var(--size) * 0.6 - 4px);\n    height: calc(var(--size) * 0.36);\n    font-size: 12px;\n}\n.input-visualizer-ui > .rk-roll { left: 0; }\n.input-visualizer-ui > .rk-roll-left { left: calc(var(--size) * 0.6); }\n.input-visualizer-ui > .rk-roll-right { left: calc(var(--size) * 1.2); }\n.input-visualizer-ui > .rk-nose-down { left: calc(var(--size) * 1.8); }\n.input-visualizer-ui > .rk-nose-up { left: calc(var(--size) * 2.4); }\n.input-visualizer-ui > .wheel {\n    display: none;\n    box-sizing: border-box;\n    flex-direction: column;\n    align-items: center;\n    left: calc(var(--size) * 3.12);\n    top: 0;\n    width: calc(var(--size) * 1.7);\n    height: calc(var(--size) * 2);\n    padding: calc(var(--size) * 0.1) calc(var(--size) * 0.08) calc(var(--size) * 0.12);\n    color: var(--text-color);\n}\n.input-visualizer-ui.wheeled > .wheel:not(.stick), .input-visualizer-ui.sticked > .wheel.stick {\n    display: flex;\n}\n.input-visualizer-ui > .wheel > svg {\n    display: block;\n    flex: 1;\n    min-height: 0;\n    width: 100%;\n}\n.input-visualizer-ui > .wheel > span {\n    padding-top: calc(var(--size) * 0.06);\n    font-size: calc(var(--size) * 0.26);\n    line-height: 1;\n    white-space: nowrap;\n    font-variant-numeric: tabular-nums;\n}\n.input-visualizer-ui.live {\n    bottom: 50px;\n    --size: 64px;\n}\n.input-visualizer-ui.live > div > img {\n    padding: 13px;\n}\n.input-visualizer-ui.live > div.active > img {\n    padding: 16px;\n}\n.input-visualizer-ui.live > .rk {\n    font-size: 15px;\n}\n.input-visualizer-ui.live > .rk-roll, .input-visualizer-ui.live > .rk-roll-left, .input-visualizer-ui.live > .rk-roll-right, .input-visualizer-ui.live > .rk-nose-down, .input-visualizer-ui.live > .rk-nose-up {\n    font-size: 9px;\n}\nbody.nsws-touch .input-visualizer-ui.live {\n    left: 50%;\n    bottom: auto;\n    top: 125px;\n    margin: 0;\n    transform: translateX(-50%);\n}", ""]);
             const o = s
         }
         ,
@@ -64469,20 +64469,19 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     C.get(this, Du, "f").appendChild(i),
                     { element: i, bit: n, at: -1 / 0 }
                 }));
-                // The steering wheel beside the keys, for a car whose controls carry its angle.
-                this.wheel = document.createElement("div"),
-                this.wheel.className = "wheel",
-                this.wheel.innerHTML = window.__nswsWheelIcon ?? "",
-                this.wheelText = document.createElement("span"),
-                this.wheel.appendChild(this.wheelText),
-                C.get(this, Du, "f").appendChild(this.wheel),
-                // Or a controller's stick that steered like one: where it was pushed, and how much steering that was.
-                this.stick = document.createElement("div"),
-                this.stick.className = "wheel stick",
-                this.stick.innerHTML = window.__nswsStick?.ICON ?? "",
-                this.stickText = document.createElement("span"),
-                this.stick.appendChild(this.stickText),
-                C.get(this, Du, "f").appendChild(this.stick)
+                // A tile beside the keys with the steering wheel, for a car whose controls carry its angle, or a controller's
+                // stick that steered like one: drawn by mod/nsws_wheel.js (__nswsSteerDraw), with the turn or push below.
+                const steerTile = (cls, svg) => {
+                    const tile = document.createElement("div");
+                    tile.className = cls,
+                    tile.innerHTML = svg ?? "";
+                    const text = document.createElement("span");
+                    return tile.appendChild(text),
+                    C.get(this, Du, "f").appendChild(tile),
+                    [tile, text]
+                };
+                [this.wheel, this.wheelText] = steerTile("wheel", window.__nswsSteerDraw?.wheelSvg),
+                [this.stick, this.stickText] = steerTile("wheel stick", window.__nswsSteerDraw?.stickSvg)
             }
             dispose() {
                 C.get(this, Nu, "f").removeChild(C.get(this, Du, "f"))
@@ -64494,11 +64493,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, Ou, "f").className = e.left ? "active arrow-left" : "arrow-left";
                 const r = e.rocket, now = performance.now();
                 C.get(this, Du, "f").classList.toggle("wheeled", null != e.wheel),
-                null != e.wheel && (this.wheel.firstElementChild.style.transform = "rotate(" + e.wheel.toFixed(1) + "deg)",
-                this.wheelText.textContent = Math.abs(Math.round(e.wheel)) + "\u00b0");
+                null != e.wheel && this.wheel.firstElementChild && window.__nswsSteerDraw?.setWheel(this.wheel.firstElementChild, this.wheelText, e.wheel);
                 C.get(this, Du, "f").classList.toggle("sticked", null != e.stick && null == e.wheel),
-                null != e.stick && (this.stick.querySelector(".knob")?.setAttribute("cx", (22 * e.stick).toFixed(1)),
-                this.stickText.textContent = Math.round(100 * Math.abs(e.stick)) + "%");
+                null != e.stick && this.stick.firstElementChild && window.__nswsSteerDraw?.setStick(this.stick.firstElementChild, this.stickText, e.stick);
                 C.get(this, Du, "f").classList.toggle("rocket", null != r);
                 for (const t of this.rocketKeys)
                     r & t.bit && (t.at = now),
