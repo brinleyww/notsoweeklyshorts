@@ -3343,6 +3343,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                     // The Rocket League physics version this run was driven with (the sim worker's __RL.version for a new one).
                     this.rocketVersion = e?.rocketVersion ?? 9,
                     this.rocketTrack = !1,
+                    // Steering wheel runs (mod/nsws_wheel.js): [frame, degrees] as driven, and the shortened list that is saved.
+                    this.wheelRaw = [],
+                    this.wheelUsed = !1,
+                    this.wheelFull = e?.wheel?.full ?? 0,
+                    this.wheelSaved = e?.wheel?.points ?? null,
                     null != e && (f.set(this, a, e.up, "f"),
                     f.set(this, s, e.right, "f"),
                     f.set(this, o, e.down, "f"),
@@ -3386,6 +3391,72 @@ window.__nswsAutoGhostNote = function(trackId) {
                         rocket: t
                     }
                 }
+                // The wheel's angle at frame e, 50 times a second. steering: the wheel is pressing left or right now.
+                recordWheel(e, deg, full, steering) {
+                    steering && (this.wheelUsed = !0);
+                    const last = this.wheelRaw.at(-1);
+                    last && e < last[0] + 20 || (this.wheelRaw.push([e, Math.max(-2047, Math.min(2047, Math.round(deg)))]),
+                    this.wheelFull = full)
+                }
+                // The points that keep a straight line between them within slack degrees of the wheel, or null for a run not steered with one.
+                wheelPoints(slack=2) {
+                    if (null != this.wheelSaved)
+                        return this.wheelSaved;
+                    const raw = this.wheelRaw;
+                    if (!this.wheelUsed || !raw.length)
+                        return null;
+                    if (this.wheelKept?.n === raw.length && this.wheelKept.slack === slack)
+                        return this.wheelKept.points;
+                    const keep = new Set([0, raw.length - 1])
+                      , todo = [[0, raw.length - 1]];
+                    for (; todo.length; ) {
+                        const [from, to] = todo.pop()
+                          , [t0, d0] = raw[from]
+                          , [t1, d1] = raw[to];
+                        let worst = slack, at = -1;
+                        for (let n = from + 1; n < to; n++) {
+                            const off = Math.abs(raw[n][1] - d0 - (d1 - d0) * (raw[n][0] - t0) / (t1 - t0));
+                            off > worst && (worst = off,
+                            at = n)
+                        }
+                        at > 0 && (keep.add(at),
+                        todo.push([from, at], [at, to]))
+                    }
+                    const points = raw.filter(( (e, t) => keep.has(t)));
+                    return this.wheelKept = { n: raw.length, slack, points },
+                    points
+                }
+                // Degrees the wheel was turned at frame e (right is positive), or null for a run without a wheel.
+                getWheel(e) {
+                    const points = this.wheelPoints();
+                    if (!points?.length)
+                        return null;
+                    let lo = 0, hi = points.length - 1;
+                    for (; lo < hi; ) {
+                        const mid = lo + hi + 1 >> 1;
+                        points[mid][0] <= e ? lo = mid : hi = mid - 1
+                    }
+                    const [t0, d0] = points[lo]
+                      , next = points[lo + 1];
+                    return !next || e <= t0 ? d0 : d0 + (next[1] - d0) * (e - t0) / (next[0] - t0)
+                }
+                // The wheel as one more channel: the turn that is full steering, then a number per point with the frames since
+                // the last point (12 bits) and the degrees + 2048 (12 bits).
+                wheelChannel(slack) {
+                    const points = this.wheelPoints(slack);
+                    if (!points?.length)
+                        return null;
+                    let sum = this.wheelFull, at = 0, held = points[0][1];
+                    const out = [sum];
+                    for (const [t, deg] of points) {
+                        for (; t - at > 4095; at += 4095)
+                            out.push(sum += 4095 * 4096 + held + 2048);
+                        out.push(sum += (t - at) * 4096 + deg + 2048),
+                        at = t,
+                        held = deg
+                    }
+                    return out
+                }
                 // Whether any Rocket League input (jump, boost, air roll, roll left/right, pitch) was ever pressed.
                 hasRocketInputs() {
                     return this.rocket.some((e => e.length))
@@ -3425,7 +3496,15 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , x = f.get(this, i, "m", d).call(this, t, n);
                     return x % 2 != 0 ? 0 : x + 1 < n.length ? n[x + 1] - n[x] : 1 / 0
                 }
+                // Uploads are refused from 10,000 characters, so a long run's wheel gets rougher, then is left out, before that.
                 serialize() {
+                    let text = this.serializeWith(2);
+                    for (const slack of [5, 12, 25, null])
+                        if (text.length > 9800 && null == this.wheelSaved && this.wheelUsed)
+                            text = this.serializeWith(slack);
+                    return text
+                }
+                serializeWith(slack) {
                     let e = new Uint8Array(3 + 3 * f.get(this, a, "f").length + 3 + 3 * f.get(this, s, "f").length + 3 + 3 * f.get(this, o, "f").length + 3 + 3 * f.get(this, l, "f").length + 3 + 3 * f.get(this, c, "f").length);
                     f.get(this, i, "m", u).call(this, f.get(this, a, "f"), e.subarray(0, 3 + 3 * f.get(this, a, "f").length)),
                     f.get(this, i, "m", u).call(this, f.get(this, s, "f"), e.subarray(3 + 3 * f.get(this, a, "f").length, 3 + 3 * f.get(this, a, "f").length + 3 + 3 * f.get(this, s, "f").length)),
@@ -3435,10 +3514,12 @@ window.__nswsAutoGhostNote = function(trackId) {
                     // Rocket League inputs (jump, boost, air roll, roll left, roll right, pitch down, pitch up) follow as
                     // seven more channels, then the physics version as an eighth (version - 1 entries; none = version 1).
                     // Readers that only know the first five stop before them, and v11.0/v11.1 pages before the eighth.
-                    const marked = this.rocketVersion >= 2 && (this.rocketTrack || this.hasRocketInputs());
-                    if (marked || this.hasRocketInputs()) {
-                        const version = marked ? Array.from({ length: this.rocketVersion - 1 }, ( (e, t) => t)) : null
-                          , channels = version ? [...this.rocket, version] : this.rocket
+                    // A steering wheel run has its wheel after those, with the version left empty (1) on an ordinary track.
+                    const marked = this.rocketVersion >= 2 && (this.rocketTrack || this.hasRocketInputs())
+                      , wheel = null == slack ? null : this.wheelChannel(slack);
+                    if (marked || this.hasRocketInputs() || wheel) {
+                        const version = marked ? Array.from({ length: this.rocketVersion - 1 }, ( (e, t) => t)) : wheel ? [] : null
+                          , channels = [...this.rocket, ...version ? [version] : [], ...wheel ? [wheel] : []]
                           , t = new Uint8Array(e.length + channels.reduce(( (e, t) => e + 3 + 3 * t.length), 0));
                         t.set(e);
                         let n = e.length;
@@ -3481,7 +3562,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                         return null;
                     let h = 3 + 3 * a.length + 3 + 3 * s.length + 3 + 3 * o.length + 3 + 3 * l.length + 3 + 3 * c.length;
                     const d = [];
-                    let version = 1;
+                    let version = 1
+                      , wheel = null;
                     if (h < i.length) {
                         for (let e = 0; e < 7; e++) {
                             const e = f.get(r, r, "m", p).call(r, i.subarray(h));
@@ -3494,10 +3576,23 @@ window.__nswsAutoGhostNote = function(trackId) {
                             const e = f.get(r, r, "m", p).call(r, i.subarray(h));
                             if (null == e)
                                 return null;
-                            version = 1 + e.length
+                            version = 1 + e.length,
+                            h += 3 + 3 * e.length;
+                            // Anything unreadable here only loses the wheel, never the run.
+                            const t = h < i.length ? f.get(r, r, "m", p).call(r, i.subarray(h)) : null;
+                            if (t?.length > 1) {
+                                const points = [];
+                                for (let e = 1, n = 0; e < t.length; e++) {
+                                    const i = t[e] - t[e - 1];
+                                    n += i >>> 12,
+                                    points.push([n, (4095 & i) - 2048])
+                                }
+                                wheel = { full: t[0], points }
+                            }
                         }
                     }
                     return new r({
+                        wheel,
                         up: a,
                         right: s,
                         down: o,
@@ -3571,7 +3666,7 @@ window.__nswsAutoGhostNote = function(trackId) {
               , r = __webpack_require__.n(i)
               , a = __webpack_require__(6314)
               , s = __webpack_require__.n(a)()(r());
-            s.push([module.id, ".input-visualizer-ui {\n    position: absolute;\n    left: var(--safe-area-horizontal);\n    bottom: 106px;\n    margin: 20px;\n    padding: 0;\n    --size: 96px;\n    width: calc(var(--size) * 3);\n    height: calc(var(--size) * 2);\n    opacity: 0.9;\n}\n\n.input-visualizer-ui > div {\n    position: absolute;\n    margin: 0;\n    padding: 0;\n    width: var(--size);\n    height: var(--size);\n    background-color: var(--surface-color);\n}\n\n.input-visualizer-ui > .arrow-up {\n    left: var(--size);\n    top: 0;\n}\n\n.input-visualizer-ui > .arrow-right {\n    left: calc(var(--size) * 2);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-down {\n    left: var(--size);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-left {\n    left: 0;\n    top: var(--size);\n}\n\n.input-visualizer-ui > div.active {\n    background-color: var(--surface-tertiary-color);\n}\n\n.input-visualizer-ui > div > img {\n    margin: 0;\n    padding: 20px;\n    width: 100%;\n    height: 100%;\n    box-sizing: border-box;\n}\n.input-visualizer-ui > div.active > img {\n    padding: 25px;\n}\n.input-visualizer-ui > .rk {\n    display: none;\n    box-sizing: border-box;\n    align-items: center;\n    justify-content: center;\n    color: var(--text-color);\n    font-size: 22px;\n    white-space: nowrap;\n}\n.input-visualizer-ui.rocket > .rk {\n    display: flex;\n}\n.input-visualizer-ui > .rk-jump { left: 0; top: 0; }\n.input-visualizer-ui > .rk-boost { left: calc(var(--size) * 2); top: 0; }\n.input-visualizer-ui > .rk-roll, .input-visualizer-ui > .rk-roll-left, .input-visualizer-ui > .rk-roll-right, .input-visualizer-ui > .rk-nose-down, .input-visualizer-ui > .rk-nose-up {\n    top: calc(var(--size) * -0.42);\n    width: calc(var(--size) * 0.6 - 4px);\n    height: calc(var(--size) * 0.36);\n    font-size: 12px;\n}\n.input-visualizer-ui > .rk-roll { left: 0; }\n.input-visualizer-ui > .rk-roll-left { left: calc(var(--size) * 0.6); }\n.input-visualizer-ui > .rk-roll-right { left: calc(var(--size) * 1.2); }\n.input-visualizer-ui > .rk-nose-down { left: calc(var(--size) * 1.8); }\n.input-visualizer-ui > .rk-nose-up { left: calc(var(--size) * 2.4); }\n.input-visualizer-ui.live {\n    bottom: 50px;\n    --size: 64px;\n}\n.input-visualizer-ui.live > div > img {\n    padding: 13px;\n}\n.input-visualizer-ui.live > div.active > img {\n    padding: 16px;\n}\n.input-visualizer-ui.live > .rk {\n    font-size: 15px;\n}\n.input-visualizer-ui.live > .rk-roll, .input-visualizer-ui.live > .rk-roll-left, .input-visualizer-ui.live > .rk-roll-right, .input-visualizer-ui.live > .rk-nose-down, .input-visualizer-ui.live > .rk-nose-up {\n    font-size: 9px;\n}\nbody.nsws-touch .input-visualizer-ui.live {\n    left: 50%;\n    bottom: auto;\n    top: 125px;\n    margin: 0;\n    transform: translateX(-50%);\n}", ""]);
+            s.push([module.id, ".input-visualizer-ui {\n    position: absolute;\n    left: var(--safe-area-horizontal);\n    bottom: 106px;\n    margin: 20px;\n    padding: 0;\n    --size: 96px;\n    width: calc(var(--size) * 3);\n    height: calc(var(--size) * 2);\n    opacity: 0.9;\n}\n\n.input-visualizer-ui > div {\n    position: absolute;\n    margin: 0;\n    padding: 0;\n    width: var(--size);\n    height: var(--size);\n    background-color: var(--surface-color);\n}\n\n.input-visualizer-ui > .arrow-up {\n    left: var(--size);\n    top: 0;\n}\n\n.input-visualizer-ui > .arrow-right {\n    left: calc(var(--size) * 2);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-down {\n    left: var(--size);\n    top: var(--size);\n}\n\n.input-visualizer-ui > .arrow-left {\n    left: 0;\n    top: var(--size);\n}\n\n.input-visualizer-ui > div.active {\n    background-color: var(--surface-tertiary-color);\n}\n\n.input-visualizer-ui > div > img {\n    margin: 0;\n    padding: 20px;\n    width: 100%;\n    height: 100%;\n    box-sizing: border-box;\n}\n.input-visualizer-ui > div.active > img {\n    padding: 25px;\n}\n.input-visualizer-ui > .rk {\n    display: none;\n    box-sizing: border-box;\n    align-items: center;\n    justify-content: center;\n    color: var(--text-color);\n    font-size: 22px;\n    white-space: nowrap;\n}\n.input-visualizer-ui.rocket > .rk {\n    display: flex;\n}\n.input-visualizer-ui > .rk-jump { left: 0; top: 0; }\n.input-visualizer-ui > .rk-boost { left: calc(var(--size) * 2); top: 0; }\n.input-visualizer-ui > .rk-roll, .input-visualizer-ui > .rk-roll-left, .input-visualizer-ui > .rk-roll-right, .input-visualizer-ui > .rk-nose-down, .input-visualizer-ui > .rk-nose-up {\n    top: calc(var(--size) * -0.42);\n    width: calc(var(--size) * 0.6 - 4px);\n    height: calc(var(--size) * 0.36);\n    font-size: 12px;\n}\n.input-visualizer-ui > .rk-roll { left: 0; }\n.input-visualizer-ui > .rk-roll-left { left: calc(var(--size) * 0.6); }\n.input-visualizer-ui > .rk-roll-right { left: calc(var(--size) * 1.2); }\n.input-visualizer-ui > .rk-nose-down { left: calc(var(--size) * 1.8); }\n.input-visualizer-ui > .rk-nose-up { left: calc(var(--size) * 2.4); }\n.input-visualizer-ui > .wheel {\n    display: none;\n    left: calc(var(--size) * 3 + 14px);\n    top: 0;\n    width: calc(var(--size) * 2);\n    height: calc(var(--size) * 2);\n    background: none;\n    color: #fff;\n    filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.6));\n}\n.input-visualizer-ui.wheeled > .wheel {\n    display: block;\n}\n.input-visualizer-ui > .wheel > svg {\n    display: block;\n    width: 100%;\n    height: 100%;\n}\n.input-visualizer-ui > .wheel > span {\n    position: absolute;\n    left: calc(100% + 6px);\n    bottom: 4px;\n    font-size: calc(var(--size) * 0.28);\n}\n.input-visualizer-ui.live {\n    bottom: 50px;\n    --size: 64px;\n}\n.input-visualizer-ui.live > div > img {\n    padding: 13px;\n}\n.input-visualizer-ui.live > div.active > img {\n    padding: 16px;\n}\n.input-visualizer-ui.live > .rk {\n    font-size: 15px;\n}\n.input-visualizer-ui.live > .rk-roll, .input-visualizer-ui.live > .rk-roll-left, .input-visualizer-ui.live > .rk-roll-right, .input-visualizer-ui.live > .rk-nose-down, .input-visualizer-ui.live > .rk-nose-up {\n    font-size: 9px;\n}\nbody.nsws-touch .input-visualizer-ui.live {\n    left: 50%;\n    bottom: auto;\n    top: 125px;\n    margin: 0;\n    transform: translateX(-50%);\n}", ""]);
             const o = s
         }
         ,
@@ -10698,7 +10793,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     }
                     if (l.get(this, G, "m", Ze).call(this, i),
                     l.get(this, G, "m", et).call(this, i),
-                    l.get(this, ae, "f") && l.get(this, ie, "f").hasStarted && null == n.finishFrames && l.get(this, se, "f").recordFrame(n.frames, l.get(this, ie, "f").controls),
+                    l.get(this, ae, "f") && l.get(this, ie, "f").hasStarted && null == n.finishFrames && (l.get(this, se, "f").recordFrame(n.frames, l.get(this, ie, "f").controls),
+                    null != l.get(this, re, "f") && window.__nswsGamepad?.recordWheel?.(l.get(this, se, "f"), n.frames)),
                     l.get(this, ie, "f").nextCheckpointIndex > n.nextCheckpointIndex) {
                         this.notificationAudioEnabled && l.get(this, G, "m", Qe).call(this);
                         for (const e of l.get(this, ue, "f"))
@@ -48446,7 +48542,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     right: e.right || t.right,
                     down: e.down || t.down,
                     left: e.left || t.left,
-                    rocket: window.__nswsRocket?.active ? C.get(this, ya, "f").rocket | t.rocket : null
+                    rocket: window.__nswsRocket?.active ? C.get(this, ya, "f").rocket | t.rocket : null,
+                    wheel: window.__nswsGamepad?.wheelAngle?.() ?? null
                 });
                 t.up = t.right = t.down = t.left = !1;
                 t.rocket = 0;
@@ -56790,7 +56887,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                       , r = C.get(this, Ao, "f") * i;
                     // The proxy has already taken banned players out and counted ranks and the
                     // total without them, so a row's rank is just its place in the list.
-                    C.get(this, $s, "f").getLeaderboard(C.get(this, to, "f").getCurrentUserProfile().tokenHash, C.get(this, Ys, "f"), r, i, false).then(( ({total: a, entries: s, userEntry: o, owner: __nswsOwner, flagged: __nswsFlagged, cleared: __nswsCleared}) => {
+                    C.get(this, $s, "f").getLeaderboard(C.get(this, to, "f").getCurrentUserProfile().tokenHash, C.get(this, Ys, "f"), r, i, false).then(( ({total: a, entries: s, userEntry: o, owner: __nswsOwner, flagged: __nswsFlagged, wheel: __nswsWheels, cleared: __nswsCleared}) => {
                         if (!n.isCancelled) {
                             __nswsCleared && null != C.get(this, no, "f").getRecord(C.get(this, to, "f").profileSlot, C.get(this, Ys, "f")) && C.get(this, no, "f").clearRecord(C.get(this, to, "f").profileSlot, C.get(this, Ys, "f")),
                             C.set(this, vo, Math.ceil(a / i), "f"),
@@ -56803,12 +56900,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                                 __nswsNote.className = "nsws-owner-note",
                                 __nswsNote.style.cssText = "margin:0 0 6px;padding:6px 10px;font-size:15px;color:var(--text-color);background:var(--surface-tertiary-color);",
                                 __nswsNote.textContent = "Only you can see this. " + (__nswsFlagged.length ? __nswsFlagged.length + (1 == __nswsFlagged.length ? " run" : " runs") + " on this page flagged for machine-like inputs. A flag isn't proof." : "No runs on this page are flagged."),
+                                __nswsWheels?.length && (__nswsNote.textContent += " " + __nswsWheels.length + (1 == __nswsWheels.length ? " run was" : " runs were") + " set on a steering wheel."),
                                 C.get(this, lo, "f").appendChild(__nswsNote)
                             }
                             for (let e = 0; e < s.length; e++) {
                                 const {id: t, nickname: i, countryCode: a, time: o, carStyle: l, verifiedState: c, isSelf: h, hidden: v} = s[e]
                                   , d = r + e + 1;
-                                C.get(this, Xs, "m", ko).call(this, d, i, a, o, l, c, h, t, n, v, __nswsOwner, s[e], !!__nswsFlagged?.includes(t))
+                                C.get(this, Xs, "m", ko).call(this, d, i, a, o, l, c, h, t, n, v, __nswsOwner, s[e], !!__nswsFlagged?.includes(t), !!__nswsWheels?.includes(t))
                             }
                             C.get(this, $s, "f").determinismState == Js.Ok && (null != o ? (C.set(this, yo, Math.floor((o.position - 1) / i), "f"),
                             C.get(this, ho, "f").disabled = !1,
@@ -56850,7 +56948,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             ), 500)
         }
         ,
-        ko = function(e, t, n, i, r, a, s, o, l, __nswsHidden, __nswsOwner, __nswsEntry, __nswsFlag) {
+        ko = function(e, t, n, i, r, a, s, o, l, __nswsHidden, __nswsOwner, __nswsEntry, __nswsFlag, __nswsWheel) {
             // __nswsHidden: the proxy withheld this run's time and recording (someone else's run
             // on a week still in progress). __nswsOwner: the proxy sent the owner every run in full.
             const __nswsSecret = !s && (!!__nswsHidden || !__nswsOwner && window.__nswsIsCurrentWeek(C.get(this, Ys, "f")));
@@ -56948,6 +57046,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 __nswsMark.className = "nsws-flag-mark",
                 __nswsMark.textContent = "Flagged",
                 __nswsMark.style.cssText = "position:absolute;right:6px;bottom:6px;padding:2px 10px;font-size:14px;background:#ff6b6b;color:#1b1f3a;",
+                c.style.position = "relative",
+                c.appendChild(__nswsMark)
+            }
+            // So is this: a run set on a steering wheel (proxy/src/wheel.js).
+            if (__nswsWheel) {
+                const __nswsMark = document.createElement("span");
+                __nswsMark.className = "nsws-wheel-mark",
+                __nswsMark.title = "Set on a steering wheel. Only you can see this.",
+                __nswsMark.style.cssText = "position:absolute;right:6px;top:6px;display:flex;align-items:center;gap:5px;padding:2px 8px;font-size:14px;background:#8fe3ff;color:#1b1f3a;",
+                __nswsMark.innerHTML = window.__nswsWheelIcon ?? "",
+                __nswsMark.firstElementChild?.setAttribute("style", "width:14px;height:14px;display:block"),
+                __nswsMark.append("Wheel"),
                 c.style.position = "relative",
                 c.appendChild(__nswsMark)
             }
@@ -63577,7 +63687,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 t = window.__nswsBoardId(t);
                 let a = window.__nswsApiBase + "" + C.get(this, ku, "f") + "leaderboard?version=0.6.2&trackId=" + t + "&skip=" + n.toString() + "&amount=" + i.toString() + "&onlyVerified=" + r.toString() + window.__nswsTrackQuery(t);
                 this.determinismState == Js.Ok && (a += "&userTokenHash=" + encodeURIComponent(e));
-                window.__nswsBEBoard?.(t) && (a = window.__nswsApiBase + "nsws/tracks/board?trackId=" + t + "&skip=" + n + "&amount=" + i + "&userTokenHash=" + encodeURIComponent(e));
+                window.__nswsBEBoard?.(t) && (a = window.__nswsApiBase + "nsws/tracks/board?trackId=" + t + "&skip=" + n + "&amount=" + i + "&userTokenHash=" + encodeURIComponent(e) + (window.__nswsOwner?.proof ?? ""));
                 const __nswsBoard = new Promise(( (t, n) => {
                     const i = new XMLHttpRequest;
                     i.timeout = C.get(this, wu, "f"),
@@ -63689,6 +63799,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                                         userEntry: l,
                                         owner: !0 === r.owner,
                                         flagged: Array.isArray(r.flagged) ? r.flagged : null,
+                                        wheel: Array.isArray(r.wheel) ? r.wheel : null,
                                         cleared: __nswsCleared
                                     })
                                 } catch (e) {
@@ -64340,7 +64451,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     i.textContent = t,
                     C.get(this, Du, "f").appendChild(i),
                     { element: i, bit: n, at: -1 / 0 }
-                }))
+                }));
+                // The steering wheel beside the keys, for a car whose controls carry its angle.
+                this.wheel = document.createElement("div"),
+                this.wheel.className = "wheel",
+                this.wheel.innerHTML = window.__nswsWheelIcon ?? "",
+                this.wheelText = document.createElement("span"),
+                this.wheel.appendChild(this.wheelText),
+                C.get(this, Du, "f").appendChild(this.wheel)
             }
             dispose() {
                 C.get(this, Nu, "f").removeChild(C.get(this, Du, "f"))
@@ -64351,6 +64469,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, Fu, "f").className = e.down ? "active arrow-down" : "arrow-down",
                 C.get(this, Ou, "f").className = e.left ? "active arrow-left" : "arrow-left";
                 const r = e.rocket, now = performance.now();
+                C.get(this, Du, "f").classList.toggle("wheeled", null != e.wheel),
+                null != e.wheel && (this.wheel.firstElementChild.style.transform = "rotate(" + e.wheel.toFixed(1) + "deg)",
+                this.wheelText.textContent = Math.abs(Math.round(e.wheel)) + "\u00b0");
                 C.get(this, Du, "f").classList.toggle("rocket", null != r);
                 for (const t of this.rocketKeys)
                     r & t.bit && (t.at = now),
@@ -65407,7 +65528,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             getDisplayedControls() {
                 const {car: e, settings: t} = C.get(this, uf, "f")[C.get(this, df, "f")]
                   , n = {
-                    ...e.getControls()
+                    ...e.getControls(),
+                    wheel: t.recording.getWheel(Math.max(0, e.getTime().numberOfFrames - 1))
                 }
                   , i = e.getTime().numberOfFrames - 1;
                 // A tap can fall between two screen frames. A gap over 250 ms is a seek, not playback.

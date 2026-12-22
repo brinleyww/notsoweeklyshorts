@@ -135,6 +135,9 @@ export class AntiCheat extends DurableObject {
             /* already added */
         }
         this.sql.exec("CREATE INDEX IF NOT EXISTS runs_flagged ON runs(track) WHERE flags != ''");
+        // Runs set on a steering wheel (wheel.js). ok: 0 when the steering isn't what that wheel would have pressed.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS wheel_runs (id INTEGER PRIMARY KEY, track TEXT NOT NULL, ok INTEGER NOT NULL)");
+        this.sql.exec("CREATE INDEX IF NOT EXISTS wheel_runs_track ON wheel_runs(track)");
         try {
             this.sql.exec("ALTER TABLE rejects ADD COLUMN recording TEXT");
         } catch {
@@ -724,8 +727,14 @@ export class AntiCheat extends DurableObject {
         };
     }
 
-    flaggedOn(track) {
-        return this.sql.exec("SELECT id FROM runs WHERE track = ? AND flags != ''", track).toArray().map((r) => r.id);
+    // The owner's marks on a board: runs flagged for their inputs, and runs set on a steering wheel.
+    ownerMarks(track) {
+        const ids = (sql) => this.sql.exec(sql, track).toArray().map((r) => r.id);
+        return { flagged: ids("SELECT id FROM runs WHERE track = ? AND flags != ''"), wheel: ids("SELECT id FROM wheel_runs WHERE track = ?") };
+    }
+
+    noteWheel(id, track, ok) {
+        this.sql.exec("INSERT OR REPLACE INTO wheel_runs (id, track, ok) VALUES (?, ?, ?)", id, track, ok ? 1 : 0);
     }
 
     // Game files a page reported that no site has been seen serving: fetches that site's copy, past every cache, and

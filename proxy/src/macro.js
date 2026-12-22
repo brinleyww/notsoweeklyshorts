@@ -4,6 +4,8 @@
 // controller stick shaking on its threshold, and its times can sit on a ~16.7 ms frame grid, which makes steady tapping look
 // identical. A share at 24 or 30 taps catches real players on that grid.
 
+import { wheelIn, STEERING_CHANNELS } from "./wheel.js";
+
 export const MACRO_REASONS = new Set(["speed", "click", "hold", "metronome", "replay", "script"]);
 
 const MAX_GAP = 1000;
@@ -123,7 +125,9 @@ export async function macroReason(recording) {
     try {
         const buf = await inflate(recording);
         const channels = buf && drivingChannels(buf);
-        for (const times of channels ?? []) {
+        const wheel = !!channels && wheelIn(buf)?.ok;
+        for (const [i, times] of (channels ?? []).entries()) {
+            if (wheel && STEERING_CHANNELS.has(i)) continue;
             const reason = judgeChannel(times);
             if (reason) return reason;
         }

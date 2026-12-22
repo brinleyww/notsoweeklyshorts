@@ -445,6 +445,7 @@
     let panelScript = null;
     window.__nswsOwner = {
         check: () => ownerToken().then((token) => {
+            window.__nswsOwner.proof = token ? "&nswsOwner=" + encodeURIComponent(token) : "";
             if (token && !autoSynced) {
                 autoSynced = true;
                 setTimeout(() => syncTracks(false).catch(() => {}).then(sweepWrs), 4000);
@@ -453,6 +454,8 @@
         }, () => false),
         syncTracks,
         token: ownerToken,
+        // For a community board's request: the owner's reply also says which runs were set on a steering wheel.
+        proof: "",
         api: API,
         async loadPanel() {
             if (!(await ownerToken())) return false;

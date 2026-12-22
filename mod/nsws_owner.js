@@ -1921,6 +1921,7 @@
         if (habits && habits.peak >= FLAG_BURST_PRESSES && habits.peak >= FLAG_BURST_RATIO * habits.usual) {
             add(BAD, habits.peak + " presses in one second, but " + habits.usual + " in a usual second. No ordinary run checked went above 16.");
         }
+        if (info.wheel && !info.wheel.ok) add(GOLD, "The recording has a steering wheel in it, but the steering isn't what that wheel would press.");
         const trips = TRIP_ORDER.filter((k) => (info.trips ?? []).some((r) => r.kind === k && tripLive(r)));
         if (trips.length) add(BAD, "Tripwires: " + trips.map((k) => TRIPS[k]).join(", ") + ". Details below.");
         const self = info.run;
@@ -1965,7 +1966,9 @@
         content.className = "";
         content.textContent = "";
         const text = info.recording ? window.__clipRecordingClass?.deserialize(info.recording)?.inputsText() : null;
-        const habits = text ? inputHabits(text, run.frames) : null;
+        // The taps a steering wheel made aren't the player's, so only the pedals are judged.
+        const wheel = info.wheel ?? null;
+        const habits = text ? inputHabits(wheel?.ok ? text.replace(/,.*/g, (keys) => keys.replace(/[ad]/g, "")) : text, run.frames) : null;
 
         const flags = checkFlags(run, info, habits);
         if (!flags.length) {
@@ -1996,6 +1999,10 @@
             const first = entries[0];
             tiles.appendChild(tile("Lead over next place", next ? ((next.frames - run.frames) / 1000).toFixed(3) + " s" : "–", next ? next.nickname : ""));
             tiles.appendChild(tile("Behind first place", at ? ((run.frames - first.frames) / 1000).toFixed(3) + " s" : "It is first", at ? first.nickname : ""));
+        }
+        if (wheel) {
+            tiles.appendChild(tile("Steering wheel", wheel.ok ? "Inputs match" : "Doesn't match",
+                wheel.ok ? "The inputs below leave its steering out" : Math.round(wheel.off * 100) + "% away from what this wheel would press"));
         }
         if (habits) {
             tiles.appendChild(tile("Key changes a second", habits.perSecond.toFixed(1), "busiest second: " + num(habits.busiest)));
