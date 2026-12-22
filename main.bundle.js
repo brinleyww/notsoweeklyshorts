@@ -47097,6 +47097,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             const s = new VisualCar(C.get(this, Cr, "f"),i,null,C.get(this, ya, "f"),C.get(this, zr, "f"),C.get(this, Nr, "f"),C.get(this, Ir, "f"),C.get(this, Pr, "f"),C.get(this, Yr, "f"),C.get(this, Gr, "f"),a);
             recordingClass = s;
             const __nswsTrackId = C.get(this, Yr, "f").getId();
+            // Official and Kodub community tracks are keyboard only (mod/nsws_gamepad.js).
+            window.__nswsGamepad?.track?.(__nswsTrackId);
             // Practice (the tutorial): no records, and none of the per-track counters.
             const __nswsPractice = "practice" == C.get(this, Zr, "f");
             __nswsPractice ? window.__nswsTutorial?.newCar(s, C.get(this, ea, "f")?.element) : window.__nswsTraffic?.event("attempts", __nswsTrackId);

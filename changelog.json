@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.10",
+        "changes": [
+            "Controllers and steering wheels are turned off on official PolyTrack tracks and Kodub's community tracks, since they're against vanilla PolyTrack rules there. A notice says so, and the keyboard still works"
+        ]
+    },
+    {
         "version": "v15.9",
         "changes": [
             "The steering wheel and controller stick next to the keys look better: they sit in a tile like the keys, with an arc that fills as you turn and an arrow for which way"
