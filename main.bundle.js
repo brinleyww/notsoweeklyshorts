@@ -47367,8 +47367,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, la, "f").setWatchButtonEnabled(C.get(this, xa, "f").length > 0 && null != C.get(this, qr, "f")),
                 C.get(this, _r, "m", es).call(this)
             }
-            if (C.get(this, Gr, "f").getSettingBoolean(R.A.GhostCarEnabled) && !ghostsTooHeavy(C.get(this, Yr, "f"), C.get(this, xa, "f").length > 0))
+            // With Ghost car off, Live difference still needs the path of the ghost it compares with: only that one is
+            // simulated, and no car is made for it.
+            const showGhosts = C.get(this, Gr, "f").getSettingBoolean(R.A.GhostCarEnabled)
+              , pathOnly = !showGhosts && null == C.get(this, Sa, "f") && C.get(this, Gr, "f").getSettingBoolean(R.A.LiveDifference) ? C.get(this, _r, "m", Za).call(this) : null;
+            if ((showGhosts || null != pathOnly) && !ghostsTooHeavy(C.get(this, Yr, "f"), showGhosts && C.get(this, xa, "f").length > 0))
                 for (const e of C.get(this, xa, "f")) {
+                    if (!showGhosts && e !== pathOnly)
+                        continue;
                     null != e.car && (e.car.dispose(),
                     e.car = null);
                     const t = C.get(this, Pr, "f").getStartTransform();
@@ -47410,7 +47416,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         e.checkpoints = r,
                         e.finishSpeedKmh = null
                     }
-                    if (null == C.get(this, Sa, "f")) {
+                    if (showGhosts && null == C.get(this, Sa, "f")) {
                         const n = new VisualCar(null,t,e.settings.recording,null,C.get(this, zr, "f"),C.get(this, Nr, "f"),C.get(this, Ir, "f"),C.get(this, Pr, "f"),C.get(this, Yr, "f"),C.get(this, Gr, "f"),null);
                         n.setCarStyle(e.settings.carStyle),
                         n.ghostLook = !0,
@@ -47491,7 +47497,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     return;
                 const at = list.indexOf(C.get(race, _r, "m", Za).call(race));
                 race.nswsSplitGhost = list[(at + d + list.length) % list.length],
-                C.get(race, _r, "m", es).call(race)
+                C.get(race, _r, "m", es).call(race),
+                // With Ghost car off only the compared ghost has a path, so the new one needs its own. Ghosts waiting to
+                // be swapped in wait for the restart, which does this too.
+                C.get(race, Gr, "f").getSettingBoolean(R.A.GhostCarEnabled) || null != race.nswsGhostsNext || C.get(race, _r, "m", Ya).call(race)
             }
               , make = (cls, d) => {
                 const b = document.createElement("button");

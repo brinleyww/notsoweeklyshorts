@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.15",
+        "changes": [
+            "Live difference now works with Ghost car turned off: you see your live gap to the ghost without its car on the track"
+        ]
+    },
+    {
         "version": "v15.14",
         "changes": [
             "Cup organizers can change more rules after the cup has started: rounds per track, time limits, warm-ups, points per place and Upload PBs. Points already earned stay",
