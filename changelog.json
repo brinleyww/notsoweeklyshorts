@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.11",
+        "changes": [
+            "Higher frame rate with graphics effects on, most of all on large screens: the picture no longer has its edges smoothed twice",
+            "Low performance mode lowers the resolution within a few seconds when the game lags, and waits longer before raising it again"
+        ]
+    },
+    {
         "version": "v15.10",
         "changes": [
             "Controllers and steering wheels are turned off on official PolyTrack tracks and Kodub's community tracks, since they're against vanilla PolyTrack rules there. A notice says so, and the keyboard still works"

@@ -6146,7 +6146,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 restUntil: 0,
                 rest: 12e4,
                 retryAt: 0,
-                retry: 1e4
+                retry: 3e4
             };
             function autoScaleStep(on, now) {
                 const a = autoScale;
@@ -6164,7 +6164,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     return a.times.length = 0,
                     a.factor;
                 a.times.push(dt);
-                if (a.times.length < 120 || now - a.checked < 3e3)
+                // 120 frames, or 2.5 s of them when they are so slow that 120 would take many seconds.
+                if (a.times.length < 120 && (a.times.length < 15 || a.times.reduce((e, t) => e + t, 0) < 2500) || now - a.checked < 3e3)
                     return a.times.length > 120 && a.times.shift(),
                     a.factor;
                 a.checked = now;
@@ -6176,13 +6177,14 @@ window.__nswsAutoGhostNote = function(trackId) {
                     med += sorted[e];
                 med /= kept,
                 a.times.length = 0;
+                const down = () => Math.max(.5, (med > 40 ? .7 : .85) * a.factor);
                 if (a.before > 0) {
                     if (med < .93 * a.before)
                         a.before = 0,
                         a.rest = 12e4;
                     else {
                         if (a.factor > .5)
-                            return a.factor = Math.max(.5, .85 * a.factor);
+                            return a.factor = down();
                         return a.before = 0,
                         a.factor = a.from,
                         a.restUntil = now + a.rest,
@@ -6195,11 +6197,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                         a.raised && (a.retry = Math.min(2 * a.retry, 3e5)),
                         a.before = med,
                         a.from = a.factor,
-                        a.factor = Math.max(.5, .85 * a.factor),
+                        a.factor = down(),
                         a.retryAt = now + a.retry;
                     a.raised = !1
                 } else
-                    a.raised && (a.retry = 1e4),
+                    a.raised && (a.retry = 3e4),
                     a.raised = !1,
                     a.factor < 1 && now >= a.retryAt && med < 20 && (a.factor = Math.min(1, a.factor / .85),
                     a.raised = !0,
@@ -6245,6 +6247,13 @@ window.__nswsAutoGhostNote = function(trackId) {
                         probe ? probe.getExtension("WEBGL_lose_context")?.loseContext() : softwareOnly = !0
                     } catch (e) {}
                     softwareOnly && (s.antialias = !1);
+                    // Prism's effects draw to targets of their own and smooth edges themselves, so a multisampled canvas
+                    // only made the finished picture cost four times the memory traffic. While the effects are off (garage,
+                    // preset Off) Prism draws through a multisampled target instead (_renderMsaa).
+                    try {
+                        s.antialias && "screen" == canvas?.id && window.__PolyFX && "0" != (localStorage.getItem("_polyfxGraphicsPreset") ?? "1") && (s.antialias = !1,
+                        window.__PolyFX.msaaPlain = !0)
+                    } catch (e) {}
                     try {
                         s.failIfMajorPerformanceCaveat = !softwareOnly,
                         i.set(this, k, new a.WebGLRenderer(s), "f"),
@@ -6364,7 +6373,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                     }
                     for (const e of this.trackCullers)
                         e(i.get(this, M, "f"));
-                    autoScaleStep(!this.sizeOverride && (i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1), performance.now()),
+                    // An FPS cap this low is slow frames by choice.
+                    const fpsCap = i.get(this, x, "f")?.__nswsFpsCap;
+                    autoScaleStep(!this.sizeOverride && !(fpsCap > 0 && fpsCap < 50) && (i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1), performance.now()),
                     i.get(this, y, "m", N).call(this),
                     i.get(this, y, "m", G).call(this);
                     // Night tracks: moonlight and night fog here, the dark sky in the sky dome. Prism's own sky takes the time

@@ -20229,8 +20229,38 @@ uniform float polyfxGlowIntensity;`
           renderer.setRenderTarget(target);
         }
       }
+      if (!done && this.msaaPlain && camera && !this._msaaFailed && !renderer.getRenderTarget()) {
+        try {
+          this._renderMsaa(renderer, scene, camera);
+          done = true;
+        } catch (err) {
+          this._msaaFailed = true;
+          console.error("[Prism] anti-aliased target failed, drawing without it:", err);
+          renderer.setRenderTarget(null);
+        }
+      }
       if (!done) renderer.render(scene, camera);
       if (this.photo) this.photo.capture(renderer);
+    }
+    // The canvas has no anti-aliasing of its own when the page starts with effects on (RenderManager in
+    // main.bundle.js), so a frame without them is drawn at 4x here and copied to the canvas as it is.
+    _renderMsaa(renderer, scene, camera) {
+      renderer.getDrawingBufferSize(this.tmpSize);
+      const w = Math.max(1, this.tmpSize.x), h = Math.max(1, this.tmpSize.y);
+      let rt = this._msaaTarget;
+      if (!rt || rt.width !== w || rt.height !== h) {
+        if (rt) rt.dispose();
+        rt = this._msaaTarget = new WebGLRenderTarget(w, h, { samples: 4, resolveDepthBuffer: false });
+      }
+      renderer.setRenderTarget(rt);
+      renderer.render(scene, camera);
+      renderer.setRenderTarget(null);
+      const gl = renderer.getContext(), state = renderer.state;
+      state.setScissorTest(false);
+      state.bindFramebuffer(gl.READ_FRAMEBUFFER, renderer.properties.get(rt).__webglFramebuffer);
+      state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
     }
     _renderBare(renderer, scene, camera) {
       renderer.getDrawingBufferSize(this.tmpSize);
@@ -20239,7 +20269,7 @@ uniform float polyfxGlowIntensity;`
       if (!rt || rt.width !== w || rt.height !== h) {
         if (rt) rt.dispose();
         const attrs = renderer.getContext().getContextAttributes();
-        rt = this._bareTarget = new WebGLRenderTarget(w, h, { type: HalfFloatType, samples: attrs && attrs.antialias ? 4 : 0 });
+        rt = this._bareTarget = new WebGLRenderTarget(w, h, { type: HalfFloatType, samples: this.msaaPlain || attrs && attrs.antialias ? 4 : 0 });
       }
       this.userFxPass ??= new UserFxPass(this.userFx);
       const target = renderer.getRenderTarget();
@@ -20360,6 +20390,10 @@ uniform float polyfxGlowIntensity;`
       try {
         this._ensure(renderer, scene, camera);
         this.composerOn = true;
+        if (this._msaaTarget) {
+          this._msaaTarget.dispose();
+          this._msaaTarget = null;
+        }
         const photoActive = !!(this.photo && this.photo.active);
         const presetChanged = preset !== this.preset;
         const photoChanged = photoActive !== this.photoWasActive;
