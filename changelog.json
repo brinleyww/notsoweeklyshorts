@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.17",
+        "changes": [
+            "Cups on phones are much less cluttered: the round bar, live leaderboard and checkpoint splits are smaller, fit your screen and stay clear of the road and the driving buttons",
+            "Tap the round bar, the leaderboard or the spectator bar to minimize it, and tap the top of a vote or results card to see the track behind it. Minimize panels in the Cup menu does the bar and the leaderboard at once",
+            "New Ghosts button next to Cup and Chat on phones: one tap hides or shows the other cars"
+        ]
+    },
+    {
         "version": "v15.16",
         "changes": [
             "Cups can get silly: the owner can troll racers, and everyone in the cup sees it. Cars flip onto their roofs, drive backwards, shrink, sway or glow, with a sign over them",

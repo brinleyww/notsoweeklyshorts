@@ -120,7 +120,7 @@ input[type=range]:disabled { cursor: default; --done: #4b5589; --knob: #a3abc9; 
 
 /* ---------- HUD: live board ---------- */
 /* Top right, below whatever the game or another mod draws there (--tr-top, set in layer.ts). */
-.rcol { position: absolute; right: 12px; top: var(--tr-top, 54px); width: 268px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+.rcol { position: absolute; right: var(--col-right, 12px); top: var(--tr-top, 54px); width: 268px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .watchers { pointer-events: auto; display: flex; align-items: center; gap: 8px; padding: 5px 14px 5px 18px; background: var(--overlay); font-size: 16px; clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%); }
 .watchers .ic, .watchers .mono { font-size: 19px; }
 .board { width: 100%; display: flex; flex-direction: column; gap: 2px; }
@@ -493,12 +493,18 @@ input.text.num::-webkit-inner-spin-button, input.text.num::-webkit-outer-spin-bu
   .btn:hover:not(:active)::after { width: 0; }
 }
 .dock { position: absolute; left: var(--x, 12px); bottom: var(--b, 12px); display: flex; gap: 4px; }
-.dock .btn { min-width: 92px; height: max(36px, 40px / var(--cs)); padding: 0 20px; opacity: .85; }
+.dock { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
+.dock .btn { min-width: 0; height: max(32px, 34px / var(--cs)); padding: 0 calc(8px / var(--cs)); gap: calc(4px / var(--cs)); font-size: max(14px, 12px / var(--cs)); opacity: .8; }
+.dock .btn .ic { display: inline-flex; font-size: 1.2em; }
+.dock.tight .word { display: none; }
+.dock.tight .btn .ic { font-size: 1.5em; }
+.dock .btn.off { color: var(--dim); }
 .touchmenu { position: absolute; left: var(--x, 12px); bottom: var(--b, 80px); width: var(--w, 440px); max-height: var(--max, 100%); overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; padding: 8px; background: var(--s1); }
 .touchmenu h4 { margin: 8px 0 4px; font-size: 15px; font-weight: 400; color: var(--dim); }
 .touchmenu .items { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .touchmenu .btn { min-width: 0; min-height: max(38px, 40px / var(--cs)); padding: 4px 10px; font-size: 18px; white-space: normal; }
-.touchmenu .btn:only-child { grid-column: 1 / -1; }
+.touchmenu .btn { clip-path: none; }
+.touchmenu .btn:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .root.touch .warm, .root.touch .spec { left: var(--x, 12px); bottom: var(--b, 12px); transform: none; }
 .root.touch .warm { white-space: nowrap; padding-left: 12px; gap: 10px; font-size: 16px; }
 /* The round bar says it is the warm-up. */
@@ -512,6 +518,64 @@ input.text.num::-webkit-inner-spin-button, input.text.num::-webkit-outer-spin-bu
 .root.touch .spec .who .name { max-width: 100%; font-size: 19px; }
 .root.touch .spec .who .stats { gap: 10px; font-size: 13px; white-space: nowrap; }
 .root.touch .spec .modes .btn { min-height: calc(40px / var(--cs)); }
+
+/* Tap to minimize (fold.ts): the round bar, the board, the spectator bar and the cards in the middle. */
+button.roundbar, button.board, .spec button.main { margin: 0; border: none; color: inherit; font-size: inherit; line-height: inherit; text-align: left; }
+button.roundbar, button.board { padding: 0; }
+button.board, .spec button.main { background: none; }
+button.board { font-size: 16px; }
+.root.touch .roundbar, .root.touch .board { pointer-events: auto; cursor: pointer; }
+.board.small { width: auto; flex-direction: row; align-items: center; gap: 5px; height: max(28px, 24px / var(--cs)); padding: 0 12px; font-size: max(15px, 12px / var(--cs)); background: var(--overlay); }
+.spec .who.small .stats { display: none; }
+.root.touch .spec .who.small { height: max(36px, 36px / var(--cs)); }
+.root.touch .spec .who.small .main { min-width: 0; }
+.root.touch .spec .who.small .name { font-size: max(16px, 13px / var(--cs)); }
+.root.touch .card .cap { position: relative; padding-left: 56px; padding-right: 56px; }
+.foldcard { position: absolute; inset: 0; width: 100%; margin: 0; padding: 0 0 0 16px; border: none; background: none; color: var(--dim); font-size: 22px; display: flex; align-items: center; cursor: pointer; pointer-events: auto; }
+.center.folded { top: calc(var(--bar-top, 10px) + var(--bar-h, 60px) + 6px); transform: translateX(-50%); }
+.center.folded .card { width: auto; }
+.center.folded .card > :not(.cap), .center.folded .kicker { display: none; }
+.root .center.folded .cap { padding: 9px 60px 9px 44px; }
+.root .center.folded .cap h2 { margin: 0; font-size: max(16px, 13px / var(--cs)); }
+.center.folded .vclock { font-size: 20px; }
+.center.folded .foldcard { padding-left: 12px; font-size: 18px; }
+.center.folded .foldcard .ic { transform: rotate(180deg); }
+
+/* A phone's race HUD: small enough to see the track, with no text under about 10 screen pixels. */
+/* Straight edges, and one height for the bar, the board's header and the small ones. */
+.root.phone .stage { --chip: max(28px, 24px / var(--cs)); }
+.root.phone .roundbar { max-width: min(420px, var(--bar-max, 100%)); clip-path: none; }
+.root.phone .roundbar .num, .root.phone .roundbar .clock { min-width: 0; padding-top: 4px; padding-bottom: 4px; }
+.root.phone .roundbar .num { padding-left: 12px; padding-right: 12px; }
+.root.phone .roundbar .clock { padding-left: 12px; padding-right: 12px; }
+.root.phone .roundbar .mid { padding: 4px 12px; gap: 3px; }
+.root.phone .roundbar small { display: none; }
+.root.phone .roundbar .num span, .root.phone .roundbar .clock span { font-size: max(16px, 12px / var(--cs)); }
+.root.phone .roundbar .track { font-size: max(15px, 11px / var(--cs)); }
+.root.phone .roundbar .sub { font-size: max(12px, 10px / var(--cs)); }
+.root.phone .roundbar:is(.slim, .small) { height: var(--chip); }
+.root.phone .roundbar.slim .sub { display: none; }
+.root.phone .roundbar.slim .track { max-width: 190px; }
+.root.phone .rcol { width: var(--col-w, 200px); gap: 4px; }
+.root.phone .watchers { order: 1; clip-path: none; padding: 3px 10px; font-size: max(13px, 10px / var(--cs)); }
+.root.phone .watchers .ic, .root.phone .watchers .mono { font-size: max(14px, 11px / var(--cs)); }
+.root.phone .board:not(.small) { gap: 1px; }
+.root.phone .board .head { height: var(--chip); padding: 0 8px; font-size: max(12px, 10px / var(--cs)); }
+.root.phone .board .row { height: max(24px, 19px / var(--cs)); font-size: max(13px, 10.5px / var(--cs)); }
+.root.phone .board .row .pos { width: max(24px, 18px / var(--cs)); }
+.root.phone .board .row .name { padding: 0 6px; }
+.root.phone .board .row .val { padding-right: 7px; font-size: max(12px, 10px / var(--cs)); }
+.root.phone .board .row .gain, .root.phone .board .row .badge { display: none; }
+.root.phone .board .more { padding: 3px 8px; font-size: max(11px, 9px / var(--cs)); }
+.root.phone .split { top: calc(var(--bar-top, 10px) + var(--bar-h, 26px) + 5px); font-size: max(14px, 12px / var(--cs)); }
+.root.phone .split > span { padding: 4px 8px; }
+.root.phone .split .cp { font-size: max(12px, 10px / var(--cs)); }
+.root.phone .toasts, .root.phone .shout { top: calc(var(--bar-top, 10px) + var(--bar-h, 26px) + max(32px, 28px / var(--cs))); }
+.root.phone .toasts { width: min(420px, calc(100% - 16px)); }
+.root.phone .toast { padding: 5px 12px; font-size: max(14px, 11px / var(--cs)); }
+.root.phone .shout { width: max-content; font-size: max(15px, 12px / var(--cs)); padding: 7px 14px; }
+.root.phone .countdown .n { font-size: 110px; }
+.root.phone .warm { font-size: max(14px, 11px / var(--cs)); }
 
 /* A phone's panel has a one-line header. */
 .root.phone .keysbtn { display: none; }

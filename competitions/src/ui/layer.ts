@@ -3,6 +3,7 @@ import type { App } from '../app.ts';
 import { site } from '../game.ts';
 import { KeysPanel } from '../keys.ts';
 import { h, icon, onUiError, toggle } from './dom.ts';
+import { isSmall } from './fold.ts';
 import { Hub } from './hub.ts';
 import { Hud } from './hud.ts';
 import { KEYMENU_CSS, KeyMenu } from './keymenu.ts';
@@ -168,7 +169,7 @@ export class Layer {
     this.keyMenu.sync();
     const menu = this.touchMenu;
     menu.render(this.panel.open || this.hub.isOpen || this.app.chatTyping || !!this.#keyboard);
-    const shown = JSON.stringify([menu.dock.hidden, menu.menu.hidden, menu.menu.childElementCount, this.hud.spec.hidden, this.hud.spec.childElementCount, this.hud.warm.hidden]);
+    const shown = JSON.stringify([menu.dock.hidden, menu.menu.hidden, menu.menu.childElementCount, this.hud.spec.hidden, this.hud.spec.childElementCount, this.hud.warm.hidden, this.hud.smallKey]);
     if (shown !== this.#shownKey) {
       this.#shownKey = shown;
       relayout = true;
@@ -233,9 +234,10 @@ export class Layer {
   #layout() {
     const gameScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale-factor')) || 1;
     // On a phone the game's scale makes cup text and tiles too small to read or tap, so the layer
-    // is drawn as if the screen were about 640 x 480 (never smaller than the game's own scale).
+    // is drawn as if the screen were about 640 x 480 (never smaller than the game's own scale, and
+    // not blown up on a tablet).
     const coarse = isPhone();
-    const want = coarse ? Math.max(gameScale, Math.min(window.innerWidth / 640, window.innerHeight / 480)) : 0;
+    const want = coarse ? Math.max(gameScale, Math.min(window.innerWidth / 640, window.innerHeight / 480, 1)) : 0;
     const value0 = want ? want.toFixed(3) : '';
     const scale = want || gameScale;
     const stage = this.root.querySelector<HTMLElement>('.stage');
@@ -261,28 +263,31 @@ export class Layer {
     let barTop = 10 * u;
     for (const { r } of obstacles) if (r.top < H * 0.2 && across(r, W / 2 - 1, W / 2 + 1)) barTop = Math.max(barTop, r.bottom + 6 * u);
     // Centred on the screen when it fits there whole, else centred in the gap it actually has.
+    const colW = coarse ? Math.max(200 * u, 150) : 268 * u;
     let left = 12 * u,
-      right = 296 * u;
+      right = colW + 28 * u;
     for (const { r } of obstacles) {
       if (r.top > barTop + 56 * u || r.bottom < barTop) continue;
       if (r.right < W / 2) left = Math.max(left, r.right + 14 * u);
       else if (r.left > W / 2) right = Math.max(right, W - r.left + 14 * u);
     }
+    const roundEl = this.root.querySelector<HTMLElement>('.roundbar');
     // Upright, or on a tablet, the game's top buttons leave no room beside them, so the bar goes under them.
-    if (coarse && W < H * 1.5 && W - left - right < 360 * u) {
+    if (coarse && W < H * 1.5 && W - left - right < (roundEl?.classList.contains('slim') ? 210 : 360) * u) {
       for (const { r } of obstacles) if (r.top < barTop + 56 * u && r.bottom >= barTop && r.bottom < H * 0.4) barTop = Math.max(barTop, r.bottom + 6 * u);
       left = right = 12 * u;
     }
-    const roundEl = this.root.querySelector<HTMLElement>('.roundbar');
     const rr = roundEl && !roundEl.hidden ? roundEl.getBoundingClientRect() : null;
     const name = roundEl?.querySelector<HTMLElement>('.track');
-    const whole = !!rr?.width && !!name && name.scrollWidth <= name.clientWidth + 1;
+    const whole = !!rr?.width && (!name || name.scrollWidth <= name.clientWidth + 1);
     const even = W - 2 * Math.max(left, right);
     const centred = even >= 560 * u || (whole && rr!.width <= even);
     const [barX, barMax] = centred ? [W / 2, even] : [(left + W - right) / 2, W - left - right];
     set(hud, '--bar-top', barTop);
     set(hud, '--bar-x', barX);
-    set(hud, '--bar-max', Math.max(260 * u, barMax));
+    set(hud, '--bar-max', Math.max(coarse ? 180 : 260 * u, barMax));
+    // What comes up under the bar (splits, notices) follows its height.
+    set(hud, '--bar-h', coarse ? (rr?.height ?? 0) : 60 * u);
     const round = rr?.width ? new DOMRect(barX - rr.width / 2, barTop, rr.width, rr.height) : null;
     if (isTouch()) {
       // The game's reset hint starts under the round bar when that would cover it.
@@ -294,15 +299,41 @@ export class Layer {
 
     // Right column (who is watching, the live board): below what sits top right, above what sits
     // lower down (the speedometer, touch steering); the board shows as many rows as fit.
-    const x1 = W - 12 * u,
-      x0 = x1 - 268 * u;
+    // A minimized board takes only its own corner.
+    let col = isSmall('board') ? 100 : colW;
+    let x1 = W - 12 * u;
+    // A phone: beside the game's top buttons (Clip, Reset) when it fits there whole, else under them,
+    // on their right edge and as wide as they are when that is about its own width.
+    const tops = coarse ? obstacles.filter(({ r, touch }) => touch && r.left > W / 2 && r.top < H * 0.4 && r.bottom < H * 0.75).map(({ r }) => r) : [];
+    if (tops.length) {
+      const from = Math.min(...tops.map((r) => r.left)),
+        to = Math.max(...tops.map((r) => r.right));
+      if (W > H && from - 8 - col > (round?.right ?? W / 2) + 8) x1 = from - 8;
+      else {
+        x1 = Math.min(x1, to);
+        if (col === colW && to - from > colW * 0.9 && to - from < colW * 1.35) col = to - from;
+      }
+    }
+    const x0 = x1 - col;
     const column = round ? [...obstacles.map((o) => o.r), round] : obstacles.map((o) => o.r);
     let colTop = 10 * u,
       colBottom = H - 10 * u;
     for (const r of column) if (across(r, x0, x1) && r.top < H * 0.4) colTop = Math.max(colTop, r.bottom + 8 * u);
+    if (coarse && round) {
+      // Beside the round bar: level with it. Under it: the checkpoint split comes up in between.
+      const under = across(round, x0, x1) || x0 < W / 2 + 70;
+      colTop = Math.max(colTop, under ? round.bottom + 32 : round.top);
+    }
     for (const r of column) if (across(r, x0, x1) && r.top >= colTop) colBottom = Math.min(colBottom, r.top - 8 * u);
     set(hud, '--tr-top', colTop);
-    this.hud.boardRoom = (colBottom - colTop) / u;
+    set(hud, '--col-w', isSmall('board') ? colW : col);
+    set(hud, '--col-right', W - x1);
+    this.hud.boardMax = !coarse ? 10 : H < 500 ? 4 : 5;
+    this.hud.boardRow = coarse ? Math.max(24, 19 / u) + 1 : 32;
+    const boardRoom = (colBottom - colTop) / u;
+    // Other rows fit now: drawn again at once.
+    if (Math.floor(boardRoom / this.hud.boardRow) !== Math.floor(this.hud.boardRoom / this.hud.boardRow)) this.app.changed();
+    this.hud.boardRoom = boardRoom;
 
     const placed = this.#placeTouch(obstacles, u, H, set);
 
@@ -371,12 +402,25 @@ export class Layer {
     const { dock, menu } = this.touchMenu;
 
     if (!dock.hidden && dock.offsetWidth) {
+      // Ghosts is only its eye when that fits all three between the pedals and the steering.
+      const fits = () => dock.offsetWidth * u <= gapR - gapL;
+      dock.classList.remove('tight');
+      if (!fits()) {
+        dock.classList.add('tight');
+        if (!fits()) dock.classList.remove('tight');
+      }
       const [w, tall] = size(dock);
+      // On one line with the game's own buttons along the bottom, and with the pedals' edge when above them.
+      const own = document.querySelector('.game-toolbar-ui.visible .button')?.getBoundingClientRect();
+      const line = own?.height && own.bottom > H * 0.8 && own.bottom <= H ? own.bottom : floor;
+      const edge = Math.min(...obstacles.filter(({ r, touch }) => touch && r.bottom > H * 0.5 && r.left < W / 2).map(({ r }) => r.left), W);
       let x = gapL;
       // Along the bottom, past the toolbar, as long as the steering leaves room.
       for (const r of [...taken].sort((a, b) => a.left - b.left))
         if (r.bottom > floor - tall && r.top < floor && r.right > x && r.left < x + w && r.right + gap + w <= gapR) x = r.right + gap;
-      const box = raise(x + w <= gapR ? x : minX, w, tall);
+      const above = edge + w <= maxX ? Math.max(minX, edge) : minX;
+      const box = raise(x + w <= gapR ? x : above, w, tall);
+      if (box.bottom === floor) box.y = line - tall;
       set(dock, '--x', box.x);
       set(dock, '--b', H - box.bottom);
       placed.push(box);

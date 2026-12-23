@@ -1,9 +1,10 @@
-// What the cup's keys do, for touch: a Cup and a Chat button between the pedals and the steering,
+// What the cup's keys do, for touch: a Cup, a Chat and a Ghosts button between the pedals and the steering,
 // and the rest in the menu the Cup button opens.
 import type { App } from '../app.ts';
 import { site } from '../game.ts';
 import type { CupState } from '../state.ts';
-import { btn, fill, h, show, toggle } from './dom.ts';
+import { btn, fill, h, icon, show, toggle } from './dom.ts';
+import { allSmall, PARTS, setSmall } from './fold.ts';
 import { isTouch } from './touch.ts';
 
 interface Item {
@@ -25,6 +26,9 @@ export class TouchMenu {
   dock = h('div', { class: 'dock', hidden: true });
   menu = h('div', { class: 'touchmenu', hidden: true });
   #cup: HTMLButtonElement;
+  // Other cars on or off.
+  #ghosts: HTMLButtonElement;
+  #ghostsOff: boolean | null = null;
   #open = false;
   #armed = '';
   #armTimer = 0;
@@ -41,7 +45,8 @@ export class TouchMenu {
       this.setOpen(false);
       openChat();
     });
-    this.dock.append(this.#cup, chat);
+    this.#ghosts = btn('', () => app.watch.toggleGhosts());
+    this.dock.append(this.#cup, chat, this.#ghosts);
     window.addEventListener(
       'pointerdown',
       (e) => {
@@ -85,6 +90,15 @@ export class TouchMenu {
       this.#disarm();
     }
     toggle(this.#cup, 'on', this.#open);
+    // In bumper cars the others can hit you, so they always show.
+    show(this.#ghosts, !!s && !s.rules.collisions && ['lobby', 'warmup', 'countdown', 'racing'].includes(s.phase));
+    const off = app.watch.ghostsHidden;
+    if (off !== this.#ghostsOff) {
+      this.#ghostsOff = off;
+      toggle(this.#ghosts, 'off', off);
+      this.#ghosts.setAttribute('aria-label', off ? 'Show other cars' : 'Hide other cars');
+      fill(this.#ghosts, icon(off ? 'eyeoff' : 'eye'), h('span', { class: 'word' }, 'Ghosts'));
+    }
     show(this.menu, visible && this.#open);
     if (!s || !visible || !this.#open) {
       this.#key = '';
@@ -130,7 +144,8 @@ export class TouchMenu {
       r = s.round;
 
     const main: Item[] = [{ id: 'panel', label: 'Cup panel', run: this.openPanel }];
-    if (!s.rules.collisions) main.push({ id: 'ghosts', label: w.ghostsHidden ? 'Show other cars' : 'Hide other cars', on: w.ghostsHidden, run: () => w.toggleGhosts() });
+    const small = allSmall();
+    main.push({ id: 'small', label: small ? 'Open panels' : 'Minimize panels', on: small, run: () => (setSmall(PARTS, !small), app.changed()) });
     const driving = !d.blocks(g) || d.waitingForGo;
     const hudShown = app.native.hudShown?.(g) ?? true;
     if (app.native.toggleHud && !info?.spectator.isEnabled && (driving || !hudShown))

@@ -113,12 +113,18 @@ Kodub's matchmaking and WebRTC (`proxy/src/lobby.js`, PROXY.md "Competitions").
   box ends the typing. Phone keyboards cover the page without resizing it, so while a box of the layer
   has focus the layer shrinks to `visualViewport` (`#fitKeyboard`) and its text boxes sit above the
   keyboard.
-- Touch controls: touch screens have no keys, so every key has a button. A dock with Cup and Chat
+- Touch controls: touch screens have no keys, so every key has a button. A dock with Cup, Chat and
+  Ghosts (hides the other cars; not in bumper cups)
   sits in the gap between the pedals and the steering (`#placeTouch` in `layer.ts`, which also places
-  the warm-up and spectator bars). Cup opens a menu with the cup panel, hide other cars, hide HUD,
+  the warm-up and spectator bars). Cup opens a menu with the cup panel, minimize panels, hide HUD,
   restart, retire, skip vote, the camera modes and the organizer's quick round buttons; anything that
   can't be undone asks for a second tap. A new key needs an item there too. On a phone
   (`pointer: coarse`) the panel is one column, and Chat opens the chat window.
+- Small HUD (`fold.ts`): on touch a tap on the round bar, the live board or the spectator bar minimizes
+  it (remembered in `nsws-cup-small`), and a tap on a middle card's header folds that card until the next
+  one. They are `<button>`s so a tap counts while other fingers drive. On a phone the board shows at most
+  4-5 rows, beside the game's Clip and Reset buttons when it fits there, else under them on their edge, and only the small one when fewer than 3
+  rows clear the steering.
 - Touch traps:
   - Browsers make a click only from the first finger down, so `tapWithOtherFingers` clicks a button
     tapped while a thumb holds accelerate.

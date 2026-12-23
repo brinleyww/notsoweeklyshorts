@@ -6,10 +6,10 @@ import { NEXT_LABEL, PRODUCT } from '../rules.ts';
 import { botLevel } from '../bots/roster.ts';
 import { site } from '../game.ts';
 import { isFinalist, player, standings, type CupState, type Player } from '../state.ts';
-import { isTouch } from './touch.ts';
-import { btn, fmtClock, fmtGap, fmtTime, flag, h, icon, ordinal, setText, show, toggle, fill } from './dom.ts';
+import { isSmall, setSmall, type Part } from './fold.ts';
+import { isPhone, isTouch } from './touch.ts';
+import { btn, click, fmtClock, fmtGap, fmtTime, flag, h, icon, ordinal, setText, show, toggle, fill } from './dom.ts';
 
-const BOARD_FULL = 10;
 
 const botTag = (p: Player | undefined, s: CupState) => (p?.bot ? h('span', { class: 'badge', style: 'color:var(--dim)', title: `Computer racer · skill ${p.bot.s}` }, `BOT · ${botLevel(s.rules.botSkill, p.bot.s)}`) : null);
 
@@ -25,9 +25,10 @@ function botCarStyle(cs: string) {
 
 export class Hud {
   el = h('div', { class: 'hud', hidden: true });
-  #bar = h('div', { class: 'roundbar', hidden: true });
+  // Buttons, so a tap gets through while other fingers drive (touch.ts); a mouse can't reach them.
+  #bar = h('button', { class: 'roundbar', type: 'button', tabindex: '-1', hidden: true, onclick: click(() => this.#tapSmall('bar')) });
   #count = h('div', { class: 'countdown', hidden: true });
-  #board = h('div', { class: 'board', hidden: true });
+  #board = h('button', { class: 'board', type: 'button', tabindex: '-1', hidden: true, onclick: click(() => this.#tapSmall('board')) });
   #watchers = h('div', { class: 'watchers', hidden: true });
   #right = h('div', { class: 'rcol' }, this.#watchers, this.#board);
   #toasts = h('div', { class: 'toasts' });
@@ -51,6 +52,12 @@ export class Hud {
   feedBlocked = false;
   // Height the right column has (layer units), set by the layer from what the game draws there.
   boardRoom = Infinity;
+  // Most rows it shows; a phone's board stays a corner of the screen.
+  boardMax = 10;
+  // Height of one board row (layer units), set by the layer.
+  boardRow = 32;
+  // The middle card the player folded to its header, so the track shows behind it.
+  #foldedCard = '';
 
   constructor(private app: App) {
     this.el.append(this.#right, this.#split, this.#bar, this.#shout, this.#toasts, this.#count, this.#warm, this.#spec, this.#center, this.feed, this.#podium);
@@ -61,6 +68,39 @@ export class Hud {
   // The touch buttons sit under the podium and over the rest of the HUD.
   addControls(...els: HTMLElement[]) {
     for (const el of els) this.el.insertBefore(el, this.#podium);
+  }
+
+  #tapSmall(part: Part) {
+    if (!isTouch()) return;
+    setSmall([part], !isSmall(part));
+    this.app.changed();
+  }
+
+  // What is small right now, for the layer to place things again.
+  get smallKey() {
+    return [this.#bar.className, this.#board.className, isSmall('spec'), this.#center.className].join();
+  }
+
+  #cardKey(s: CupState) {
+    return `${s.phase}.${s.phaseAt}`;
+  }
+
+  // Covers a card's header on touch: a tap folds the card to it, another opens it.
+  #foldCard(s: CupState) {
+    if (!isTouch()) return null;
+    return h(
+      'button',
+      {
+        class: 'foldcard',
+        type: 'button',
+        'aria-label': 'Minimize or open',
+        onclick: click(() => {
+          this.#foldedCard = this.#foldedCard === this.#cardKey(s) ? '' : this.#cardKey(s);
+          this.app.changed();
+        }),
+      },
+      icon('up'),
+    );
   }
 
   #changed(name: string, key: string) {
@@ -143,7 +183,11 @@ export class Hud {
     const visible = s.phase !== 'podium';
     show(this.#bar, visible);
     if (!visible) return;
-    const key = JSON.stringify([s.phase, r?.n, r?.k, r?.track.name, s.rounds, this.#phaseLabel(s), s.name]);
+    const small = isSmall('bar');
+    toggle(this.#bar, 'small', small);
+    // While driving a phone shows one line: round, track, clock.
+    toggle(this.#bar, 'slim', isPhone() && ['warmup', 'countdown', 'racing'].includes(s.phase));
+    const key = JSON.stringify([small, s.phase, r?.n, r?.k, r?.track.name, s.rounds, this.#phaseLabel(s), s.name]);
     if (!this.#changed('bar', key)) return;
     // The big number is the round on this track (2/3); the cup's own round count is in the line below.
     const n = r?.n ?? s.rounds + (s.phase === 'lobby' ? 0 : 1);
@@ -159,7 +203,8 @@ export class Hud {
     const clockVal = h('span', { class: 'mono' });
     const clock = h('div', { class: 'clock' }, clockLabel, clockVal);
     this.#clock = { el: clockVal, label: clockLabel, box: clock };
-    fill(this.#bar, num, mid, clock);
+    fill(this.#bar, num, small ? null : mid, clock);
+    this.#bar.setAttribute('aria-expanded', String(!small));
     this.tick();
   }
 
@@ -282,7 +327,19 @@ export class Hud {
     let shown = order;
     let more = 0;
     // As many rows as fit: on a phone the touch buttons leave less room.
-    const full = Math.max(3, Math.min(BOARD_FULL, Math.floor((this.boardRoom - 52 - (this.#watchers.hidden ? 0 : 40)) / 32)));
+    const room = Math.floor((this.boardRoom - (isPhone() ? this.boardRow + 12 : 52) - (this.#watchers.hidden ? 0 : 40)) / this.boardRow);
+    // Not even three rows fit clear of the steering: only the small one then.
+    const small = isSmall('board') || (isPhone() && room < 3);
+    toggle(this.#board, 'small', small);
+    this.#board.setAttribute('aria-expanded', String(!small));
+    if (small) {
+      const at = order.indexOf(app.me ?? -1);
+      if (!this.#changed('board', JSON.stringify(['small', at, order.length]))) return;
+      this.#rows = [];
+      fill(this.#board, icon('podium'), h('span', { class: 'mono' }, at < 0 ? String(order.length) : `${ordinal(at + 1)}`), at < 0 ? null : h('span', { class: 'dim mono' }, `/${order.length}`));
+      return;
+    }
+    const full = Math.max(3, Math.min(this.boardMax, room));
     if (order.length > full) {
       // The last line is the "+N more" note. Below the rows shown: the top, then whoever is ahead, you, and whoever is behind.
       const n = full - 1,
@@ -297,7 +354,7 @@ export class Hud {
       more = order.length - shown.length;
     }
     const watched = app.watch.active ? app.watch.target : null;
-    const key = JSON.stringify([isTouch(), live, s.phase, shown, more, full, r?.runs, r?.dnf, watched, s.rules.botSkill, s.players.map((p) => [p.u, p.name, p.pts, p.out, p.fin, p.away, p.bot?.s])]);
+    const key = JSON.stringify([isTouch(), isPhone(), live, s.phase, shown, more, full, r?.runs, r?.dnf, watched, s.rules.botSkill, s.players.map((p) => [p.u, p.name, p.pts, p.out, p.fin, p.away, p.bot?.s])]);
     if (!this.#changed('board', key)) return;
     const head = h(
       'div',
@@ -382,6 +439,7 @@ export class Hud {
     else if (s.phase === 'draft' && s.draft) kind = 'draft';
     else if (s.phase === 'build' && s.build) kind = 'build';
     show(this.#center, !!kind && !app.panelOpen);
+    toggle(this.#center, 'folded', isTouch() && this.#foldedCard === this.#cardKey(s));
     if (!kind) {
       this.#keys.center = '';
       return;
@@ -409,7 +467,7 @@ export class Hud {
     const builders = s.players.filter((p) => !p.bot && !p.away && (p.role === 'racer' || (s.custom ?? []).some((t) => t.by === p.u)));
     const sent = new Set((s.custom ?? []).map((t) => t.by));
     const wait = desk.waitInfo();
-    const key = JSON.stringify([b, builders.map((p) => [p.u, p.name]), [...sent], mine?.name, desk.canBuild(), wait?.text]);
+    const key = JSON.stringify([isTouch(), b.until, b, builders.map((p) => [p.u, p.name]), [...sent], mine?.name, desk.canBuild(), wait?.text]);
     if (!this.#changed('center', key)) return;
     const title = b.closing ? "Time's up!" : wait ? 'Loading the editor' : desk.canBuild() ? (mine ? 'Your track is in' : 'Build your track') : 'The racers are building';
     const text = b.closing
@@ -436,7 +494,7 @@ export class Hud {
       h(
         'div',
         { class: 'card build' },
-        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, 'BUILD OFF'), h('h2', null, title)), wait ? h('div', { class: 'vclock mono' }, fmtClock(wait.ms)) : this.#votePart(b.until)),
+        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, 'BUILD OFF'), h('h2', null, title)), wait ? h('div', { class: 'vclock mono' }, fmtClock(wait.ms)) : this.#votePart(b.until), this.#foldCard(s)),
         wait ? null : this.#voteBar(b.until, b.closing ? b.until - 12_000 : s.phaseAt),
         h('p', null, text),
         builders.length
@@ -455,7 +513,7 @@ export class Hud {
     const app = this.app;
     const checking = s.phase === 'checking';
     const last = app.history.at(-1) ?? null;
-    const key = JSON.stringify([s.phase, last?.n, last?.rows, s.winner, s.hold, s.players.map((p) => [p.u, p.pts, p.out, p.fin])]);
+    const key = JSON.stringify([isTouch(), s.phaseAt, s.phase, last?.n, last?.rows, s.winner, s.hold, s.players.map((p) => [p.u, p.pts, p.out, p.fin])]);
     if (!this.#changed('center', key)) return;
     if (checking || !last) {
       fill(this.#center, h('div', { class: 'card waiting' }, h('div', { class: 'spinner' }), h('h2', null, 'Checking runs'), h('p', null, 'The organizer is replaying the finishes through the game’s physics.')));
@@ -515,7 +573,7 @@ export class Hud {
       h(
         'div',
         { class: 'card results' },
-        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, s.rules.casual ? `Track ${last.n} · best times` : `Round ${last.n} results`), h('h2', null, last.track))),
+        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, s.rules.casual ? `Track ${last.n} · best times` : `Round ${last.n} results`), h('h2', null, last.track)), this.#foldCard(s)),
         banner,
         h(
           'div',
@@ -552,7 +610,7 @@ export class Hud {
     const me = app.me;
     const myVote = me != null ? v.ballots[me] : undefined;
     const canVote = me != null && (v.kind === 'vote' ? player(s, me)?.role === 'racer' && !player(s, me)?.out : v.picker === me);
-    const key = JSON.stringify([v, canVote, isTouch()]);
+    const key = JSON.stringify([v, canVote, isTouch(), s.phaseAt]);
     if (!this.#changed('center', key)) return;
     const picker = player(s, v.picker);
     const title =
@@ -590,7 +648,7 @@ export class Hud {
       h(
         'div',
         { class: 'card vote' },
-        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, kicker), h('h2', null, title)), this.#votePart(v.until)),
+        h('div', { class: 'cap' }, h('div', null, h('div', { class: 'kicker' }, kicker), h('h2', null, title)), this.#votePart(v.until), this.#foldCard(s)),
         this.#voteBar(v.until, s.phaseAt),
         h('div', { class: 'opts' }, opts),
         h('div', { class: 'foot' }, h('span', { class: 'grow dim' }, canVote ? `${isTouch() ? 'Tap' : 'Click'} a track to vote. You can change your mind until it closes.` : 'Watch the votes come in.'), hostBrowse),
@@ -608,7 +666,7 @@ export class Hud {
     const quota = d.stage === 'ban' ? s.rules.bans : s.rules.picks;
     const book = d.stage === 'ban' ? d.bans : d.picks;
     const mine = me != null ? (book[me] ?? []) : [];
-    if (!this.#changed('center', JSON.stringify([d, racing, me]))) return;
+    if (!this.#changed('center', JSON.stringify([d, racing, me, isTouch(), s.phaseAt]))) return;
     const banned = new Map<string, string[]>();
     for (const [u, ids] of Object.entries(d.bans)) for (const id of ids) banned.set(id, [...(banned.get(id) ?? []), player(s, +u)?.name ?? '?']);
     const picked = new Map<string, string[]>();
@@ -648,7 +706,7 @@ export class Hud {
       h(
         'div',
         { class: 'card vote draft' },
-        h('div', { class: 'cap' }, h('div', { class: 'kicker' }, `Pick & ban · ${d.stage === 'ban' ? 'step 1 of 2' : s.rules.bans ? 'step 2 of 2' : 'picks'}`), h('h2', null, title), h('div', { class: 'kicker' }, sub), this.#votePart(d.until)),
+        h('div', { class: 'cap' }, h('div', { class: 'kicker' }, `Pick & ban · ${d.stage === 'ban' ? 'step 1 of 2' : s.rules.bans ? 'step 2 of 2' : 'picks'}`), h('h2', null, title), h('div', { class: 'kicker' }, sub), this.#votePart(d.until), this.#foldCard(s)),
         this.#voteBar(d.until, s.phaseAt),
         h('div', { class: 'opts grid' }, tiles),
         h('div', { class: 'foot' }, h('span', { class: 'grow dim' }, `${done}/${racers.length} racers done`), app.isHost ? btn('Close this step now', () => app.org!.draftNow(), 'small') : null),
@@ -738,7 +796,8 @@ export class Hud {
     }
     const target = w.mode === 'free' ? null : app.playerByPid(w.target);
     const touch = isTouch();
-    if (!this.#changed('spec', JSON.stringify([touch, w.mode, target?.u, target?.name, w.cockpit, s.rules.freecam]))) return;
+    const small = isSmall('spec');
+    if (!this.#changed('spec', JSON.stringify([touch, small, w.mode, target?.u, target?.name, w.cockpit, s.rules.freecam]))) return;
     const keys = [h('i'), h('i'), h('i'), h('i')];
     const name = h('div', { class: 'name ell' }, w.mode === 'free' ? 'Free camera' : target ? [`${flag(target.cc)} ${target.name}`, botTag(target, s)] : '—');
     const speed = h('b', { class: 'mono' }),
@@ -752,11 +811,11 @@ export class Hud {
     fill(this.#spec, 
       h(
         'div',
-        { class: 'who' },
+        { class: 'who' + (small ? ' small' : '') },
         w.mode === 'free' ? null : h('button', { class: 'arrow', title: `Previous racer (${kb.prev})`, onclick: () => w.cycle(-1) }, icon('left')),
         h(
-          'div',
-          { class: 'main' },
+          touch ? 'button' : 'div',
+          touch ? { class: 'main', type: 'button', 'aria-expanded': String(!small), onclick: click(() => this.#tapSmall('spec')) } : { class: 'main' },
           h('div', { class: 'label' }, w.mode === 'director' ? 'Director cam' : w.mode === 'free' ? 'Spectating' : 'Watching'),
           name,
           w.mode === 'free' ? h('div', { class: 'stats' }, h('span', null, touch ? 'Drag to look, use the pad to fly' : 'Fly with the driving keys')) : h('div', { class: 'stats' }, h('span', null, speed, ' km/h'), h('span', null, cp), h('span', null, time), lag, h('div', { class: 'keys4' }, keys)),
