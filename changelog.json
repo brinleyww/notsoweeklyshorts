@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.13",
+        "changes": [
+            "Test drives in the track editor run much smoother, most of all on phones and on big tracks",
+            "On slow devices, test drives lower the resolution, shadows and view distance by themselves to keep the frame rate up"
+        ]
+    },
+    {
         "version": "v15.12",
         "changes": [
             "The track editor on phones has a new layout: one row of buttons at the top, a single menu for everything else, and more of the track in view",
