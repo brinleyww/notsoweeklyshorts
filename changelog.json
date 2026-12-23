@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.18",
+        "changes": [
+            "Respawns work on Better Editor's slopes, banked roads and sausage road: the car comes back on top of the road, tilted with it, instead of inside it",
+            "The smallest grid in the editor works with every block, stock blocks, starts, checkpoints and finishes too"
+        ]
+    },
+    {
         "version": "v15.17",
         "changes": [
             "Cups on phones are much less cluttered: the round bar, live leaderboard and checkpoint splits are smaller, fit your screen and stay clear of the road and the driving buttons",
