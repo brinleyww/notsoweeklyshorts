@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.16",
+        "changes": [
+            "Cups can get silly: the owner can troll racers, and everyone in the cup sees it. Cars flip onto their roofs, drive backwards, shrink, sway or glow, with a sign over them",
+            "Ducks, potatoes, trophies, traffic cones and beach balls can rain on a cup's track. They bounce and roll, and you can drive into them to send them flying. They never slow your car down"
+        ]
+    },
+    {
         "version": "v15.15",
         "changes": [
             "Live difference now works with Ghost car turned off: you see your live gap to the ghost without its car on the track"

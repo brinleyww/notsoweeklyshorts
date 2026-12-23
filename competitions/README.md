@@ -145,6 +145,14 @@ Game access is `window.__nswsCup` in `main.bundle.js` (`cupNative`, types in `ga
 session calls the cup once a frame before drawing (`cupFrameHook`), and just before it moves the other
 cars (`cupCarsHook`).
 
+## Trolling: things from the sky
+
+`debris.ts` draws what the owner's `/troll ducks`, `cones`, `balls`, `potato` and `record` drop (PROXY.md, "Trolling").
+Each page drops its own around the trolled racers' cars, at most 48 at once: balls against the bots' ray caster
+(`bots/worker/rays.ts`, only the kinds of piece the track uses), two rays each a frame, none once one lies still, and
+one instanced mesh per kind. Cars fling them and never feel them. Better Editor blocks have no shape here, so things
+fall through those to the ground.
+
 ## Formats and rules
 
 Quickplay, Sprint, Championship, Formula, Pick & Ban, Knockout, Time Attack and Bumper Cars are only

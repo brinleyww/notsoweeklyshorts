@@ -913,7 +913,8 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
                 return { label: name, uid: u.uid, insert: name };
             });
             if (q.kind === "troll") {
-                if ("everyone".startsWith(q.query)) list[q.fx === "stop" ? "unshift" : "push"]({ label: "everyone", insert: "everyone" });
+                const all = ["everyone", "everyone+me"].filter((name) => name.startsWith(q.query)).map((name) => ({ label: name, insert: name }));
+                list[q.fx === "stop" ? "unshift" : "push"](...all);
             } else if (me.owner && !q.whisper && "everyone".startsWith(q.query)) list.push({ label: "@everyone", insert: "@everyone" });
         }
         if (!list.length) return hideSuggest();
@@ -1977,6 +1978,11 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         if (!on) window.__nswsTroll?.closePanel();
     }
 
+    // The panel's Use buttons.
+    function trollUse(command) {
+        if (channel !== "cup" || !connected() || !trollCommand(command)) window.__nswsTroll?.reply("The cup chat is offline. Try again in a moment.");
+    }
+
     function trollNames() {
         return channel === "cup" ? users.filter((u) => u.uid !== me?.uid).map((u) => u.nick) : [];
     }
@@ -2439,14 +2445,18 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         const fx = m[1]?.toLowerCase();
         if (ctx !== "cup") addSystem("/troll only works in a cup's chat.");
         else if (!fx) {
-            window.__nswsTroll?.openPanel(trollNames());
+            window.__nswsTroll?.openPanel(trollNames(), trollUse);
             send({ t: "who" });
         }
-        else if (!trollEffects().some((t) => t.id === fx)) addSystem("/troll effect name, or everyone. Effects: " + trollEffects().map((t) => t.id).join(", ") + ".");
+        else if (!trollEffects().some((t) => t.id === fx)) addSystem("/troll effect name, or everyone, or everyone+me. Effects: " + trollEffects().map((t) => t.id).join(", ") + ".");
         else {
             send({ t: "troll", fx, rest: m[2] ?? "" });
             clearTimeout(trollTimer);
-            trollTimer = setTimeout(() => cup && inChannel("cup", () => addSystem("The chat server didn't answer /troll. It may need deploying (npx wrangler deploy in proxy/).")), 5000);
+            trollTimer = setTimeout(() => {
+                const text = "The chat server didn't answer /troll. It may still be updating.";
+                window.__nswsTroll?.reply(text);
+                if (cup) inChannel("cup", () => addSystem(text));
+            }, 5000);
         }
         return true;
     }
@@ -3046,8 +3056,11 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
             setTimeout(() => window.__nswsClubTag?.heard(data.v), Math.random() * 2000);
         } else if (data.t === "troll") {
             if (ctx === "cup") window.__nswsTroll?.run(data.fx, data.text);
+        } else if (data.t === "trollseen") {
+            if (ctx === "cup") window.__nswsTroll?.seen(data.fx, data.text, data.names);
         } else if (data.t === "trolled") {
             clearTimeout(trollTimer);
+            window.__nswsTroll?.reply(data.text);
             addSystem(data.text);
         } else if (data.t === "err") {
             // A refused whisper goes back in the box, still to the same name, so it can't slip out to everyone.
@@ -3585,12 +3598,12 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
             updateBell();
         });
         updateBell();
-        // The owner's, in a cup: every /troll command with a Copy button (mod/nsws_troll.js).
+        // The owner's, in a cup: every /troll command with Use and Copy buttons (mod/nsws_troll.js).
         trollButton = document.createElement("button");
         trollButton.textContent = icon(0x1f608);
         trollButton.title = "Troll commands";
         trollButton.addEventListener("click", () => {
-            window.__nswsTroll?.togglePanel(trollNames());
+            window.__nswsTroll?.togglePanel(trollNames(), trollUse);
             if (channel === "cup") send({ t: "who" });
         });
         updateTrollButton();

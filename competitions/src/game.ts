@@ -271,6 +271,12 @@ export const site = window as unknown as {
   __nswsMuxCar?: { start: number };
   __nswsFanIds?: Map<number, number>;
   __nswsCarClocks?: Map<number, number>;
+  // The owner's /troll effects on other players' cars (mod/nsws_troll.js).
+  // ... and the things it drops from the sky, which this file's own code draws (debris.ts).
+  __nswsTrollRain?: { ready(): boolean; drop(kind: string, names: string[]): void; stop(names: string[]): void };
+  // The game's own three.js, once a car has been made.
+  __nswsTHREE?: unknown;
+  __nswsTroll?: { drawCars?(players: () => { name: string; car: unknown }[]): void };
   __nswsCupDirect?: (from: number, to: number) => boolean;
   __nswsCupRejoin?: { code: string; role: 'racer' | 'spectator'; info: unknown };
   __nswsMuxFlush?: () => void;

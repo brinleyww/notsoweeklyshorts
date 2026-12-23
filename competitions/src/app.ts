@@ -5,6 +5,7 @@ import type { ClashHost } from './bots/clash.ts';
 import { BuildDesk } from './build.ts';
 import { BotView } from './bots/view.ts';
 import { CupChat } from './chat.ts';
+import { Debris, isKind, type DebrisCar } from './debris.ts';
 import { Driver } from './driver.ts';
 import type { Bridge, Connection, Game, GameInfo, LobbyPlayer, Native } from './game.ts';
 import { background, beReady, BE_NOT_LOADED, ensureBE, isBE, site } from './game.ts';
@@ -92,6 +93,7 @@ export class App {
   watch: Spectate;
   chat: CupChat;
   build: BuildDesk;
+  debris: Debris;
   // Uploaded tracks this page saved to My Tracks (track ids).
   saved = new Set<string>();
   #codeWait = new Map<string, { parts: (string | null)[]; got: number; done: (code: string | null, mode?: TrackMode) => void }>();
@@ -137,6 +139,16 @@ export class App {
     this.driver = new Driver(this);
     this.watch = new Spectate(this);
     this.build = new BuildDesk(this);
+    this.debris = new Debris(() => this.native.physicsInit?.() ?? null);
+    const named = (names: string[]) => {
+      const keys = new Set(names.map((n) => n.trim().toLowerCase()));
+      return (this.state?.players ?? []).filter((p) => !p.bot && keys.has(p.name.trim().toLowerCase())).map((p) => p.u);
+    };
+    site.__nswsTrollRain = {
+      ready: () => !!this.state && !!this.game && !!this.info && !this.info.disposed && !!site.__nswsTHREE && !!this.native.physicsInit,
+      drop: (kind, names) => isKind(kind) && this.debris.rain(kind, named(names)),
+      stop: (names) => this.debris.stop(named(names)),
+    };
     this.chat = new CupChat({
       context: () => (this.state && this.me != null ? { cupId: this.state.id, host: this.isHost } : null),
     });
@@ -239,6 +251,7 @@ export class App {
     this.net.dispose();
     this.live.attach(null);
     this.bots.reset();
+    this.debris.clear();
     this.state = null;
     this.history = [];
     this.me = null;
@@ -283,6 +296,7 @@ export class App {
 
   #adopt(connection: Connection) {
     this.#reset();
+    Debris.warm();
     this.connection = connection;
     this.isHost = connection instanceof this.native.Host;
     this.live.attach(connection);
@@ -386,6 +400,17 @@ export class App {
     drawCars(info.connection, info.sessionId, (id) => this.native.remoteCar(g, id), now, dt * 1000, s.rules.collisions, clock);
     this.bots.sync(s);
     this.bots.frame(g, this.#botRound(s, info), this.now(), !COVERED.includes(s.phase));
+    site.__nswsTroll?.drawCars?.(() => s.players.map((p) => ({ name: p.name, car: p.pid == null ? null : (this.native.remoteCar(g, p.pid) ?? null) })));
+    if (this.debris.busy) {
+      type Drawn = DebrisCar['car'] & { object3D: { visible: boolean; parent: unknown } };
+      const own = info.car as unknown as Drawn;
+      const cars: DebrisCar[] = [];
+      for (const p of s.players) {
+        const car = p.u === this.me ? own : p.pid == null ? null : (this.native.remoteCar(g, p.pid) as unknown as Drawn | undefined);
+        if (car?.object3D.visible) cars.push({ u: p.u, car });
+      }
+      this.debris.frame(own.object3D.parent, info.trackData, cars, this.me, dt);
+    } else this.debris.frame(null, info.trackData, [], null, dt);
     this.#bumps();
   }
 
