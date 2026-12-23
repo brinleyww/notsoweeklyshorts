@@ -150,9 +150,10 @@ cars (`cupCarsHook`).
 Quickplay, Sprint, Championship, Formula, Pick & Ban, Knockout, Time Attack and Bumper Cars are only
 starting points: every format is a set of the same rules (`rules.ts`), and the organizer can change
 each one on its own on the cup panel's setup page. Players see the same rules read-only. Mid-cup,
-the safe ones stay editable: break, finish window, late joiners, free camera, next track, ready ends
-warm-up, countdown, choosing time, skip votes, the points cap, and how the cup is won (points, rounds, knockout, the
-finalist rule, rounds, knocked out per round). Rounds never go below the rounds played plus one; leaving knockout
+all but a few stay editable (`MID_CUP` in `rules.ts`, which the panel and `Organizer.adjust` both read). Fixed: round
+style, bumper cars, pick and ban, and the build time. A time limit counts from the next GO, a warm-up from the next
+track, points per place from the next round scored (earned points stay). A skipped track is marked `round.over`, so
+raising rounds per track can't bring it back. Rounds never go below the rounds played plus one; leaving knockout
 brings the knocked-out racers back; a Build Off's rounds show Auto until its tracks are built. The cap never goes to a total a
 racer already has (`pts >= target` takes the cup), so both the box's floor and `Organizer.adjust`
 hold it at `leaderPoints(s) + 1`.

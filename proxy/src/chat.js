@@ -14,6 +14,8 @@ const HISTORY = 60;
 const MAX_TEXT = 200;
 // Characters of the answered message that a reply keeps to show above itself.
 const REPLY_QUOTE = 100;
+// The owner's /troll effects in a cup. Keep in step with EFFECTS in mod/nsws_troll.js.
+const TROLLS = new Set(["flip", "mirror", "drunk", "tiny", "potato", "disco", "oldtimey", "ducks", "fly", "cat", "honk", "crack", "update", "dq", "record", "say", "stop"]);
 const MAX_NICK = 32;
 const MAX_FRAME = 2048;
 // A whole school shares one IP address, so the per-address cap is only there to stop one
@@ -1205,6 +1207,38 @@ export class ChatRoom extends DurableObject {
         this.broadcast({ t: "edit", id: msg.id, text: clean, edited: now });
     }
 
+    // The owner's /troll in a cup: rest is "name" or "everyone", then the text of "say". Only the players
+    // named get it, and nothing is stored. "stop" with no name stops everyone's.
+    troll(reply, me, msg) {
+        if (!TROLLS.has(msg.fx)) return;
+        const rest = cleanText(msg.rest, MAX_TEXT).trim().replace(/^@/, "");
+        const lower = rest.toLowerCase();
+        const all = /^(everyone|all)(?=\s|$)/i.exec(rest)?.[0] ?? (msg.fx === "stop" && !rest ? "" : null);
+        const users = this.users();
+        let name = all;
+        // Names can hold spaces, so the longest one that fits wins.
+        if (all == null) {
+            for (const { nick } of users) {
+                if (name != null && nick.length <= name.length) continue;
+                if (lower.startsWith(nick.toLowerCase()) && /^(\s|$)/.test(rest.slice(nick.length))) name = nick;
+            }
+        }
+        if (name == null) return reply({ t: "trolled", text: rest ? "Nobody in this cup is called that." : "Say who: a name, or everyone." });
+        const text = censor(rest.slice(name.length).trim());
+        if (msg.fx === "say" && !text) return reply({ t: "trolled", text: "Write what to say after the name." });
+        const uids = new Set(users.filter((u) => (all != null ? u.uid !== me.uid : u.nick.toLowerCase() === name.toLowerCase())).map((u) => u.uid));
+        const frame = JSON.stringify({ t: "troll", fx: msg.fx, ...(msg.fx === "say" ? { text } : {}) });
+        for (const ws of this.ctx.getWebSockets()) {
+            const a = ws.deserializeAttachment();
+            if (!a?.joined || !uids.has(a.uid)) continue;
+            try {
+                ws.send(frame);
+            } catch {}
+        }
+        const who = all == null ? name : uids.size + (uids.size === 1 ? " player" : " players");
+        reply({ t: "trolled", text: !uids.size ? "Nobody else is here." : msg.fx === "stop" ? "Stopped for " + who + "." : "Sent " + msg.fx + " to " + who + "." });
+    }
+
     // One message from a player, over either transport. `reply` answers only them; `save`
     // stores a changed nickname wherever that transport keeps it.
     async handle(me, msg, reply, save) {
@@ -1281,6 +1315,7 @@ export class ChatRoom extends DurableObject {
             return;
         }
         if (!me.owner) return;
+        if (msg?.t === "troll" && me.cup) return this.troll(reply, me, msg);
         if (msg?.t === "mute" && /^[0-9a-f]{16}$/.test(msg.uid ?? "") && MUTE_MINUTES.includes(msg.minutes)) {
             this.sql.exec("INSERT OR REPLACE INTO mutes (uid, until, ip, at) VALUES (?, ?, ?, ?)", msg.uid, Date.now() + msg.minutes * 60000, this.ipOfUid(msg.uid), Date.now());
             this.sql.exec("DELETE FROM mutes WHERE until < ?", Date.now());

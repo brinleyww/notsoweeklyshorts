@@ -61,6 +61,18 @@ export interface Rules {
   casual: boolean;
 }
 
+// What the organizer can still change once the cup has started. Each is read again when it next matters (a time
+// limit at the next GO, a warm-up at the next track), so nothing already raced changes. Fixed: the round style,
+// bumper cars, pick and ban and the build time, which rounds under way or already set up depend on.
+export const MID_CUP = [
+  'mode', 'target', 'finalist', 'rounds', 'knockout', 'points',
+  'perTrack', 'next', 'voteSeconds', 'skipVotes',
+  'taSeconds', 'limit', 'limitSeconds', 'finishWindow', 'countdownSeconds', 'breakSeconds',
+  'warmupMode', 'warmupTiming', 'warmup', 'warmupMult', 'warmupMin', 'readyEnds',
+  'customTracks', 'customOnly', 'customPick', 'customLimit',
+  'lateJoin', 'freecam', 'uploads', 'bots', 'botSkill',
+] as const satisfies readonly (keyof Rules)[];
+
 export interface Format {
   id: string;
   name: string;

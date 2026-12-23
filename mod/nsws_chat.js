@@ -462,6 +462,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
     const unseen = { all: 0, cup: 0 };
     const statusText = { all: "", cup: "" };
     let cup = null;
+    let trollTimer = 0;
     let logEl = null;
     let titleEl = null;
     let chanTabs = null;
@@ -475,6 +476,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
     let minButton = null;
     let fullButton = null;
     let bellButton = null;
+    let trollButton = null;
     let emojiButton = null;
     let suggestBox = null;
     let panel = null;
@@ -845,6 +847,12 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         if (colon) return { kind: "emoji", at: before.length - colon[2].length, query: colon[3].toLowerCase() };
         const to = !whisperTo && /^\/w\s+@?((?:[^\s@].{0,31})?)$/i.exec(before);
         if (to) return { kind: "mention", whisper: true, at: before.length - to[1].length, query: to[1].toLowerCase() };
+        const troll = !whisperTo && ctx === "cup" && me?.owner && /^\/(?:t|tr|tro|trol|troll|troll\s+(\S*)|troll\s+(\S+)\s+@?((?:[^\s@].{0,31})?))$/i.exec(before);
+        if (troll) {
+            const query = (troll[3] ?? troll[1] ?? "").toLowerCase();
+            const step = troll[3] != null ? "name" : troll[1] != null ? "effect" : "command";
+            return { kind: "troll", step, fx: troll[2]?.toLowerCase(), at: step === "command" ? 0 : before.length - query.length, query };
+        }
         const at = before.lastIndexOf("@");
         if (at < 0 || (at > 0 && !/\s/.test(before[at - 1]))) return null;
         const query = before.slice(at + 1);
@@ -886,6 +894,9 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
                 return hideSuggest();
             }
             list = emojiMatches(q.query, MAX_SUGGEST).map((entry) => ({ label: ":" + entry.names[0] + ":", e: entry.e, insert: entry.e }));
+        } else if (q.kind === "troll" && q.step !== "name") {
+            list = (q.step === "command" ? [{ id: "/troll", help: "Prank players in this cup" }] : trollEffects().filter((t) => t.id.startsWith(q.query)))
+                .map((t) => ({ label: t.id + " - " + t.help, insert: t.id }));
         } else {
             if (Date.now() - usersAt > WHO_MS) {
                 usersAt = Date.now();
@@ -898,10 +909,12 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
                 seen.add(key);
                 return true;
             }).sort((a, b) => a.nick.length - b.nick.length).slice(0, 6).map((u) => {
-                const name = (q.whisper ? "" : "@") + u.nick;
+                const name = (q.whisper || q.kind === "troll" ? "" : "@") + u.nick;
                 return { label: name, uid: u.uid, insert: name };
             });
-            if (me.owner && !q.whisper && "everyone".startsWith(q.query)) list.push({ label: "@everyone", insert: "@everyone" });
+            if (q.kind === "troll") {
+                if ("everyone".startsWith(q.query)) list[q.fx === "stop" ? "unshift" : "push"]({ label: "everyone", insert: "everyone" });
+            } else if (me.owner && !q.whisper && "everyone".startsWith(q.query)) list.push({ label: "@everyone", insert: "@everyone" });
         }
         if (!list.length) return hideSuggest();
         suggest = { kind: q.kind, items: list, index: Math.min(index, list.length - 1) };
@@ -910,6 +923,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         const head = document.createElement("div");
         head.className = "head";
         head.textContent = q.kind === "emoji" ? "Emoji matching :" + q.query
+            : q.kind === "troll" ? (q.step === "name" ? "Who gets it?" : "Troll (only you can use this)")
             : q.whisper ? "Whisper to a player online"
             : q.at === 0 && !whisperTo ? "Ping a player (/w name to whisper)" : "Players online";
         const box = document.createElement("div");
@@ -944,6 +958,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         insertAtCaret(item.insert + " ", q.at, input.selectionStart ?? input.value.length);
         if (item.e) useEmoji(item.e);
         hideSuggest();
+        if (q.kind === "troll") return q.step === "name" ? undefined : updateSuggest();
         if (!item.e) whisperStart(true);
     }
 
@@ -1953,6 +1968,17 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
             b.querySelector(".count").textContent = id !== channel && unseen[id] ? String(Math.min(unseen[id], 99)) : "";
         }
         setWhisper(whisperTo);
+        updateTrollButton();
+    }
+
+    function updateTrollButton() {
+        const on = !!cup && channel === "cup" && !!me?.owner;
+        if (trollButton) trollButton.style.display = on ? "" : "none";
+        if (!on) window.__nswsTroll?.closePanel();
+    }
+
+    function trollNames() {
+        return channel === "cup" ? users.filter((u) => u.uid !== me?.uid).map((u) => u.nick) : [];
     }
 
     function cupMuted() {
@@ -1987,6 +2013,8 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
 
     function leaveCup() {
         const c = cup;
+        window.__nswsTroll?.stop();
+        clearTimeout(trollTimer);
         if (channel === "cup") showChannel("all");
         cup = null;
         delete store.cup;
@@ -2066,6 +2094,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
                 return;
             }
             inChannel("cup", () => onServer(data));
+            if (data.t === "init") updateTrollButton();
         });
         ws.addEventListener("close", () => {
             if (c.ws !== ws) return;
@@ -2397,6 +2426,29 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         }
         name ??= rest.split(/\s/)[0];
         return { to: name, text: rest.slice(name.length).trim() };
+    }
+
+    function trollEffects() {
+        return [...(window.__nswsTroll?.effects ?? []), { id: "stop", help: "End every effect" }];
+    }
+
+    // The owner's "/troll effect name text" in a cup. True if the text was one, so it is never posted as a message.
+    function trollCommand(text) {
+        const m = me?.owner ? /^\/troll(?:\s+(\S+))?(?:\s+(.*))?$/i.exec(text) : null;
+        if (!m) return false;
+        const fx = m[1]?.toLowerCase();
+        if (ctx !== "cup") addSystem("/troll only works in a cup's chat.");
+        else if (!fx) {
+            window.__nswsTroll?.openPanel(trollNames());
+            send({ t: "who" });
+        }
+        else if (!trollEffects().some((t) => t.id === fx)) addSystem("/troll effect name, or everyone. Effects: " + trollEffects().map((t) => t.id).join(", ") + ".");
+        else {
+            send({ t: "troll", fx, rest: m[2] ?? "" });
+            clearTimeout(trollTimer);
+            trollTimer = setTimeout(() => cup && inChannel("cup", () => addSystem("The chat server didn't answer /troll. It may need deploying (npx wrangler deploy in proxy/).")), 5000);
+        }
+        return true;
     }
 
     // Typing the space after "/w name" or "/r" switches the box to whispering, as /w did in Roblox.
@@ -2963,7 +3015,8 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
             addWhisper(data.m, true);
         } else if (data.t === "who") {
             users = Array.isArray(data.users) ? data.users : [];
-            if (shown && (suggest.kind === "mention" || document.activeElement === input)) updateSuggest();
+            if (ctx === "cup" && shown) window.__nswsTroll?.setPlayers(trollNames());
+            if (shown && (suggest.kind === "mention" || suggest.kind === "troll" || document.activeElement === input)) updateSuggest();
         } else if (data.t === "edit") {
             applyEdit(data);
         } else if (data.t === "del") {
@@ -2991,6 +3044,11 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         } else if (data.t === "ctags") {
             // Spread out, so the first page to ask fills the Worker's cache for the rest.
             setTimeout(() => window.__nswsClubTag?.heard(data.v), Math.random() * 2000);
+        } else if (data.t === "troll") {
+            if (ctx === "cup") window.__nswsTroll?.run(data.fx, data.text);
+        } else if (data.t === "trolled") {
+            clearTimeout(trollTimer);
+            addSystem(data.text);
         } else if (data.t === "err") {
             // A refused whisper goes back in the box, still to the same name, so it can't slip out to everyone.
             if (data.wfail && lastWhisper && input && shown) {
@@ -3276,6 +3334,11 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         if (!input) return;
         let text = replaceShortcodes(input.value).replace(/\s+/g, " ").trim();
         if (!text && !attachment) return;
+        if (text && trollCommand(text)) {
+            input.value = "";
+            hideSuggest();
+            return;
+        }
         let to = whisperTo;
         const typed = to ? null : typedWhisper(text);
         if (typed) {
@@ -3439,6 +3502,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         text = [...replaceShortcodes(String(text)).replace(/\s+/g, " ").trim()].slice(0, MAX_TEXT).join("");
         if (!text) return Promise.reject(new Error("Write something first."));
         if (!connected()) return Promise.reject(new Error("Chat is connecting. Try again in a moment."));
+        if (trollCommand(text)) return Promise.resolve();
         if (!me.owner && readyAt > Date.now()) return Promise.reject(new Error("Slow mode: one message a second."));
         const typed = typedWhisper(text);
         if (typed && !typed.to) return Promise.reject(new Error("Nobody has whispered you yet."));
@@ -3521,8 +3585,17 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
             updateBell();
         });
         updateBell();
-        for (const button of [minButton, fullButton, bellButton]) button.addEventListener("mousedown", (e) => e.preventDefault());
-        bar.append(title, onlineLabel, unreadBadge, bellButton, fullButton, minButton);
+        // The owner's, in a cup: every /troll command with a Copy button (mod/nsws_troll.js).
+        trollButton = document.createElement("button");
+        trollButton.textContent = icon(0x1f608);
+        trollButton.title = "Troll commands";
+        trollButton.addEventListener("click", () => {
+            window.__nswsTroll?.togglePanel(trollNames());
+            if (channel === "cup") send({ t: "who" });
+        });
+        updateTrollButton();
+        for (const button of [minButton, fullButton, bellButton, trollButton]) button.addEventListener("mousedown", (e) => e.preventDefault());
+        bar.append(title, onlineLabel, unreadBadge, trollButton, bellButton, fullButton, minButton);
 
         chanTabs = document.createElement("div");
         chanTabs.className = "chans";
@@ -3791,7 +3864,7 @@ body:has(#nsws-editor:not(.hidden)) #nsws-chat:not(.full),body:has(#nsws-editor:
         root = log = logEl = titleEl = chanTabs = input = statusLine = onlineLabel = unreadBadge = replyBar = null;
         replyTo = lastReply = null;
         editing = confirmBox = null;
-        minButton = fullButton = bellButton = emojiButton = suggestBox = panel = toast = null;
+        minButton = fullButton = bellButton = trollButton = emojiButton = suggestBox = panel = toast = null;
         attachBar = attachButton = fileInput = gifButton = gifPanel = null;
         items = [];
         suggest = { kind: null, items: [], index: 0 };

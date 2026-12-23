@@ -9,7 +9,7 @@ import * as E from './engine.ts';
 import type { LoadedTrack, TrackData } from './game.ts';
 import { beReady, BE_NOT_LOADED, ensureBE, isBE, site } from './game.ts';
 import { UPLOAD_CHUNK, UPLOAD_PARTS, type Msg } from './protocol.ts';
-import { cleanRules, MAX_RACERS, type Rules } from './rules.ts';
+import { cleanRules, MAX_RACERS, MID_CUP, type Rules } from './rules.ts';
 import { botPid, byPid, isBot, isFinalist, player, roundDone, standings, type CupState, type Player, type RoundResult, type TrackRef, type Category, type TrackMode } from './state.ts';
 
 const LOAD_WAIT_MS = 15_000;
@@ -1357,6 +1357,7 @@ export class Organizer {
     if (!r) return;
     r.skip = [];
     r.k = s.rules.perTrack;
+    r.over = true;
     if (s.phase === 'racing' || s.phase === 'countdown') this.endRoundNow();
     else if (s.phase === 'results') this.advance();
     else if (['warmup', 'checking'].includes(s.phase)) this.voidRound(true, '');
@@ -1528,11 +1529,11 @@ export class Organizer {
   }
 
   // Changes that are safe mid-cup.
-  adjust(change: Partial<Pick<Rules, 'breakSeconds' | 'freecam' | 'lateJoin' | 'finishWindow' | 'next' | 'readyEnds' | 'target' | 'bots' | 'botSkill' | 'customTracks' | 'customOnly' | 'customPick' | 'customLimit' | 'mode' | 'finalist' | 'rounds' | 'knockout'>>) {
+  adjust(change: Partial<Pick<Rules, (typeof MID_CUP)[number]>>) {
     const s = this.state;
     const was = s.rules.mode;
-    const next = { ...change };
     const mid = s.phase !== 'lobby';
+    const next = Object.fromEntries(Object.entries(change).filter(([field]) => (MID_CUP as readonly string[]).includes(field))) as typeof change;
     // The points cap can still move during a cup, but never onto a total someone already has.
     if (mid && (next.target != null || (next.mode === 'points' && was !== 'points'))) next.target = Math.max(next.target ?? s.rules.target, E.leaderPoints(s) + 1);
     // Rounds already played stay played: the round still to finish can be the last.
@@ -1544,6 +1545,8 @@ export class Organizer {
     if (!s.rules.finalist || s.rules.mode !== 'points') for (const p of s.players) delete p.fin;
     this.#poolAt = 0;
     this.#syncBots();
+    // Between rounds, bots plan the next one again: it may be on this track now, or have another time limit.
+    this.#prePlan();
     this.touch(true);
   }
 
@@ -1607,6 +1610,7 @@ export class Organizer {
     if (!r || !['countdown', 'racing', 'checking', 'warmup'].includes(s.phase)) return;
     this.history.push({ n: r.n, track: r.track.name, ta: 0, rows: [], void: 1 });
     r.k = skip ? s.rules.perTrack : Math.max(0, r.k - 1);
+    if (skip) r.over = true;
     E.setPhase(s, 'results', Date.now(), Date.now() + 4000);
     r.runs = {};
     r.dnf = [];
@@ -1628,7 +1632,10 @@ export class Organizer {
     if (s.rules.casual) return this.#casualNext(note && 'New track!');
     if (['countdown', 'racing', 'warmup', 'checking'].includes(s.phase)) this.voidRound(true, note);
     else if (s.phase === 'results') {
-      if (s.round) s.round.k = s.rules.perTrack;
+      if (s.round) {
+        s.round.k = s.rules.perTrack;
+        s.round.over = true;
+      }
       this.advance();
     }
   }
@@ -1646,6 +1653,7 @@ export class Organizer {
       r.skip = [];
       if (Object.keys(r.runs).length) {
         r.k = s.rules.perTrack;
+        r.over = true;
         this.notifyAll('Vote passed: a new track after this round', 'info');
       } else {
         this.notifyAll('Vote passed: skipping this track', 'info');

@@ -953,6 +953,12 @@ there is no Kodub matchmaking and nothing peer to peer. `competitions/README.md`
   mutes a player for the cup and broadcasts `{t: "mutes", uids}`; `init` tells that socket
   `you.host`. Whispers only go through the main room. A cup chat room wipes itself a day after the
   last player joined it.
+- **Trolling** (owner only, cup chats only): `/troll effect name` (or `everyone`), `/troll say name text`,
+  `/troll stop`. `/troll` alone, or the grin button on the cup chat's title bar, opens a list of every command
+  with Copy buttons (`openPanel` in `mod/nsws_troll.js`). The page sends `{t:"troll", fx, rest}`; the room checks the owner's key, finds the name and sends
+  `{t:"troll", fx, text}` to those players' sockets alone, then answers `{t:"trolled", text}`. Nothing is stored.
+  The effects are in `mod/nsws_troll.js` (their ids also in `TROLLS`, `src/chat.js`): they change the picture and
+  never the driving, end by themselves within 14 s, and say it was a joke.
 - **The room** (`LobbyRoom` in `proxy/src/lobby.js`, one Durable Object per code) answers the same
   JSON handshake the game speaks to Kodub (`createInvite`, `joinInvite`, `acceptJoin`,
   `declineJoin`, `iceCandidate`, `joinDisconnect`), censoring nicknames and cup names. It then

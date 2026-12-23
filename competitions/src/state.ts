@@ -96,6 +96,8 @@ export interface Round {
   dnf: number[];
   // Racers voting to skip this track.
   skip: number[];
+  // The track was skipped: a new one comes next, even if rounds per track goes up meanwhile.
+  over?: boolean;
 }
 
 // [uid, frames or null for no finish, place or null, points earned, knocked out, badges (1 PB, 2 WR)]

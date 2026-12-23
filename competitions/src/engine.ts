@@ -216,7 +216,7 @@ export function closeRound(s: CupState, progress: (u: number) => number): RoundR
 }
 
 export function needsNewTrack(s: CupState) {
-  return !s.round || s.round.k >= s.rules.perTrack;
+  return !s.round || !!s.round.over || s.round.k >= s.rules.perTrack;
 }
 
 // Most votes wins; ties and no votes are settled at random among the leaders.

@@ -149,7 +149,7 @@ export class Hud {
     const n = r?.n ?? s.rounds + (s.phase === 'lobby' ? 0 : 1);
     const casual = s.rules.casual;
     // Casual: the big number counts the tracks driven together.
-    const onTrack = s.phase === 'lobby' || s.phase === 'draft' || !r ? null : casual ? String(Math.max(1, n)) : `${Math.max(1, r.k)}/${s.rules.perTrack}`;
+    const onTrack = s.phase === 'lobby' || s.phase === 'draft' || !r ? null : casual ? String(Math.max(1, n)) : `${Math.max(1, r.k)}/${Math.max(r.k, s.rules.perTrack)}`;
     const label = h('small', null, onTrack ? (casual ? 'TRACK' : 'ROUND') : s.phase === 'build' ? 'BUILD' : 'LOBBY');
     const num = h('div', { class: 'num', title: onTrack ? (casual ? 'Tracks so far' : 'Rounds on this track') : null }, label, h('span', { class: 'mono' }, onTrack ?? icon(s.phase === 'build' ? 'hammer' : 'flag')));
     const title = !onTrack ? s.name : r!.track.name;
@@ -541,7 +541,7 @@ export class Hud {
   #nextLine(s: CupState) {
     const r = s.round;
     if (s.rules.casual) return s.playlist.length ? 'Next track coming up' : `New track next · ${NEXT_LABEL[s.rules.next]}`;
-    if (r && r.k < s.rules.perTrack) return `Same track again: round ${r.k + 1} of ${s.rules.perTrack}`;
+    if (r && !r.over && r.k < s.rules.perTrack) return `Same track again: round ${r.k + 1} of ${s.rules.perTrack}`;
     return `New track next · ${NEXT_LABEL[s.rules.next]}`;
   }
 

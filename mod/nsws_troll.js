@@ -1,0 +1,343 @@
+// The owner's /troll command in a cup's chat: joke effects on other players' screens. The chat room checks the
+// owner's key and passes the effect on (ChatRoom.troll in proxy/src/chat.js); mod/nsws_chat.js calls run().
+// Only the picture is touched: driving, inputs and times are not, nothing flashes, and every effect ends by itself.
+(function () {
+    if (window.__nswsTroll) return;
+
+    const Z = 100055; // over Cuppa, under the chat
+    const GRIN = "\u{1F608}";
+    const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    let layer = null;
+    let audio = null;
+    const running = new Map(); // effect id -> its cleanup
+
+    const CSS = `
+#nsws-troll{position:fixed;inset:0;z-index:${Z};pointer-events:none;overflow:hidden;font-family:ForcedSquare,Arial,sans-serif;color:#fff;}
+#nsws-troll>*{position:absolute;}
+#nsws-troll .tag{left:50%;bottom:14%;transform:translateX(-50%);padding:6px 16px;background:rgba(26,32,66,.9);border-bottom:3px solid #f0b232;font-size:18px;white-space:nowrap;}
+#nsws-troll .e{left:0;top:0;line-height:1;will-change:transform;}
+#nsws-troll .big{left:0;right:0;top:24%;padding:14px 24px;background:rgba(26,32,66,.88);text-align:center;font-size:clamp(24px,5vw,56px);overflow-wrap:anywhere;}
+#nsws-troll .big small{display:block;margin-top:4px;font-size:.45em;opacity:.8;}
+#nsws-troll .update{inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0063b1;font:24px "Segoe UI",Arial,sans-serif;text-align:center;}
+#nsws-troll svg{inset:0;width:100%;height:100%;}
+#nsws-troll-panel{position:fixed;z-index:100065;top:max(16px,env(safe-area-inset-top));right:16px;width:min(470px,calc(100vw - 32px));max-height:min(720px,calc(100vh - 32px));display:flex;flex-direction:column;box-sizing:border-box;background:#212b58;border-top:3px solid #f0b232;box-shadow:0 8px 30px rgba(0,0,0,.5);color:#fff;font:17px ForcedSquare,Arial,sans-serif;}
+#nsws-troll-panel *{box-sizing:border-box;font-family:inherit;}
+#nsws-troll-panel .top{display:flex;align-items:center;gap:10px;padding:10px 12px;font-size:21px;}
+#nsws-troll-panel .top>span{flex:1;}
+#nsws-troll-panel button{flex-shrink:0;min-height:34px;padding:4px 14px;border:0;background:#112052;color:#fff;font-size:16px;cursor:pointer;}
+#nsws-troll-panel button:hover,#nsws-troll-panel button:focus-visible{background:#334b77;}
+#nsws-troll-panel button.done{background:#2e7d46;}
+#nsws-troll-panel button.bad{background:#8a2f3b;}
+#nsws-troll-panel .field{display:flex;align-items:center;gap:10px;padding:0 12px 8px;}
+#nsws-troll-panel .field>span{width:52px;}
+#nsws-troll-panel select,#nsws-troll-panel input{flex:1;min-width:0;height:34px;padding:0 8px;border:0;background:#151c3d;color:#fff;font-size:16px;}
+#nsws-troll-panel .rows{overflow-y:auto;overscroll-behavior:contain;padding:0 12px 12px;}
+#nsws-troll-panel .row{display:flex;align-items:center;gap:10px;padding:7px 0;border-top:1px solid rgba(255,255,255,.12);}
+#nsws-troll-panel .row>div{flex:1;min-width:0;}
+#nsws-troll-panel code{display:block;overflow-wrap:anywhere;user-select:text;}
+#nsws-troll-panel small{display:block;opacity:.7;font-size:14px;}`;
+
+    function addStyle() {
+        if (document.getElementById("nsws-troll-style")) return;
+        const style = document.createElement("style");
+        style.id = "nsws-troll-style";
+        style.textContent = CSS;
+        document.head.appendChild(style);
+    }
+
+    function add(tag, className, text) {
+        if (!layer) {
+            addStyle();
+            layer = document.createElement("div");
+            layer.id = "nsws-troll";
+            document.body.appendChild(layer);
+        }
+        const el = document.createElement(tag);
+        el.className = className;
+        if (text != null) el.textContent = text;
+        layer.appendChild(el);
+        return el;
+    }
+
+    // Animates the game's picture without touching its styles, so nothing is left behind.
+    function picture(frames, ms, options) {
+        const animation = document.getElementById("screen")?.animate(frames, { duration: ms, ...options });
+        return () => animation?.cancel();
+    }
+
+    // Eases into a look, holds it, and eases back out.
+    const hold = (look, ms) => picture([{}, { ...look, offset: 0.08 }, { ...look, offset: 0.92 }, {}], ms, { easing: "ease-in-out" });
+
+    function emoji(e, size, frames, options) {
+        const el = add("div", "e", e);
+        el.style.fontSize = size + "px";
+        el.animate(frames, { fill: "both", ...options });
+        return el;
+    }
+
+    function honk() {
+        try {
+            audio ??= new AudioContext();
+            audio.resume();
+            for (const [at, length] of [[0, 0.16], [0.24, 0.5]]) {
+                for (const pitch of [311, 392]) {
+                    const t = audio.currentTime + at;
+                    const osc = audio.createOscillator(), gain = audio.createGain();
+                    osc.type = "sawtooth";
+                    osc.frequency.value = pitch;
+                    gain.gain.setValueAtTime(0, t);
+                    gain.gain.linearRampToValueAtTime(0.05, t + 0.02);
+                    gain.gain.setValueAtTime(0.05, t + length - 0.04);
+                    gain.gain.linearRampToValueAtTime(0, t + length);
+                    osc.connect(gain).connect(audio.destination);
+                    osc.start(t);
+                    osc.stop(t + length);
+                }
+            }
+        } catch {}
+    }
+
+    function big(text, small) {
+        const el = add("div", "big", text);
+        const line = document.createElement("small");
+        line.textContent = small ?? "";
+        el.appendChild(line);
+        return el;
+    }
+
+    // ms: how long it lasts. moves: left out for players who asked their system for less motion.
+    // start(text) returns what to clean up: elements and functions.
+    const EFFECTS = {
+        flip: { help: "Upside-down game", ms: 7000, moves: true, start: (_, ms) => [hold({ transform: "rotate(180deg)" }, ms)] },
+        mirror: { help: "Left is right, right is left", ms: 8000, start: (_, ms) => [picture([{ transform: "scaleX(-1)" }, { transform: "scaleX(-1)" }], ms)] },
+        drunk: {
+            help: "The road won't stay still", ms: 10000, moves: true,
+            start: (_, ms) => [picture([
+                { transform: "none", filter: "none" },
+                { transform: "rotate(7deg) scale(1.18)", filter: "blur(2px)" },
+                { transform: "rotate(-8deg) scale(1.2)", filter: "blur(1px)" },
+                { transform: "rotate(6deg) scale(1.16)", filter: "blur(3px)" },
+                { transform: "rotate(-6deg) scale(1.18)", filter: "blur(1px)" },
+                { transform: "none", filter: "none" },
+            ], ms, { easing: "ease-in-out" })],
+        },
+        tiny: { help: "Game the size of a stamp", ms: 8000, moves: true, start: (_, ms) => [hold({ transform: "scale(.3)" }, ms)] },
+        potato: { help: "Potato graphics", ms: 9000, start: (_, ms) => [hold({ filter: "blur(5px) saturate(.5)" }, ms)] },
+        disco: {
+            help: "Slow rainbow colours", ms: 12000, moves: true,
+            start: (_, ms) => [picture([{ filter: "hue-rotate(0deg) saturate(1.8)" }, { filter: "hue-rotate(720deg) saturate(1.8)" }], ms)],
+        },
+        oldtimey: { help: "It's 1920", ms: 10000, start: (_, ms) => [hold({ filter: "grayscale(1) sepia(.7) contrast(1.2)" }, ms)] },
+        ducks: {
+            help: "It rains ducks", ms: 8000, moves: true,
+            start: () => Array.from({ length: 36 }, () => {
+                const x = Math.random() * innerWidth, turn = Math.random() * 720 - 360;
+                return emoji("\u{1F986}", 28 + Math.random() * 44,
+                    [{ transform: `translate(${x}px,-90px)` }, { transform: `translate(${x}px,${innerHeight + 90}px) rotate(${turn}deg)` }],
+                    { duration: 2500 + Math.random() * 2000, delay: Math.random() * 3300, easing: "ease-in" });
+            }),
+        },
+        fly: {
+            help: "A fly on the screen", ms: 14000, moves: true,
+            start: (_, ms) => {
+                const frames = [];
+                for (let i = 0; i < 16; i++) {
+                    const at = `translate(${(0.15 + Math.random() * 0.7) * innerWidth}px,${(0.15 + Math.random() * 0.65) * innerHeight}px) rotate(${Math.random() * 360}deg)`;
+                    // Walks somewhere, then sits there for a moment.
+                    frames.push({ transform: at, offset: i / 16 }, { transform: at, offset: (i + 0.6) / 16 });
+                }
+                return [emoji("\u{1FAB0}", 46, frames, { duration: ms })];
+            },
+        },
+        cat: {
+            help: "A huge cat walks past", ms: 6500, moves: true,
+            start: (_, ms) => {
+                const size = Math.min(innerWidth, innerHeight) * 0.7, y = innerHeight - size * 1.1;
+                const frames = Array.from({ length: 13 }, (_, i) => ({ transform: `translate(${innerWidth - (i / 12) * (innerWidth + size * 1.4)}px,${y - (i % 2) * 22}px)` }));
+                return [emoji("\u{1F408}", size, frames, { duration: ms })];
+            },
+        },
+        honk: { help: "HONK", ms: 2500, start: () => (honk(), [big("HONK HONK \u{1F4EF}")]) },
+        crack: {
+            help: "Cracked screen", ms: 7000,
+            start: () => {
+                const w = innerWidth, h = innerHeight, cx = w * (0.35 + Math.random() * 0.3), cy = h * (0.3 + Math.random() * 0.3);
+                const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+                svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+                const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                const spokes = Array.from({ length: 13 }, (_, i) => {
+                    const angle = ((i + Math.random() * 0.6) / 13) * Math.PI * 2;
+                    return Array.from({ length: 7 }, (_, step) => {
+                        const r = (step / 6) ** 1.6 * Math.max(w, h), a = angle + (Math.random() - 0.5) * 0.14;
+                        return [cx + Math.cos(a) * r, cy + Math.sin(a) * r].map(Math.round).join(" ");
+                    });
+                });
+                const rings = [1, 2, 3].map((step) => "M" + spokes.map((s) => s[step]).join("L") + "Z");
+                path.setAttribute("d", spokes.map((s) => "M" + s.join("L")).join("") + rings.join(""));
+                path.setAttribute("fill", "none");
+                path.setAttribute("stroke", "rgba(255,255,255,.8)");
+                path.setAttribute("stroke-width", "2");
+                svg.appendChild(path);
+                add("div", "").replaceWith(svg);
+                return [svg];
+            },
+        },
+        update: {
+            help: "Fake update screen", ms: 5000,
+            start: () => {
+                const el = add("div", "update", "Working on updates");
+                const line = document.createElement("div");
+                el.appendChild(line);
+                let percent = 0;
+                const tick = () => (line.textContent = percent + "% complete. Don't turn off your car.");
+                tick();
+                const timer = setInterval(() => {
+                    percent = Math.min(99, percent + 9 + Math.floor(Math.random() * 12));
+                    tick();
+                }, 350);
+                return [el, () => clearInterval(timer)];
+            },
+        },
+        dq: { help: "Fake disqualification", ms: 4500, start: () => [big("DISQUALIFIED", "Reason: driving too well")] },
+        record: { help: "Fake world record", ms: 4500, start: () => [big("\u{1F3C6} NEW WORLD RECORD! \u{1F3C6}", "0.001 seconds")] },
+        say: { help: "Your text across their screen", ms: 6000, text: true, start: (text) => [big(text || "...")] },
+    };
+
+    function end(id) {
+        const parts = running.get(id);
+        running.delete(id);
+        for (const part of parts ?? []) typeof part === "function" ? part() : part.remove();
+    }
+
+    function stop() {
+        for (const id of [...running.keys()]) end(id);
+    }
+
+    function run(id, text) {
+        if (id === "stop") return stop();
+        const effect = Object.hasOwn(EFFECTS, id) ? EFFECTS[id] : null;
+        if (!effect || !document.body) return;
+        end(id);
+        const parts = effect.moves && reduced() ? [] : effect.start(typeof text === "string" ? text : "", effect.ms);
+        const timer = setTimeout(() => {
+            end(id);
+            // The joke is always owned up to, so nobody believes a fake disqualification.
+            end("tag");
+            const tag = add("div", "tag", GRIN + " You got trolled by the owner");
+            const gone = setTimeout(() => end("tag"), 2500);
+            running.set("tag", [tag, () => clearTimeout(gone)]);
+        }, effect.ms);
+        running.set(id, [...parts, () => clearTimeout(timer)]);
+    }
+
+    // ---- The owner's list of commands, each with a Copy button (the chat's grin button, or /troll alone) ----
+
+    let list = null;
+
+    async function copy(text) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {}
+        const box = document.createElement("textarea");
+        box.value = text;
+        list.el.appendChild(box);
+        box.select();
+        let ok = false;
+        try {
+            ok = document.execCommand("copy");
+        } catch {}
+        box.remove();
+        return ok;
+    }
+
+    function make(tag, className, text) {
+        const el = document.createElement(tag);
+        if (className) el.className = className;
+        if (text != null) el.textContent = text;
+        return el;
+    }
+
+    function closePanel() {
+        list?.el.remove();
+        list = null;
+    }
+
+    function openPanel(players) {
+        closePanel();
+        addStyle();
+        const el = make("div");
+        el.id = "nsws-troll-panel";
+        el.setAttribute("role", "dialog");
+        el.setAttribute("aria-label", "Troll commands");
+        // Typing here never drives the car; Esc closes only this.
+        for (const type of ["keydown", "keyup", "keypress"]) el.addEventListener(type, (e) => {
+            e.stopPropagation();
+            if (type === "keydown" && e.key === "Escape") closePanel();
+        });
+        const top = make("div", "top");
+        const close = make("button", "", "Close");
+        close.type = "button";
+        close.addEventListener("click", closePanel);
+        top.append(make("span", "", GRIN + " Troll commands"), close);
+
+        const who = make("select"), say = make("input");
+        say.maxLength = 120;
+        say.value = "hello";
+        const field = (label, control) => {
+            const line = make("label", "field");
+            line.append(make("span", "", label), control);
+            return line;
+        };
+        const rows = make("div", "rows");
+        const commands = [...Object.entries(EFFECTS), ["stop", { help: "End every effect" }]].map(([id, { help, text }]) => {
+            const row = make("div", "row"), what = make("div"), code = make("code"), button = make("button", "", "Copy");
+            button.type = "button";
+            let timer = 0;
+            button.addEventListener("click", async () => {
+                const ok = await copy(code.textContent);
+                button.textContent = ok ? "Copied" : "Failed";
+                button.className = ok ? "done" : "bad";
+                clearTimeout(timer);
+                timer = setTimeout(() => {
+                    button.textContent = "Copy";
+                    button.className = "";
+                }, 1500);
+            });
+            what.append(code, make("small", "", help));
+            row.append(what, button);
+            rows.appendChild(row);
+            return () => (code.textContent = "/troll " + id + " " + who.value + (text ? " " + (say.value.trim() || "hello") : ""));
+        });
+        const update = () => commands.forEach((write) => write());
+        who.addEventListener("change", update);
+        say.addEventListener("input", update);
+        el.append(top, field("Who", who), field("Say", say), rows);
+        document.body.appendChild(el);
+        list = { el, who, update };
+        setPlayers(players);
+    }
+
+    // The cup's players, as the chat hears them; the one picked stays picked while they are here.
+    function setPlayers(names) {
+        if (!list) return;
+        const { who, update } = list;
+        const next = ["everyone", ...new Set(names)];
+        if (next.join("\n") === [...who.options].map((o) => o.value).join("\n")) return;
+        const was = who.value;
+        who.replaceChildren(...next.map((name) => new Option(name, name)));
+        who.value = next.includes(was) ? was : "everyone";
+        update();
+    }
+
+    window.__nswsTroll = {
+        openPanel,
+        closePanel,
+        togglePanel: (players) => (list ? closePanel() : openPanel(players)),
+        setPlayers,
+        effects: Object.entries(EFFECTS).map(([id, { help, text }]) => ({ id, help, text: !!text })),
+        run,
+        stop,
+    };
+})();

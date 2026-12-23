@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.14",
+        "changes": [
+            "Cup organizers can change more rules after the cup has started: rounds per track, time limits, warm-ups, points per place and Upload PBs. Points already earned stay",
+            "A skipped cup track stays skipped, even if rounds per track goes up"
+        ]
+    },
+    {
         "version": "v15.13",
         "changes": [
             "Test drives in the track editor run much smoother, most of all on phones and on big tracks",

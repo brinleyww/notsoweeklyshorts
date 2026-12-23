@@ -2,7 +2,7 @@
 // is the main chat window's Cup channel (mod/nsws_chat.js), which stays usable over the panel.
 import type { App } from '../app.ts';
 import { canRace, humanRacers, leaderPoints, racers } from '../engine.ts';
-import { cleanRules, deletePreset, fmtDuration, FORMATS, formatById, MAX_BOTS, MAX_RACERS, parsePresetText, pointsCurve, presetText, PRODUCT, rulesSummary, savedPresets, savePreset, type PointsCurve, type Rules } from '../rules.ts';
+import { cleanRules, deletePreset, fmtDuration, FORMATS, formatById, MAX_BOTS, MAX_RACERS, MID_CUP, parsePresetText, pointsCurve, presetText, PRODUCT, rulesSummary, savedPresets, savePreset, type PointsCurve, type Rules } from '../rules.ts';
 import { player, standings, type Category, type CupState, type CustomTrack, type Player, type TrackMode, type TrackRef, isFinalist } from '../state.ts';
 import { btn, click, confirmBtn, range, flag, fmtClock, fmtTime, h, icon, ordinal, fill, toggle } from './dom.ts';
 import { poolLabel, type MapPool } from './hub.ts';
@@ -907,8 +907,7 @@ export class Panel {
       if (lobby) app.org.configure(s.format, { ...r, ...change });
       else app.org.adjust(change as never);
     };
-    const MID_CUP: (keyof Rules)[] = ['breakSeconds', 'freecam', 'lateJoin', 'finishWindow', 'next', 'readyEnds', 'countdownSeconds', 'voteSeconds', 'skipVotes', 'target', 'bots', 'botSkill', 'customTracks', 'customOnly', 'customPick', 'customLimit', 'mode', 'finalist', 'rounds', 'knockout'];
-    const live = (field: keyof Rules) => host && (lobby || MID_CUP.includes(field));
+    const live = (field: keyof Rules) => host && (lobby || (MID_CUP as readonly string[]).includes(field));
     const row = (label: string, hint: string, ...control: (HTMLElement | null)[]) => h('div', { class: 'rule' }, h('label', null, label, hint ? h('small', null, hint) : null), ...control);
     const toggle = (field: keyof Rules, label: string, hint: string) => {
       const sw = h('button', { class: 'switch' + (r[field] ? ' on' : ''), disabled: !live(field), 'aria-pressed': String(!!r[field]), onclick: click(() => set({ [field]: !r[field] } as Partial<Rules>)) });
@@ -1083,7 +1082,7 @@ export class Panel {
       toggle('collisions', 'Bumper cars', 'Cars collide (times never upload)'),
       toggle('uploads', 'Upload PBs', 'Cup PBs go on the leaderboards'),
     );
-    const title = lobby ? null : h('h3', { class: 'rules-title' }, host ? 'Rules (the greyed-out ones are fixed once the cup starts)' : 'Rules');
+    const title = lobby ? null : h('h3', { class: 'rules-title' }, host ? 'Rules (the greyed-out ones are fixed once the cup starts; time limits and warm-ups change from the next round or track)' : 'Rules');
     if (r.casual)
       return [
         title,
@@ -1108,7 +1107,7 @@ export class Panel {
       title,
       bots,
       winning,
-      r.mode === 'knockout' ? null : this.#pointsSection(s, lobby && host, set),
+      r.mode === 'knockout' ? null : this.#pointsSection(s, live('points'), set),
       tracks,
       rounds,
       warm,
@@ -1171,7 +1170,7 @@ export class Panel {
       h('h3', null, 'Points per place'),
       editable ? formula : null,
       h('div', { class: 'pgrid' }, cells),
-      editable ? h('p', { class: 'dim', style: 'font-size:14px;margin:8px 0 0' }, 'Type any value. A place never earns more than the place above it.') : null,
+      editable ? h('p', { class: 'dim', style: 'font-size:14px;margin:8px 0 0' }, (s.phase === 'lobby' ? '' : 'Points already earned stay. ') + 'Type any value. A place never earns more than the place above it.') : null,
     );
   }
 
