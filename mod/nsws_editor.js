@@ -51,6 +51,10 @@
 #nsws-editor *{box-sizing:border-box;}
 #nsws-editor .nse-bar{flex-shrink:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:6px 10px 4px;background:#212b58;}
 #nsws-editor .nse-bar .gap{flex:1 1 0;min-width:0;}
+#nsws-editor .nse-more{display:contents;}
+#nsws-editor .nse-bar>.gap{order:1;}
+#nsws-editor .nse-more>.button{order:2;}
+#nsws-editor .nse-menu{display:none;}
 #nsws-editor .button{margin:0;padding:5px 13px;font-size:17px;white-space:nowrap;}
 #nsws-editor .button>img{width:18px;height:18px;margin-right:5px;vertical-align:-3px;pointer-events:none;}
 #nsws-editor .button.primary{box-shadow:inset 0 -3px 0 #7272c2;}
@@ -62,7 +66,7 @@
 #nsws-editor .nse-seg>button{background:transparent;border:0;border-bottom:2px solid transparent;color:rgba(255,255,255,.6);font-family:inherit;font-size:16px;padding:5px 9px;cursor:pointer;}
 #nsws-editor .nse-seg>button:hover{color:#fff;}
 #nsws-editor .nse-seg>button.on{color:#fff;border-bottom-color:#7272c2;}
-#nsws-editor .nse-auto{display:flex;align-items:center;gap:8px;margin:0;padding:4px 14px 4px 11px;border:2px solid #ffc94d;background:rgba(255,201,77,.16);color:#ffdc85;font-family:inherit;font-size:17px;white-space:nowrap;cursor:pointer;clip-path:polygon(7px 0,100% 0,calc(100% - 7px) 100%,0 100%);}
+#nsws-editor .nse-auto{display:flex;align-items:center;gap:8px;margin:0;padding:4px 14px 4px 11px;border:2px solid #ffc94d;background:rgba(255,201,77,.16);color:#ffdc85;font-family:inherit;font-size:17px;white-space:nowrap;cursor:pointer;}
 #nsws-editor .nse-auto:hover{background:rgba(255,201,77,.3);color:#fff;}
 #nsws-editor .nse-auto>img{width:18px;height:18px;pointer-events:none;}
 #nsws-editor .nse-auto>i{width:11px;height:11px;border-radius:50%;background:#ffc94d;box-shadow:0 0 6px #ffc94d;animation:nseAutoOff 1.6s ease-in-out infinite;}
@@ -178,16 +182,55 @@
 @media (max-width:700px){#nsws-editor .button{font-size:15px;padding:4px 9px;}#nsws-editor .nse-seg>button{font-size:14px;padding:4px 6px;}#nsws-editor select{max-width:150px;font-size:14px;}#nsws-editor .nse-help{flex-basis:100%;}}
 @media (max-width:700px),(max-height:500px){
 #nsws-editor{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);background:#212b58;}
-#nsws-editor .nse-bar{flex-wrap:nowrap;gap:8px;padding:4px 8px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;}
-#nsws-editor .nse-bar::-webkit-scrollbar{display:none;}
-#nsws-editor .nse-bar>*{flex-shrink:0;}
-#nsws-editor .nse-bar .button,#nsws-editor .nse-seg>button,#nsws-editor .nse-auto{min-height:38px;}
-#nsws-editor .nse-seg>button{white-space:nowrap;}
-#nsws-editor .nse-info{padding:0 10px 3px;font-size:13px;}
-#nsws-editor .nse-note{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;}
+/* A phone: Back, Autosave and Menu. The track mode and the rest are in the Menu, and notes show over the track for a while. */
+#nsws-editor .nse-bar{position:relative;z-index:5;flex-wrap:nowrap;gap:8px;padding:6px 8px;}
+#nsws-editor .nse-bar .button,#nsws-editor .nse-auto{min-height:44px;padding:0 16px;font-size:16px;}
+#nsws-editor .nse-auto{padding:0 14px;}
+#nsws-editor .nse-bar>.gap{order:0;}
+#nsws-editor .nse-bar>div:has(>.nse-auto){order:1;}
+#nsws-editor .nse-menu{display:block;order:2;}
+#nsws-editor .nse-more{position:absolute;top:100%;right:0;display:none;flex-direction:column;gap:10px;width:min(380px,100%);max-height:calc(100vh - 70px);overflow-y:auto;padding:12px;background:#212b58;box-shadow:0 10px 24px rgba(0,0,0,.45);}
+#nsws-editor .nse-bar.open>.nse-more{display:flex;}
+#nsws-editor .nse-more>.button{width:100%;min-height:48px;text-align:left;}
+#nsws-editor .nse-seg>button{min-height:44px;font-size:15px;white-space:nowrap;}
+#nsws-editor .nse-more>.nse-seg{background:#192042;}
+#nsws-editor .nse-more>.nse-seg>button{flex:1 1 auto;}
+#nsws-editor .nse-more>.nse-seg>button.on{background:#28346a;}
+#nsws-editor .nse-cup .button{min-height:40px;}
+#nsws-editor .nse-fallback .button{min-height:44px;}
+#nsws-editor .nse-frame{order:1;}
+#nsws-editor .nse-info{order:2;position:relative;z-index:4;height:0;padding:0!important;border:0;overflow:visible;justify-content:center;pointer-events:none;transition:opacity .4s;}
+#nsws-editor .nse-info.quiet{opacity:0;}
+#nsws-editor .nse-info>div{flex:0 1 auto;align-self:flex-end;max-width:calc(100% - 24px);margin-bottom:12px;padding:8px 14px;font-size:14px;background:rgba(25,32,66,.94);}
+#nsws-editor .nse-info>div:empty{display:none;}
+}
+@media (pointer:coarse){#nsws-editor .nse-bar .button,#nsws-editor .nse-bar .nse-seg>button,#nsws-editor .nse-auto{min-height:44px;}}
+/* On a touch screen the editor has these buttons in its own menu (sendMenu), and the track gets the room. */
+#nsws-editor.merged .nse-bar{display:none;}
+#nsws-editor.merged .nse-frame{order:1;}
+#nsws-editor.merged .nse-info{order:2;position:relative;z-index:4;flex-flow:column-reverse;align-items:center;gap:6px;height:0;padding:0;border:0;overflow:visible;pointer-events:none;transition:opacity .4s;}
+#nsws-editor.merged .nse-info.quiet{opacity:0;}
+#nsws-editor.merged .nse-info>div{flex:none;align-self:center;max-width:min(420px,calc(100% - 136px));margin:0;padding:9px 14px;transform:translateY(-76px);font-size:13px;background:#28346a;}
+#nsws-editor.merged .nse-info>.nse-help:not(.special),#nsws-editor.merged .nse-info>div:empty{display:none;}
+#nsws-editor.merged .nse-cup .top{flex-wrap:nowrap;gap:10px;padding:6px 12px;}
+#nsws-editor.merged .nse-cup .top>.nse-seg,#nsws-editor.merged .nse-cup .top>.button:first-child,#nsws-editor.merged .nse-cup .row>.button,#nsws-editor.merged .nse-cup .ttl>span{display:none;}
+#nsws-editor.merged .nse-cup .ttl>b{font-size:16px;max-width:130px;}
+#nsws-editor.merged .nse-cup .clock{min-width:64px;padding:2px 14px;font-size:20px;}
+#nsws-editor.merged .nse-cup .top>.button{min-height:36px;clip-path:none;}
+#nsws-editor.merged .nse-cup .row{flex-wrap:nowrap;gap:12px;padding:3px 12px;font-size:12px;overflow-x:auto;scrollbar-width:none;}
+#nsws-editor.merged .nse-cup .st{flex:1 0 auto;}
+#nsws-editor.merged .nse-cup .who{flex:none;flex-wrap:nowrap;}
+#nsws-editor.merged .nse-cup .who>span.can{padding:8px 4px;}
+@media (max-width:380px){
+#nsws-editor .nse-bar{gap:6px;}
+#nsws-editor .nse-bar .button{padding:0 10px;}
+#nsws-editor .nse-auto{gap:6px;padding:0 9px;font-size:15px;}
+#nsws-editor .nse-auto>img{display:none;}
+}
+@media (max-width:700px),(max-height:500px){
+#nsws-editor .nse-note{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;}
 #nsws-editor .nse-help:not(.special),#nsws-editor .nse-info:not(:has(.nse-help.special)):has(.nse-note:empty){display:none;}
 }
-@media (max-height:500px){#nsws-editor .nse-note{-webkit-line-clamp:1;}}
 `;
 
     let host = null;
@@ -366,6 +409,38 @@
         if (on) autosave();
     }
 
+    // The bar's buttons for the editor's own menu on a touch screen (BE tm_touch.js): it answers once it shows
+    // them and this bar hides. An older editor doesn't answer, and the bar stays.
+    let menuSent = "";
+    let menuButtons = new Map();
+    function sendMenu() {
+        if (!ui || !ready) return;
+        menuButtons = new Map();
+        const items = [];
+        const add = (b, id, more) => {
+            if (b.style.display === "none") return;
+            menuButtons.set(id, b);
+            const icon = /(\w+)\.svg/.exec(b.querySelector("img")?.getAttribute("src") || "")?.[1];
+            items.push(Object.assign({ id, label: b.textContent.trim(), icon }, more));
+        };
+        add(cupBar ? ui.cupBack : ui.back, "back");
+        for (const b of ui.seg.children) add(b, "mode:" + b.dataset.mode, { kind: "mode", on: b.classList.contains("on") });
+        if (cupBar) {
+            add(ui.cupStart, "start");
+            add(ui.cupMore, "more");
+            add(ui.cupEnd, "end", { kind: "twice" });
+            add(ui.cupLeave, "leave", { kind: "twice" });
+        } else {
+            add(ui.autoBtn, "autosave", { kind: "switch", on: autosaveOn(), label: "Autosave" });
+            add(ui.send, "submit");
+            add(ui.beOff, "plain");
+        }
+        const now = JSON.stringify(items);
+        if (now === menuSent) return;
+        menuSent = now;
+        post({ type: "menu", items });
+    }
+
     function renderAutosave() {
         if (!ui) return;
         const on = autosaveOn();
@@ -448,8 +523,18 @@
 
     function note(text, kind) {
         if (!ui) return;
+        const again = ui.note.textContent === (text || "");
         ui.note.textContent = text || "";
         ui.note.className = "nse-note" + (kind ? " " + kind : "");
+        if (!again) wakeInfo();
+    }
+
+    // On a phone the notes lie over the track, so they fade after a while (the style sheet does it only there).
+    let quietTimer = null;
+    function wakeInfo() {
+        ui.info.classList.remove("quiet");
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(() => ui.info.classList.add("quiet"), 5000);
     }
 
     // The track open in the editor right now, saved or not; refreshed by refreshLive().
@@ -603,7 +688,19 @@
         auto.appendChild(autoBtn);
         const beOff = button("Turn off Better Editor", () => toggleBE(), "images/editor.svg");
         beOff.classList.add("nse-beoff");
-        bar.append(back, seg, auto, el("div", "gap"), send, beOff);
+        // On a phone these sit in a menu; on a wider screen the wrapper isn't there (display: contents) and they are in the bar.
+        const more = el("div", "nse-more");
+        more.append(seg, send, beOff);
+        const menuBtn = button("Menu", () => bar.classList.toggle("open"), "images/list.svg");
+        menuBtn.classList.add("nse-menu");
+        // Not on to the bar, which gives the keyboard back to the editor: that would close the menu again.
+        menuBtn.addEventListener("click", (e) => e.stopPropagation());
+        const closeMenu = () => bar.classList.remove("open");
+        more.addEventListener("click", closeMenu);
+        host.addEventListener("click", (e) => !bar.contains(e.target) && closeMenu());
+        // A tap in the editor's frame never reaches this page, but it takes the focus away.
+        window.addEventListener("blur", closeMenu);
+        bar.append(back, more, auto, el("div", "gap"), menuBtn);
         // A click up here takes the keyboard from the editor below; its shortcuts get it back unless a dialog opened.
         bar.addEventListener("click", () => setTimeout(focusFrame, 0));
 
@@ -699,7 +796,7 @@
         frameBox.appendChild(wait);
         host.append(bar, cup, info, fallback, frameBox);
         document.body.appendChild(host);
-        ui = { beOff, host, bar, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
+        ui = { beOff, host, back, cupBack, bar, more, info, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
         renderCup();
         renderPicker();
         renderMode();
@@ -744,7 +841,11 @@
         const t = current();
         const mode = modeFor(t);
         for (const b of ui.seg.children) b.classList.toggle("on", b.dataset.mode === mode);
-        ui.help.textContent = MODES.find((m) => m.id === mode).help + (mode === "normal" ? "" : " The editor's Test button tests in this mode.");
+        const help = MODES.find((m) => m.id === mode).help + (mode === "normal" ? "" : " The editor's Test button tests in this mode.");
+        if (ui.help.textContent !== help) {
+            ui.help.textContent = help;
+            wakeInfo();
+        }
         ui.help.classList.toggle("special", mode !== "normal");
     }
 
@@ -819,6 +920,15 @@
             padInBar = true;
             tellPad();
             window.__nswsPadNav?.show(ui.bar.querySelector(".button"));
+            return;
+        }
+        if (m.type === "menu" && !m.reqId) {
+            host.classList.toggle("merged", !!m.on);
+            return;
+        }
+        if (m.type === "menu-tap" && !m.reqId) {
+            menuButtons.get(m.id)?.click();
+            setTimeout(sendMenu, 0);
             return;
         }
         if (m.type === "exit" && !m.reqId) {
@@ -1067,6 +1177,8 @@
         pending.clear();
         frame?.remove();
         frame = null;
+        menuSent = "";
+        host?.classList.remove("merged");
         ready = false;
         editorOpen = false;
         tracks = [];
@@ -2019,6 +2131,8 @@
         }, 3000);
     }
     let liveTimer = null;
+    // Labels change from many places (the mode, the cup's "Press again"); an unchanged menu isn't sent again.
+    setInterval(() => host && !host.classList.contains("hidden") && sendMenu(), 400);
 
     function hide() {
         if (!host || host.classList.contains("hidden")) return;
@@ -2065,7 +2179,7 @@
         ui.send.style.display = c ? "none" : "";
         ui.loaderTitle.textContent = c ? "Build Off" : "Better Editor";
         if (c && ui.seg.parentNode !== ui.cupTop) ui.cupTop.insertBefore(ui.seg, ui.cupGap);
-        else if (!c && ui.seg.parentNode !== ui.bar) ui.bar.insertBefore(ui.seg, ui.auto);
+        else if (!c && ui.seg.parentNode !== ui.more) ui.more.prepend(ui.seg);
         clearInterval(cupTimer);
         cupTimer = null;
         renderWait();

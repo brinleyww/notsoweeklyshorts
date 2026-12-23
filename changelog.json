@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.12",
+        "changes": [
+            "The track editor on phones has a new layout: one row of buttons at the top, a single menu for everything else, and more of the track in view",
+            "Blocks open in a panel you can resize by dragging its edge, with search results grouped by block type, and the camera stays centered in the part of the track you can see",
+            "The Assets bar on phones is thinner and has its own button to open and close it",
+            "The Autosave button is no longer slanted"
+        ]
+    },
+    {
         "version": "v15.11",
         "changes": [
             "Higher frame rate with graphics effects on, most of all on large screens: the picture no longer has its edges smoothed twice",
