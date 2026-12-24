@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.21",
+        "changes": [
+            "Happy holidays! Snow falls on every track and piles up the longer you drive. Your tyres melt tracks into it and throw up powder. It never changes how the car drives",
+            "New Year countdown: TheFatRat - Xenogenesis starts one minute before midnight UTC, so the new year lands right on 1:00 of the song, with fireworks",
+            "The menu has lights, holiday colors and holiday music, and your car wears a Santa hat",
+            "Turn any of it off in More, Holidays"
+        ]
+    },
+    {
         "version": "v15.20",
         "changes": [
             "Controller and Steering wheel in Settings are closed until you click them, so the list is shorter"

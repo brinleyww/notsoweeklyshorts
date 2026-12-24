@@ -6394,6 +6394,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                         night && null != fog && !fog.fixedColor && (fog.color.setHex(FOG_COLORS.night), fog.fixedColor = !0)
                     }
                     self.NightLights?.frame(i.get(this, M, "f"), e);
+                    window.__nswsTHREE || (window.__nswsTHREE = THREE);
+                    self.NswsSnow?.frame(this, i.get(this, k, "f"), i.get(this, T, "f"), i.get(this, M, "f"), i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1);
                     window.__PolyFX ? window.__PolyFX.render(i.get(this, k, "f"), i.get(this, T, "f"), i.get(this, M, "f"), undefined, i.get(this, I, "f")) : i.get(this, k, "f").render(i.get(this, T, "f"), i.get(this, M, "f"))
                 }
                 addMaterial(e) {
@@ -10839,6 +10841,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     this.__ctagBody = l.get(this, we, "f"),
                     clubTag.car(this, l.get(this, we, "f"), l.get(this, ye, "f")?.name ?? null, (() => l.get(this, G, "m", We).call(this)))),
                     this.__rocketFx && window.__nswsRocketFx?.update(this, e),
+                    self.NswsSnow?.car(this, l.get(this, ie, "f"), e),
+                    null != this.__userControls && window.__nswsHolidays?.car(this, l.get(this, we, "f"), l.get(this, Ae, "f")),
                     this.__audioCulled || l.get(this, G, "m", Xe).call(this),
                     l.get(this, De, "f")?.update(e),
                     self.TM?.water && self.__nswsTMThree && self.TM.water.update(this, l.get(this, Ae, "f"), e, l.get(this, ie, "f"), self.__nswsTMThree),
@@ -42818,9 +42822,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                         depthWrite: !1
                     }), "f"),
                     self.NightLights?.patch(s.get(this, g, "f")),
+                    self.NswsSnow?.patch(s.get(this, g, "f")),
                     e.addMaterial(s.get(this, g, "f")),
                     s.set(this, m, new THREE.MeshLambertMaterial, "f"),
                     self.NightLights?.patch(s.get(this, m, "f")),
+                    self.NswsSnow?.patch(s.get(this, m, "f")),
                     e.addMaterial(s.get(this, m, "f"));
                     s.set(this, A, new THREE.Mesh(new THREE.PlaneGeometry(6 * RenderManager.maxViewDistance,6 * RenderManager.maxViewDistance,10,10),s.get(this, g, "f")), "f"),
                     s.get(this, A, "f").rotation.x = -Math.PI / 2,
@@ -43413,17 +43419,25 @@ window.__nswsAutoGhostNote = function(trackId) {
                 const on = !1 !== $c && C.get(this, A, "f").hasLoaded();
                 const vol = Math.min(Math.max(C.get(this, v, "f").getSettingFloat(R.A.MusicVolume), 0), 1) || 0;
                 const master = !this.isAppActive || P.ip() || P.g_() ? 0 : Math.min(Math.max(C.get(this, v, "f").getSettingFloat(R.A.MasterVolume), 0), 1) || 0;
-                window.__nswsMusic.frame(this, on, vol, master) && (t = !1);
+                // The New Year song (mod/nsws_holidays.js) has the stage to itself.
+                const newYear = !!window.__nswsHolidays?.level(on, vol * master);
+                window.__nswsMusic.frame(this, on && !newYear, vol, master) && (t = !1);
+                newYear && (t = !1);
             }
+            // Holiday menu music: a buffer, null while it is being made, undefined for the theme.
+            const holiday = window.__nswsHolidays?.theme()
+              , playing = C.get(this, b, "f");
+            null != playing && (null == holiday ? null : holiday) !== playing.holiday && (playing.source.stop(),
+            C.set(this, b, null, "f"));
             if (t && C.get(this, A, "f").hasLoaded()) {
                 if (null == C.get(this, b, "f")) {
-                    const e = this.getBuffer("music");
+                    const e = void 0 === holiday ? this.getBuffer("music") : holiday;
                     if (null != e && null != this.context && null != this.destinationMaster) {
                         const t = this.context.createBufferSource();
                         t.buffer = e,
                         t.loop = !0,
                         // audio/music ends on the bars just before 48.94 s, so the intro plays once
-                        t.loopStart = 48.94;
+                        t.loopStart = null == holiday ? 48.94 : 0;
                         const n = this.context.createGain();
                         n.gain.value = 0,
                         t.connect(n),
@@ -43431,7 +43445,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                         t.start(0),
                         C.set(this, b, {
                             source: t,
-                            gain: n
+                            gain: n,
+                            holiday: holiday ?? null
                         }, "f")
                     }
                 } else {
@@ -59976,6 +59991,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, Bc, "f").appendChild(hauntedBtn);
                 C.get(this, Gc, "f").push(hauntedBtn);
             }
+            if (window.__nswsHolidays?.active()) {
+                const holidayBtn = document.createElement("button");
+                holidayBtn.className = "button nsws-more-item";
+                window.__nswsHolidays.mountButton(holidayBtn);
+                holidayBtn.addEventListener("click", ( () => {
+                    n.playUIClick();
+                    window.__nswsHolidays.open();
+                }
+                ));
+                C.get(this, Bc, "f").appendChild(holidayBtn);
+                C.get(this, Gc, "f").push(holidayBtn);
+            }
             if (window.__nswsGrind) {
                 const grindBtn = document.createElement("button");
                 grindBtn.className = "button";
@@ -61804,6 +61831,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 });
                 // Night lights (mod/nsws_nightlights.js): lamps and lit windows glow and light the blocks after dark.
                 self.NightLights?.patch(s),
+                // Holiday snow (mod/nsws_snow.js) settles on the blocks.
+                self.NswsSnow?.track(s),
                 e.addMaterial(s),
                 this.__tmMaterial = s,
                 this.__tmRenderer = e;

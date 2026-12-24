@@ -2090,7 +2090,7 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             const sphere = new T.Sphere();
             const direct = [], instanced = [];
             this.o.render.scene.traverse((obj) => {
-                if (!obj.isMesh || obj.isSkinnedMesh) return;
+                if (!obj.isMesh || obj.isSkinnedMesh || obj.userData.nswsSnow) return;
                 const m = obj.material;
                 if (!m || Array.isArray(m) || m.visible === false || m.depthWrite === false) return;
                 const g = obj.geometry;
