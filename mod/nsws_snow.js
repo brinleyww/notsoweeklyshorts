@@ -45,14 +45,24 @@ uniform float snOn, snAmount, snDepth, snRange, snTopBias;
 uniform sampler2D snMelt, snTop, snNoise;
 uniform vec4 snMeltBox, snTopBox;
 varying vec3 snW;
-float snOpen(vec3 w, float bias) {
-  vec2 uv = (w.xz - snTopBox.xy) * snTopBox.zw;
+// 0 under a roof, 1 in the open. Nine squares of the height map weighed by where the point is between them, so the edge
+// is smooth; the drifts push it about, so it isn't straight.
+float snOpen(vec3 w, float bias, vec2 wander) {
+  vec2 uv = (w.xz + wander - snTopBox.xy) * snTopBox.zw;
   if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 1.0;
-  vec2 px = 0.75 / vec2(textureSize(snTop, 0));
-  vec4 h = vec4(textureLod(snTop, uv + px * vec2(-0.4, -1.0), 0.0).r, textureLod(snTop, uv + px * vec2(1.0, -0.4), 0.0).r,
-    textureLod(snTop, uv + px * vec2(-1.0, 0.4), 0.0).r, textureLod(snTop, uv + px * vec2(0.4, 1.0), 0.0).r) - w.y;
-  // a roof far overhead lets some drift in
-  return dot(max(1.0 - step(bias, h), smoothstep(18.0, 70.0, h)), vec4(0.25));
+  ivec2 size = textureSize(snTop, 0);
+  vec2 at = uv * vec2(size), f = fract(at) - 0.5;
+  ivec2 c = ivec2(at);
+  vec3 wx = vec3(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
+  vec3 wy = vec3(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
+  float sum = 0.0;
+  for (int j = -1; j <= 1; j++) {
+    vec3 h = vec3(texelFetch(snTop, clamp(c + ivec2(-1, j), ivec2(0), size - 1), 0).r, texelFetch(snTop, clamp(c + ivec2(0, j), ivec2(0), size - 1), 0).r,
+      texelFetch(snTop, clamp(c + ivec2(1, j), ivec2(0), size - 1), 0).r) - w.y;
+    // a roof far overhead lets some drift in
+    sum += wy[j + 1] * dot(wx, max(1.0 - step(bias, h), smoothstep(18.0, 70.0, h)));
+  }
+  return sum;
 }
 float snMelted(vec3 w) {
   vec2 off = abs(w.xz - snMeltBox.xy);
@@ -61,7 +71,15 @@ float snMelted(vec3 w) {
   vec4 m = textureLod(snMelt, w.xz / snMeltBox.z, 0.0);
   return abs(m.r - w.y) < 1.7 ? m.a * min(1.0, edge * 0.25) : 0.0;
 }
-vec2 snRough(vec2 xz, float lod) { return textureLod(snNoise, xz * 0.0625, lod).rg; }
+// r the drifts, g the grain, ba the slope of the two
+vec4 snRough(vec2 xz, float lod) { return textureLod(snNoise, xz * 0.03125, lod); }
+// The same picture turned and seen at another size, so the drifts don't repeat across a track.
+float snWide(vec2 xz) { return textureLod(snNoise, vec2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8) * 0.0083, 0.0).r; }
+// How far the drifts have closed over a point: flat faces first, slopes later.
+float snDrift(vec2 r, float wide, float up) {
+  float x = snAmount * 1.3 - 0.12 - 0.55 * (1.0 - up) - (0.46 * r.r + 0.18 * mix(0.5, r.g, up * up) + 0.36 * wide);
+  return smoothstep(-0.07, 0.1, x);
+}
 void main() {`;
 
     const VERT_DECL = "varying vec3 snW;\nuniform float snDepth, snRange;\nvoid main() {";
@@ -83,35 +101,44 @@ void main() {`;
   mvPosition = viewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`;
 
-    const SNOW = "vec3(0.76, 0.74, 0.76)";
-    // How white it gets. The rest is the colour underneath, so a road still reads as a road.
-    const WHITE = "0.68";
+    const SNOW = "vec3(0.79, 0.785, 0.81)";
+    // How white it gets. The rest is the surface underneath, greens with most of their colour out: a line on the road still
+    // shows, and grass doesn't turn the snow mint green.
+    const WHITE = "0.72";
+    const DUST = "0.62"; // the first thin fall, next to the drifts
+    const UNDER = "mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), 0.75 * snC * smoothstep(0.0, 0.12, diffuseColor.g - diffuseColor.r))";
     const FRAG_BASE = `#include <color_fragment>
+  vec3 snTilt = vec3(0.0);
   if (snOn > 0.0) {
-    vec3 snN = normalize(cross(dFdx(snW), dFdy(snW)));
+    vec3 snDx = dFdx(snW), snDy = dFdy(snW), snN = normalize(cross(snDx, snDy));
     if (dot(snN, snW - cameraPosition) > 0.0) snN = -snN;
-    float snUp = smoothstep(0.42, 0.72, snN.y);
-    float snFar = distance(snW, cameraPosition);
+    float snUp = smoothstep(0.4, 0.75, snN.y);
     if (snUp > 0.0) {
-      vec2 snR = snRough(snW.xz, clamp(log2(snFar * 0.03), 0.0, 7.0));
-      float snM = snMelted(snW);
-      float snC = snUp * snOpen(snW, snTopBias) * smoothstep(snR.r * 0.8 - 0.05, snR.r * 0.8 + 0.25, snAmount);
+      vec4 snR = textureGrad(snNoise, snW.xz * 0.03125, snDx.xz * 0.03125, snDy.xz * 0.03125);
+      vec2 snG = (snR.ba - 0.5) * 2.0;
+      float snM = snMelted(snW), snO = snOpen(snW, snTopBias, snG * 0.5);
+      float snD = snDrift(snR.rg, snWide(snW.xz), snUp);
+      // a dusting everywhere, thicker where the grain is high, and the drifts over it
+      float snC = snO * snUp * max(snD, ${DUST} * smoothstep(0.95, 0.1, snR.g - 0.35 * snAmount));
       // wet where it has just melted
       diffuseColor.rgb *= 1.0 - 0.3 * snC * snM;
       snC *= 1.0 - smoothstep(0.2, 0.75, snM);
-      diffuseColor.rgb = mix(diffuseColor.rgb, ${SNOW} * (0.93 + 0.07 * snR.g), snC * ${WHITE});
+      diffuseColor.rgb = mix(${UNDER}, ${SNOW} * (0.94 + 0.06 * snR.g), snC * ${WHITE});
+      snTilt = vec3(-snG.x, 0.0, -snG.y) * (0.45 * snC * (0.3 + 0.7 * snD));
     }
   }`;
+    const FRAG_BASE_NORMAL = `#include <normal_fragment_maps>
+  normal = normalize(normal + (viewMatrix * vec4(snTilt, 0.0)).xyz);`;
 
     // How deep the snow is over a point, 0 to 1. p.y is the surface under it.
     const LAYER_FUNCS = `
-float snHigh(vec3 p, float lod, float open) {
-  vec2 r = snRough(p.xz, lod);
+float snHigh(vec3 p, float lod, float open, float wide, float up) {
+  vec2 r = snRough(p.xz, lod).rg;
   float m = snMelted(p);
-  float lie = smoothstep(r.r * 0.8 - 0.05, r.r * 0.8 + 0.25, snAmount) * open;
+  float lie = snDrift(r, wide, up) * open;
   // pushed up a little beside a track
   float rim = smoothstep(0.02, 0.2, m) * (1.0 - smoothstep(0.2, 0.5, m));
-  return lie * ((0.5 + 0.36 * r.r + 0.08 * r.g) * (1.0 - smoothstep(0.12, 0.85, m)) + 0.2 * rim);
+  return lie * ((0.42 + 0.4 * r.r + 0.14 * r.g) * (1.0 - smoothstep(0.12, 0.85, m)) + (0.14 + 0.14 * r.g) * rim);
 }
 void main() {`;
     const FRAG_LAYER = `#include <color_fragment>
@@ -122,21 +149,24 @@ void main() {`;
   if (snN.y < 0.45 || snFar > snRange || snOn <= 0.0) discard;
   snV /= snFar;
   vec3 snP = snW - vec3(0.0, snDepth, 0.0);
-  float snO = snOpen(snP, snTopBias);
+  float snO = snOpen(snP, snTopBias, (snRough(snP.xz, 0.0).ba - 0.5));
+  float snW2 = snWide(snP.xz), snUp = smoothstep(0.4, 0.75, snN.y);
   if (snO <= 0.0) discard;
   float snLod = clamp(log2(snFar * 0.03), 0.0, 7.0);
+  // from further away the depth is under a pixel
+  float snSteps = snFar < 22.0 ? float(SN_STEPS) : snFar < 45.0 ? 5.0 : 2.0;
   // height over the surface falls evenly along the ray
   float snFall = -dot(snV, snN) / snN.y;
   float snLen = min(snDepth / max(snFall, 0.001), 2.5);
-  vec3 snStep = snV * (snLen / float(SN_STEPS));
-  float snDrop = min(1.0, snLen * snFall / snDepth) / float(SN_STEPS);
+  vec3 snStep = snV * (snLen / snSteps);
+  float snDrop = min(1.0, snLen * snFall / snDepth) / snSteps;
   float snH = 1.0, snA = 0.0, snWas = 1.0;
   vec3 snQ = snP;
   // points on the surface under the ray
-  vec3 snFlat = snStep + vec3(0.0, snFall * snLen / float(SN_STEPS), 0.0);
+  vec3 snFlat = snStep + vec3(0.0, snFall * snLen / snSteps, 0.0);
   bool snHit = false;
-  for (int i = 0; i <= SN_STEPS; i++) {
-    snA = snHigh(snQ, snLod, snO);
+  for (int i = 0; i <= SN_STEPS && float(i) <= snSteps; i++) {
+    snA = snHigh(snQ, snLod, snO, snW2, snUp);
     if (snA >= snH) { snHit = true; break; }
     snWas = snH - snA;
     snH -= snDrop;
@@ -145,17 +175,18 @@ void main() {`;
   if (snHit && snH < 0.999) {
     float snBack = (snA - snH) / max(0.0001, snA - snH + snWas);
     snQ -= snFlat * snBack;
-    snA = snHigh(snQ, snLod, snO);
+    snA = snHigh(snQ, snLod, snO, snW2, snUp);
   }
   if (!snHit || snA < 0.05) discard;
   float snE = 0.05 + snFar * 0.002;
-  vec2 snG = vec2(snHigh(snQ + vec3(snE, 0.0, 0.0), snLod, snO) - snA, snHigh(snQ + vec3(0.0, 0.0, snE), snLod, snO) - snA) * (snDepth / snE);
+  vec2 snG = vec2(snHigh(snQ + vec3(snE, 0.0, 0.0), snLod, snO, snW2, snUp) - snA, snHigh(snQ + vec3(0.0, 0.0, snE), snLod, snO, snW2, snUp) - snA) * (snDepth / snE);
   float snFade = 1.0 - smoothstep(0.6, 1.0, snFar / snRange);
   vec3 snUpN = normalize(vec3(snN.x / snN.y - snG.x * snFade, 1.0, snN.z / snN.y - snG.y * snFade));
   // blue in the hollows, a glint here and there
-  vec2 snS = snRough(snQ.xz * 3.7, 0.0);
-  float snGlint = step(0.93, snS.g) * step(0.55, fract(snS.r * 37.0 + dot(snV, vec3(9.0, 13.0, 7.0)))) * (1.0 - smoothstep(8.0, 28.0, snFar));
-  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.42, 0.50, 0.66), ${SNOW}, smoothstep(0.05, 0.6, snA)) * (0.93 + 0.07 * snRough(snQ.xz, snLod).g), ${WHITE}) + 0.4 * snGlint;`;
+  vec2 snS = snRough(snQ.xz * 6.3, 0.0).rg;
+  float snGlint = step(0.84, snS.g) * step(0.6, fract(snS.r * 37.0 + dot(snV, vec3(9.0, 13.0, 7.0)))) * (1.0 - smoothstep(5.0, 18.0, snFar));
+  float snC = 1.0;
+  diffuseColor.rgb = mix(${UNDER}, mix(vec3(0.45, 0.53, 0.68), ${SNOW}, smoothstep(0.05, 0.5, snA)) * (0.94 + 0.06 * snRough(snQ.xz, snLod).g), ${WHITE}) + 0.35 * snGlint;`;
     const FRAG_LAYER_NORMAL = `#include <normal_fragment_maps>
   normal = normalize((viewMatrix * vec4(snUpN, 0.0)).xyz);`;
 
@@ -176,7 +207,7 @@ void main() {`;
             shader.fragmentShader = shader.fragmentShader
                 .replace("void main() {", isLayer ? COMMON.replace("void main() {", LAYER_FUNCS) : COMMON)
                 .replace("#include <color_fragment>", isLayer ? FRAG_LAYER : FRAG_BASE);
-            if (isLayer) shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", FRAG_LAYER_NORMAL);
+            shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", isLayer ? FRAG_LAYER_NORMAL : FRAG_BASE_NORMAL);
         }.bind(material);
         return material;
     }
@@ -189,46 +220,69 @@ void main() {`;
 
     // ---------- textures ----------
 
-    // Two smooth noises that repeat every 16 m.
-    function noiseTexture() {
-        const N = 256, data = new Uint8Array(N * N * 4);
-        let seed = 7;
-        const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
-        const layer = (cells) => {
-            const g = Float32Array.from({ length: cells * cells }, rnd);
-            return (x, y) => {
-                const u = (x / N) * cells, v = (y / N) * cells, i = Math.floor(u), j = Math.floor(v);
-                let a = u - i, b = v - j;
-                a = a * a * (3 - 2 * a);
-                b = b * b * (3 - 2 * b);
-                const at = (p, q) => g[(p % cells) + (q % cells) * cells];
-                return (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
-            };
-        };
-        const a = layer(5), b = layer(13), c = layer(48), d = layer(128);
-        for (let y = 0, o = 0; y < N; y++)
-            for (let x = 0; x < N; x++, o += 4) {
-                data[o] = 255 * (a(x, y) * 0.6 + b(x, y) * 0.4);
-                data[o + 1] = 255 * (c(x, y) * 0.5 + d(x, y) * 0.5);
-                data[o + 3] = 255;
-            }
-        const t = new T.DataTexture(data, N, N);
-        t.wrapS = t.wrapT = T.RepeatWrapping;
-        t.magFilter = T.LinearFilter;
-        t.minFilter = T.LinearMipmapLinearFilter;
-        t.generateMipmaps = true;
-        t.needsUpdate = true;
-        return t;
+    // Wind-blown drifts, grain and their slopes, painted once by the graphics card into a square that repeats every 32 m.
+    function paintNoise() {
+        const N = 512;
+        const target = new T.WebGLRenderTarget(N, N, {
+            depthBuffer: false,
+            wrapS: T.RepeatWrapping,
+            wrapT: T.RepeatWrapping,
+            magFilter: T.LinearFilter,
+            minFilter: T.LinearMipmapLinearFilter,
+            generateMipmaps: true,
+            anisotropy: low ? 2 : 8,
+        });
+        const paint = new T.ShaderMaterial({
+            depthTest: false,
+            depthWrite: false,
+            vertexShader: "varying vec2 at; void main() { at = position.xy * 0.5 + 0.5; gl_Position = vec4(position, 1.0); }",
+            fragmentShader: `varying vec2 at;
+vec2 turn(ivec2 c, int n, int seed) {
+  c = ((c % n) + n) % n;
+  uint h = uint(c.x) * 374761393u + uint(c.y) * 668265263u + uint(seed) * 2246822519u;
+  h = (h ^ (h >> 13)) * 1274126177u;
+  float a = float((h ^ (h >> 16)) & 65535u) / 65536.0 * 6.2831853;
+  return vec2(cos(a), sin(a));
+}
+float wave(vec2 p, int n, int seed) {
+  p *= float(n);
+  ivec2 c = ivec2(floor(p));
+  vec2 f = fract(p), u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(dot(turn(c, n, seed), f), dot(turn(c + ivec2(1, 0), n, seed), f - vec2(1, 0)), u.x),
+    mix(dot(turn(c + ivec2(0, 1), n, seed), f - vec2(0, 1)), dot(turn(c + ivec2(1, 1), n, seed), f - vec2(1, 1)), u.x), u.y);
+}
+vec2 both(vec2 p) {
+  // bent by a slower noise, so the drifts have tails instead of being round
+  vec2 q = p + 0.05 * vec2(wave(p, 5, 1), wave(p, 5, 2)) + 0.012 * vec2(wave(p, 17, 3), wave(p, 17, 4));
+  float d = wave(q, 6, 5) + 0.55 * wave(q, 13, 6) + 0.32 * wave(q, 29, 7) + 0.17 * wave(q, 61, 8);
+  float g = wave(p, 61, 9) + 0.7 * wave(p, 113, 10) + 0.55 * wave(p, 211, 11);
+  return clamp(0.5 + vec2(0.85 * d, 0.6 * g), 0.0, 1.0);
+}
+void main() {
+  float e = 1.0 / ${N}.0;
+  vec2 c = both(at), x = both(at + vec2(e, 0.0)) - both(at - vec2(e, 0.0)), y = both(at + vec2(0.0, e)) - both(at - vec2(0.0, e));
+  gl_FragColor = vec4(c, clamp(0.5 + vec2(2.2 * x.x + 0.16 * x.y, 2.2 * y.x + 0.16 * y.y), 0.0, 1.0));
+}`,
+        });
+        const quad = new T.Mesh(new T.PlaneGeometry(2, 2), paint), scene = new T.Scene();
+        quad.frustumCulled = false;
+        scene.add(quad);
+        gl.setRenderTarget(target);
+        gl.render(scene, new T.OrthographicCamera());
+        quad.geometry.dispose();
+        paint.dispose();
+        U.snNoise.value = target.texture;
+        painted = true;
     }
+    let painted = false;
 
     function ready() {
         if (U.snNoise.value || !(T ??= window.__nswsTHREE)) return;
-        U.snNoise.value = noiseTexture();
         U.snMeltBox.value = new T.Vector4(0, 0, 1, 0);
         U.snTopBox.value = new T.Vector4(0, 0, 0, 0);
         const blank = new T.DataTexture(new Uint8Array(4), 1, 1);
         blank.needsUpdate = true;
-        U.snMelt.value = U.snTop.value = blank;
+        U.snNoise.value = U.snMelt.value = U.snTop.value = blank;
     }
 
     // ---------- the melt map ----------
@@ -526,7 +580,10 @@ void main() {
     function drop(mesh) {
         const { layer } = layers.get(mesh);
         layers.delete(mesh);
-        if (!layer) return;
+        layer && dispose(layer);
+    }
+
+    function dispose(layer) {
         layer.removeFromParent();
         layer.dispose();
         // the index and the attributes belong to others; only this geometry's own state goes
@@ -534,7 +591,17 @@ void main() {
     }
 
     function scan(scene) {
-        for (const mesh of layers.keys()) mesh.parent || (drop(mesh), (topDirty = true), (topAt = clock + 0.4));
+        for (const [mesh, { layer }] of layers) {
+            if (mesh.parent) continue;
+            // The game swaps a track's meshes for merged ones a while after it loads: the old snow stays on the same
+            // surfaces until the new meshes have theirs.
+            layers.delete(mesh);
+            layer && old.push(layer);
+            oldUntil = clock + 4;
+            topDirty = true;
+            topAt = clock + 0.4;
+            scanIn = 0;
+        }
         todo = todo.filter((m) => m.parent);
         if (--scanIn > 0) return;
         scanIn = 20;
@@ -543,9 +610,27 @@ void main() {
             if (!o.isInstancedMesh || o.userData.nswsSnow || layers.has(o) || waiting.has(o)) continue;
             if (Array.isArray(o.material) ? o.material.some((m) => sources.has(m)) : sources.has(o.material)) todo.push(o);
         }
+        if (todo.length > waiting.size) {
+            // nearest last, which is built first
+            const e = lastCamera.matrixWorld.elements, far = new Map();
+            for (const m of todo) {
+                m.boundingSphere || m.computeBoundingSphere();
+                const { center: c, radius } = m.boundingSphere;
+                far.set(m, Math.hypot(c.x - e[12], c.y - e[13], c.z - e[14]) - radius);
+            }
+            todo.sort((a, b) => far.get(b) - far.get(a));
+        }
+        if (old.length && (!todo.length || clock > oldUntil)) dropOld();
+    }
+
+    let old = [], oldUntil = 0;
+    function dropOld() {
+        old.forEach(dispose);
+        old = [];
     }
 
     function clearLayers() {
+        dropOld();
         for (const mesh of [...layers.keys()]) drop(mesh);
         todo = [];
     }
@@ -797,7 +882,7 @@ void main() {
             if (on) {
                 amount = Math.min(1, amount + (dt * (1 - START_AT)) / FULL_AFTER);
                 scan(scene);
-                const until = performance.now() + 2;
+                const until = performance.now() + (old.length ? 4 : 2);
                 while (todo.length && performance.now() < until) build(todo.pop());
             } else if (layers.size) clearLayers();
             const deep = on && mode === "3d" && !window.__nswsSoftwareGL;
@@ -849,6 +934,7 @@ void main() {
             renderer.autoClear = false;
             renderer.shadowMap.enabled = false;
             try {
+                painted || paintNoise();
                 if (topDirty && !todo.length && clock > topAt) drawTop();
                 updateMelt(camera);
             } finally {

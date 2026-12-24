@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.23",
+        "changes": [
+            "Better looking snow: a light dusting that grows into real drifts, with smooth edges under trees and roofs",
+            "Snow no longer goes flat for a moment after a track loads",
+            "The holiday music is now bells: each new button you point at plays the next note of a carol"
+        ]
+    },
+    {
         "version": "v15.22",
         "changes": [
             "The logo's Santa hat no longer floats alone when the logo is hidden"

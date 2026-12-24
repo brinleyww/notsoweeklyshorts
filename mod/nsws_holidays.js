@@ -1,4 +1,4 @@
-// The holidays, December 2026: menu colours and lights, the Holidays panel, a Santa hat for your car, holiday menu music,
+// The holidays, December 2026: menu colours and lights, the Holidays panel, a Santa hat for your car, bells on the menu buttons,
 // and the New Year countdown. Snow itself is mod/nsws_snow.js. It all turns itself off when the season ends.
 (function () {
     "use strict";
@@ -246,7 +246,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         body.appendChild(el("h2", null, "Decorations"));
         body.appendChild(toggle("Santa hat on your car", "Only you see it.", "hat"));
         body.appendChild(toggle("Holiday menu", "Colours, lights and the hat on the logo.", "theme"));
-        body.appendChild(toggle("Holiday menu music", "Instead of the usual menu song.", "music"));
+        body.appendChild(toggle("Holiday bells", "Every button you point at plays the next note of a carol, instead of the usual menu song.", "music"));
         body.scrollTop = at;
     }
 
@@ -629,8 +629,13 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         },
         car,
         level: song.level,
-        // The menu's holiday music: a buffer, null while it is being made, undefined for the stock theme.
-        theme: () => (state.music && inSeason() ? window.__nswsHolidayMusic?.buffer() : undefined),
+        // Every frame of the game's music update, with whether the menu's theme would play. True: it stays quiet, and the
+        // buttons play a carol instead (mod/nsws_holiday_music.js).
+        bells(audio, menuOn, volume) {
+            const ring = menuOn && state.music && inSeason() && !!window.__nswsHolidayMusic;
+            window.__nswsHolidayMusic?.set(ring ? audio : null, volume);
+            return ring;
+        },
         ...(local && { test: { song: song.state, clock: () => offset, left } }),
     };
     apply();

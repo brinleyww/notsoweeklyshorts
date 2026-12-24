@@ -43423,21 +43423,18 @@ window.__nswsAutoGhostNote = function(trackId) {
                 const newYear = !!window.__nswsHolidays?.level(on, vol * master);
                 window.__nswsMusic.frame(this, on && !newYear, vol, master) && (t = !1);
                 newYear && (t = !1);
+                // Holiday bells: buttons play a carol note by note, so the theme stays quiet.
+                window.__nswsHolidays?.bells(this, on && t, vol) && (t = !1);
             }
-            // Holiday menu music: a buffer, null while it is being made, undefined for the theme.
-            const holiday = window.__nswsHolidays?.theme()
-              , playing = C.get(this, b, "f");
-            null != playing && (null == holiday ? null : holiday) !== playing.holiday && (playing.source.stop(),
-            C.set(this, b, null, "f"));
             if (t && C.get(this, A, "f").hasLoaded()) {
                 if (null == C.get(this, b, "f")) {
-                    const e = void 0 === holiday ? this.getBuffer("music") : holiday;
+                    const e = this.getBuffer("music");
                     if (null != e && null != this.context && null != this.destinationMaster) {
                         const t = this.context.createBufferSource();
                         t.buffer = e,
                         t.loop = !0,
                         // audio/music ends on the bars just before 48.94 s, so the intro plays once
-                        t.loopStart = null == holiday ? 48.94 : 0;
+                        t.loopStart = 48.94;
                         const n = this.context.createGain();
                         n.gain.value = 0,
                         t.connect(n),
@@ -43445,8 +43442,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         t.start(0),
                         C.set(this, b, {
                             source: t,
-                            gain: n,
-                            holiday: holiday ?? null
+                            gain: n
                         }, "f")
                     }
                 } else {
