@@ -67137,6 +67137,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         return;
                     capDue = e - capDue > 1e3 / cap ? e + 1e3 / cap : capDue + 1e3 / cap
                 }
+                // Under the track editor (which draws in its own frame, on this same thread) the menus only tick over.
+                if (window.__nswsEditorCovering && e - J < 250 && e >= J)
+                    return;
                 const t = Math.max(e - J, 0) / 1e3;
                 J = e;
                 const debug = window.__nswsDebug;

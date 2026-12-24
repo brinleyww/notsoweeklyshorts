@@ -221,6 +221,19 @@
 #nsws-editor.merged .nse-cup .st{flex:1 0 auto;}
 #nsws-editor.merged .nse-cup .who{flex:none;flex-wrap:nowrap;}
 #nsws-editor.merged .nse-cup .who>span.can{padding:8px 4px;}
+/* A Test in the editor on a phone: the bar is a thin strip, as small as the game's own Exit and Watch buttons. */
+@media (max-width:700px),(max-height:500px){
+#nsws-editor.driving .nse-bar{gap:4px;padding-top:calc(1px + env(safe-area-inset-top));padding-bottom:1px;}
+#nsws-editor.driving .nse-bar>.button,#nsws-editor.driving .nse-auto{position:relative;isolation:isolate;height:18px;min-height:0;padding:0 9px;font-size:11px;line-height:18px;}
+#nsws-editor.driving .nse-bar>.button{clip-path:none;background:none;}
+#nsws-editor.driving .nse-bar>.button::before{content:"";position:absolute;inset:0;z-index:-1;background:#112052;clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%);}
+/* Fingers are bigger than the strip: a tap just under a button counts too. */
+#nsws-editor.driving .nse-bar>.button::after{content:"";position:absolute;inset:-1px -4px -14px;}
+#nsws-editor.driving .nse-bar>.button>img{width:10px;height:10px;margin:0 4px 0 0;vertical-align:-1px;}
+#nsws-editor.driving .nse-auto{gap:5px;border:0;background:none;box-shadow:none;}
+#nsws-editor.driving .nse-auto>img{display:none;}
+#nsws-editor.driving .nse-auto>i{width:6px;height:6px;animation:none;}
+}
 @media (max-width:380px){
 #nsws-editor .nse-bar{gap:6px;}
 #nsws-editor .nse-bar .button{padding:0 10px;}
@@ -409,6 +422,12 @@
         if (on) autosave();
     }
 
+    // A Test drives in the editor's frame. It shares this page's thread, so nothing here asks for the track every few seconds then.
+    let driving = false;
+    function setDriving(on) {
+        driving = on;
+        host?.classList.toggle("driving", on);
+    }
     // The bar's buttons for the editor's own menu on a touch screen (BE tm_touch.js): it answers once it shows
     // them and this bar hides. An older editor doesn't answer, and the bar stays.
     let menuSent = "";
@@ -926,6 +945,11 @@
             host.classList.toggle("merged", !!m.on);
             return;
         }
+        // A Test in the editor began or ended (BE nsws_bridge.js).
+        if (m.type === "testing" && !m.reqId) {
+            setDriving(!!m.on);
+            return;
+        }
         if (m.type === "menu-tap" && !m.reqId) {
             menuButtons.get(m.id)?.click();
             setTimeout(sendMenu, 0);
@@ -1179,6 +1203,7 @@
         frame = null;
         menuSent = "";
         host?.classList.remove("merged");
+        setDriving(false);
         ready = false;
         editorOpen = false;
         tracks = [];
@@ -2127,12 +2152,12 @@
         }
         // Follows tracks opened with the editor's own Load, so the mode shown is that track's.
         liveTimer ??= setInterval(() => {
-            if (ready && !testing && host && !host.classList.contains("hidden")) refreshLive();
+            if (ready && !testing && !driving && host && !host.classList.contains("hidden")) refreshLive();
         }, 3000);
     }
     let liveTimer = null;
     // Labels change from many places (the mode, the cup's "Press again"); an unchanged menu isn't sent again.
-    setInterval(() => host && !host.classList.contains("hidden") && sendMenu(), 400);
+    setInterval(() => host && !driving && !host.classList.contains("hidden") && sendMenu(), 400);
 
     function hide() {
         if (!host || host.classList.contains("hidden")) return;

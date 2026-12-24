@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.19",
+        "changes": [
+            "Test drives in the editor are smoother, on phones most of all",
+            "On phones the bar at the top is a thin strip while you test drive, so you see more of the track"
+        ]
+    },
+    {
         "version": "v15.18",
         "changes": [
             "Respawns work on Better Editor's slopes, banked roads and sausage road: the car comes back on top of the road, tilted with it, instead of inside it",
