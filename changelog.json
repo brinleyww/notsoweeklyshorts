@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.20",
+        "changes": [
+            "Controller and Steering wheel in Settings are closed until you click them, so the list is shorter"
+        ]
+    },
+    {
         "version": "v15.19",
         "changes": [
             "Test drives in the editor are smoother, on phones most of all",

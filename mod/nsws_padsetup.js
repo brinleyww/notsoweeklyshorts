@@ -101,13 +101,14 @@
         }
     }
 
-    // Settings from the main menu, scrolled to a section's heading, which flashes.
+    // Settings from the main menu, with a section opened and scrolled to its heading, which flashes.
     function openSettings(section) {
         document.querySelector(".nsws-mb-settings")?.click();
         const start = performance.now();
         (function find() {
             const h = [...document.querySelectorAll("h3")].find(h => h.textContent === section && h.offsetParent);
             if (!h) return void (performance.now() - start < 4000 && setTimeout(find, 100));
+            h.getAttribute("aria-expanded") === "false" && h.click();
             h.scrollIntoView({ block: "start" });
             h.animate([{ background: "rgba(143,227,255,.45)" }, { background: "transparent" }], { duration: 1800, easing: "ease-out" });
         })();

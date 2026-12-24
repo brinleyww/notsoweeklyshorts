@@ -317,10 +317,61 @@
         recording = { cancel: () => end(undefined) };
         start();
     }
-    function buildSettings(container, click) {
+    // A heading that shows its rows when pressed and removes them again. The rows sit beside it, not in a box of their own:
+    // the game styles only direct children of the settings list.
+    function fold(container, title, click, build) {
+        if (!document.getElementById("nsws-fold-style")) {
+            const style = document.createElement("style");
+            style.id = "nsws-fold-style";
+            style.textContent = `
+.settings-menu-ui > .container > h3.nsws-fold { display: flex; align-items: center; cursor: pointer; user-select: none; }
+.settings-menu-ui > .container > h3.nsws-fold:hover, .settings-menu-ui > .container > h3.nsws-fold:focus-visible { background: var(--button-hover-color); outline: none; }
+.nsws-fold::before { content: "Show"; order: 1; margin-left: auto; font-size: 20px; opacity: .75; }
+.nsws-fold[aria-expanded=true]::before { content: "Hide"; }
+.nsws-fold::after { content: ""; order: 2; width: 8px; height: 8px; margin: -5px 8px 0 12px; border: solid; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.nsws-fold[aria-expanded=true]::after { margin-top: 5px; transform: rotate(225deg); }`;
+            document.head.appendChild(style);
+        }
         const h3 = document.createElement("h3");
-        h3.textContent = "Controller";
+        h3.className = "nsws-fold";
+        h3.textContent = title;
+        h3.tabIndex = 0;
+        h3.setAttribute("role", "button");
+        h3.setAttribute("aria-expanded", "false");
+        let rows = null;
+        const toggle = () => {
+            // A wheel input being picked would still be saved with its row gone.
+            if (rows && wheel()?.capturing()) return;
+            click?.();
+            if (rows) {
+                recording?.cancel();
+                for (const r of rows) r.remove();
+                rows = null;
+            } else {
+                const made = document.createDocumentFragment();
+                build(made);
+                rows = [...made.childNodes];
+                h3.after(made);
+            }
+            h3.setAttribute("aria-expanded", String(!!rows));
+        };
+        h3.addEventListener("click", toggle);
+        h3.addEventListener("keydown", e => {
+            if (e.code !== "Enter" && e.code !== "NumpadEnter" && e.code !== "Space") return;
+            e.preventDefault();
+            e.repeat || toggle();
+        });
         container.appendChild(h3);
+    }
+    function buildSettings(container, click) {
+        fold(container, "Controller", click, list => controllerSettings(list, click));
+        wheel() && fold(container, "Steering wheel", click, list => {
+            wheel().settings(list, click);
+            // Its own heading (Better Editor has the same file).
+            list.querySelector("h3")?.remove();
+        });
+    }
+    function controllerSettings(container, click) {
         const rows = [];
         for (const [id, label, , kind] of ACTIONS) {
             const row = document.createElement("div");
@@ -365,7 +416,6 @@
         row.appendChild(wrap);
         container.appendChild(row);
         stickSettings(container, click);
-        wheel()?.settings(container, click);
     }
 
     function stickSettings(container, click) {
