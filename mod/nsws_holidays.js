@@ -153,7 +153,10 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     function placeHat() {
         const logo = menu?.querySelector(".logo");
-        if (!logo || !hat || !logo.offsetWidth) return;
+        if (!hat) return;
+        // a window over the menu took the logo away: the hat goes with it
+        hat.style.visibility = logo?.offsetWidth ? "" : "hidden";
+        if (!logo?.offsetWidth) return;
         // on the bend of the S, tilted with it
         const w = logo.offsetWidth * 0.115;
         hat.style.width = w + "px";
@@ -176,12 +179,19 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
             window.__nswsUIClick?.();
             open();
         });
-        const logo = menu.querySelector(".logo");
         menu.append(lights, hat);
         menu.appendChild(card);
-        logo && new ResizeObserver(placeHat).observe(logo);
+        // The game takes the logo out of the menu and puts it back.
+        const sized = new ResizeObserver(placeHat);
+        const watchLogo = () => {
+            sized.disconnect();
+            const logo = menu.querySelector(".logo");
+            logo && sized.observe(logo);
+            placeHat();
+        };
+        new MutationObserver(watchLogo).observe(menu, { childList: true });
+        watchLogo();
         new ResizeObserver(drawLights).observe(menu);
-        placeHat();
     }
 
     addEventListener("resize", () => setTimeout(placeHat, 250));

@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.22",
+        "changes": [
+            "The logo's Santa hat no longer floats alone when the logo is hidden"
+        ]
+    },
+    {
         "version": "v15.21",
         "changes": [
             "Happy holidays! Snow falls on every track and piles up the longer you drive. Your tyres melt tracks into it and throw up powder. It never changes how the car drives",
