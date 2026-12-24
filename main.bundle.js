@@ -10402,7 +10402,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                         ));
                         l.set(this, ne, e.id, "f"),
                         l.set(this, ie, e.carState, "f"),
-                        self.TM?.water?.track(this, h)
+                        self.TM?.water?.track(this, h),
+                        self.TM && self.NswsSnow?.pond?.(h)
                     } else
                         l.set(this, ie, {
                             frames: 0,
@@ -62160,9 +62161,11 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         const lit = m => {
                             const r = this.__tmRenderer;
                             m && m.isMeshStandardMaterial && r && m.__nswsLit !== r && (m.__nswsLit = r,
+                            m.transparent && self.NswsSnow?.water?.(m),
                             r.addMaterial(m))
                         };
                         self.TM.water && (self.TM.water.onLit = lit);
+                        water && "water" == self.TM.renderArrays.seeThrough && self.NswsSnow?.water?.(water),
                         lit(water);
                         if (water)
                             for (const [s, c, k] of g)
@@ -65666,7 +65669,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 // Replay cars have no sim of their own, so BE's effects banner (tm_hud.js) never got them: register the watched one.
                 const tmCar = C.get(this, uf, "f")[C.get(this, df, "f")]?.car;
                 tmCar && !tmCar.__nswsTMTracked && self.TM?.water && (tmCar.__nswsTMTracked = !0,
-                self.TM.water.track(tmCar, C.get(this, tf, "f")));
+                self.TM.water.track(tmCar, C.get(this, tf, "f")),
+                self.NswsSnow?.pond?.(C.get(this, tf, "f")));
                 window.__getPlayerState = () => C.get(this, uf, "f")[C.get(this, df, "f")]?.car ?? null,
                 C.set(this, pf, C.get(this, vf, "f").isPaused, "f");
                 let t = 1 / 0;

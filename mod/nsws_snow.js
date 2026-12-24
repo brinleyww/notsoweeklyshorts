@@ -5,43 +5,57 @@
 //   down into the snow (heights = noise minus the melt map), so tyre tracks have walls and a floor.
 // - The melt map is one square texture that wraps round and moves with the camera (texel = world / size), so only the
 //   strip that comes into view is ever redrawn. The marks themselves are kept in a ring buffer.
-// - The open-sky map is the track's height seen from straight above, drawn once per track.
+// - The open-sky map is the track's height seen from straight above, drawn once per track, with where its water is.
+// - Water gets no snow under it. It freezes over instead, in its own shader (water), and a car going in breaks the ice:
+//   those marks are in the melt map too, at the water's level, and freeze shut again the way tracks fill back up.
 (function () {
     "use strict";
     const FULL_AFTER = 80; // seconds on a track until the snow is at its deepest
     const START_AT = 0.3; // how much of it is there at first
     const REFILL = 45; // seconds for a melted mark to fill two thirds back up
-    const DEPTH = 0.17; // metres
-    const RANGE = { high: 85, low: 55 }; // how far out the 3D layer goes
+    const DEPTH = 0.27; // metres
+    // How much detail the snow has. range: how far out the 3D layer goes. steps and sun: looks into the snow per pixel, for
+    // its shape and for its shadows. melt and texels: the melt map's size in metres and pixels.
+    const LEVELS = {
+        low: { range: 18, steps: 3, sun: 0, melt: 72, texels: 1024, top: 1024, flakes: 1300, powder: false, fine: 0 },
+        medium: { range: 50, steps: 5, sun: 2, melt: 96, texels: 1536, top: 1536, flakes: 2800, powder: true, fine: 1 },
+        high: { range: 85, steps: 8, sun: 3, melt: 112, texels: 2048, top: 2048, flakes: 4600, powder: true, fine: 1 },
+    };
     const MARKS = 16384;
     const STRIDE = 16; // ax, az, bx, bz, y, half width, strength, time, and 8 unused: a mark travels as an instance matrix
     const FRESH = 512; // most marks drawn in one frame
     const STEP = 8; // the melt map moves in steps this big
 
-    let mode = "3d"; // "3d", "flat", "off"
+    let mode = "3d"; // "3d", "off"
     let flakesOn = true;
-    let low = false;
+    let detail = "auto"; // or a level
+    let level = LEVELS.high;
     let T = null; // three.js
     let manager = null;
     let gl = null;
     let clock = 0;
     let amount = START_AT;
+    const THICKEST = 3, THICK_AFTER = 300; // metres of ice, after this many seconds: quick at first, then slower
+    let iceAge = 0;
 
     const U = {
         snOn: { value: 0 },
         snAmount: { value: 0 },
         snDepth: { value: 0 },
-        snRange: { value: RANGE.high },
+        snRange: { value: LEVELS.high.range },
         snMelt: { value: null },
         snMeltBox: { value: null }, // centre x, centre z, size, usable half size
         snTop: { value: null },
         snTopBox: { value: null }, // min x, min z, 1 / width, 1 / depth
         snTopBias: { value: 0.6 },
         snNoise: { value: null },
+        snFine: { value: 1 }, // small shapes in the ice up close
+        snIce: { value: 0 }, // how far the water has frozen over
+        snThick: { value: 0 }, // and how deep, in metres
     };
 
     const COMMON = `
-uniform float snOn, snAmount, snDepth, snRange, snTopBias;
+uniform float snOn, snAmount, snDepth, snRange, snTopBias, snIce, snThick, snFine;
 uniform sampler2D snMelt, snTop, snNoise;
 uniform vec4 snMeltBox, snTopBox;
 varying vec3 snW;
@@ -50,35 +64,70 @@ varying vec3 snW;
 float snOpen(vec3 w, float bias, vec2 wander) {
   vec2 uv = (w.xz + wander - snTopBox.xy) * snTopBox.zw;
   if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 1.0;
+  // every fourth texel, for an edge a few metres wide
   ivec2 size = textureSize(snTop, 0);
-  vec2 at = uv * vec2(size), f = fract(at) - 0.5;
-  ivec2 c = ivec2(at);
+  vec2 at = uv * vec2(size) * 0.25, f = fract(at) - 0.5;
+  ivec2 c = ivec2(at) * 4;
   vec3 wx = vec3(0.5 * (0.5 - f.x) * (0.5 - f.x), 0.75 - f.x * f.x, 0.5 * (0.5 + f.x) * (0.5 + f.x));
   vec3 wy = vec3(0.5 * (0.5 - f.y) * (0.5 - f.y), 0.75 - f.y * f.y, 0.5 * (0.5 + f.y) * (0.5 + f.y));
   float sum = 0.0;
   for (int j = -1; j <= 1; j++) {
-    vec3 h = vec3(texelFetch(snTop, clamp(c + ivec2(-1, j), ivec2(0), size - 1), 0).r, texelFetch(snTop, clamp(c + ivec2(0, j), ivec2(0), size - 1), 0).r,
-      texelFetch(snTop, clamp(c + ivec2(1, j), ivec2(0), size - 1), 0).r) - w.y;
+    vec3 h = vec3(texelFetch(snTop, clamp(c + ivec2(-4, 4 * j), ivec2(0), size - 1), 0).r, texelFetch(snTop, clamp(c + ivec2(0, 4 * j), ivec2(0), size - 1), 0).r,
+      texelFetch(snTop, clamp(c + ivec2(4, 4 * j), ivec2(0), size - 1), 0).r) - w.y;
     // a roof far overhead lets some drift in
     sum += wy[j + 1] * dot(wx, max(1.0 - step(bias, h), smoothstep(18.0, 70.0, h)));
   }
   return sum;
 }
+// How far a point on the side of the water is below its surface.
+float snUnder(vec3 w, vec2 inward) {
+  vec2 uv = (w.xz + inward - snTopBox.xy) * snTopBox.zw;
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return 0.6;
+  float d = textureLod(snTop, uv, 0.0).g - w.y;
+  return d > -0.5 && d < 200.0 ? max(d, 0.0) : 0.6;
+}
+// Inside a pool or a river: the map's green and blue are the water's surface and bottom there.
+bool snWet(vec3 w) {
+  vec2 uv = (w.xz - snTopBox.xy) * snTopBox.zw;
+  if (uv.x <= 0.0 || uv.y <= 0.0 || uv.x >= 1.0 || uv.y >= 1.0) return false;
+  vec2 h = textureLod(snTop, uv, 0.0).gb;
+  return w.y < h.x + 0.03 && w.y > h.y - 0.6 && h.x > h.y;
+}
+// Sunlit snow is far brighter than the screen can show: the top end is bent over instead of cut off, so drifts and
+// tracks still show in full sun, and some of the sky's blue goes.
+vec3 snExpose(vec3 c, float k) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float to = 0.97 * (1.0 - exp(-2.1 * l));
+  vec3 e = mix(c, l * mix(vec3(0.88, 1.0, 1.16), vec3(0.985, 1.0, 1.03), smoothstep(0.2, 0.75, l)), 0.7) * (to / max(l, 0.0001));
+  return mix(c, e, k);
+}
 float snMelted(vec3 w) {
   vec2 off = abs(w.xz - snMeltBox.xy);
   float edge = snMeltBox.w - max(off.x, off.y);
   if (edge <= 0.0) return 0.0;
-  vec4 m = textureLod(snMelt, w.xz / snMeltBox.z, 0.0);
-  return abs(m.r - w.y) < 1.7 ? m.a * min(1.0, edge * 0.25) : 0.0;
+  vec2 uv = w.xz / snMeltBox.z;
+  vec4 m = textureLod(snMelt, uv, 0.0);
+  if (m.a <= 0.0 || abs(m.r - w.y) >= 1.7) return 0.0;
+  if (m.a < 0.98) {
+    // the side of a track: a smooth curve through the texels, whose squares show in a slope this steep
+    vec2 size = vec2(textureSize(snMelt, 0)), q = fract(uv * size), c = (q * (q - 1.0) + 0.5) / size;
+    m.a = 0.25 * (textureLod(snMelt, uv - c, 0.0).a + textureLod(snMelt, uv + c, 0.0).a
+      + textureLod(snMelt, uv + vec2(c.x, -c.y), 0.0).a + textureLod(snMelt, uv + vec2(-c.x, c.y), 0.0).a);
+  }
+  return m.a * min(1.0, edge * 0.25);
 }
 // r the drifts, g the grain, ba the slope of the two
 vec4 snRough(vec2 xz, float lod) { return textureLod(snNoise, xz * 0.03125, lod); }
 // The same picture turned and seen at another size, so the drifts don't repeat across a track.
 float snWide(vec2 xz) { return textureLod(snNoise, vec2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8) * 0.0083, 0.0).r; }
+// The thin fall between the drifts: it gives out grain by grain towards a shelter.
+float snDust(vec2 r, float open) { return smoothstep(0.95, 0.1, r.y - 0.35 * snAmount) * smoothstep(0.7 * r.y - 0.3, 0.7 * r.y + 0.15, open) * smoothstep(0.0, 0.1, open); }
+// What a wheel leaves: a thin packed layer, worn through where the grain is low.
+float snPacked(vec2 r, float m) { return 1.0 - smoothstep(0.2, 0.75, m) * mix(0.8, 0.3, smoothstep(0.36, 0.64, 0.6 * r.y + 0.4 * r.x)); }
 // How far the drifts have closed over a point: flat faces first, slopes later.
-float snDrift(vec2 r, float wide, float up) {
-  float x = snAmount * 1.3 - 0.12 - 0.55 * (1.0 - up) - (0.46 * r.r + 0.18 * mix(0.5, r.g, up * up) + 0.36 * wide);
-  return smoothstep(-0.07, 0.1, x);
+float snDrift(vec2 r, float wide, float up, float open) {
+  float x = snAmount * 1.3 - 0.12 - 0.55 * (1.0 - up) - (0.46 * r.r + 0.18 * mix(0.5, r.g, up * up) + 0.36 * wide), n = 0.2 + 0.4 * r.x + 0.15 * r.y;
+  return smoothstep(-0.12, 0.2, x) * smoothstep(n - 0.25, n + 0.25, open) * smoothstep(0.0, 0.2, open);
 }
 void main() {`;
 
@@ -101,30 +150,32 @@ void main() {`;
   mvPosition = viewMatrix * mvPosition;
   gl_Position = projectionMatrix * mvPosition;`;
 
-    const SNOW = "vec3(0.79, 0.785, 0.81)";
+    const SNOW = "vec3(0.77, 0.79, 0.82)";
     // How white it gets. The rest is the surface underneath, greens with most of their colour out: a line on the road still
     // shows, and grass doesn't turn the snow mint green.
-    const WHITE = "0.72";
+    const WHITE = "0.86";
     const DUST = "0.62"; // the first thin fall, next to the drifts
     const UNDER = "mix(diffuseColor.rgb, vec3(dot(diffuseColor.rgb, vec3(0.3, 0.55, 0.15))), 0.75 * snC * smoothstep(0.0, 0.12, diffuseColor.g - diffuseColor.r))";
     const FRAG_BASE = `#include <color_fragment>
   vec3 snTilt = vec3(0.0);
+  float snK = 0.0;
   if (snOn > 0.0) {
     vec3 snDx = dFdx(snW), snDy = dFdy(snW), snN = normalize(cross(snDx, snDy));
     if (dot(snN, snW - cameraPosition) > 0.0) snN = -snN;
     float snUp = smoothstep(0.4, 0.75, snN.y);
-    if (snUp > 0.0) {
+    if (snUp > 0.0 && !snWet(snW)) {
       vec4 snR = textureGrad(snNoise, snW.xz * 0.03125, snDx.xz * 0.03125, snDy.xz * 0.03125);
       vec2 snG = (snR.ba - 0.5) * 2.0;
       float snM = snMelted(snW), snO = snOpen(snW, snTopBias, snG * 0.5);
-      float snD = snDrift(snR.rg, snWide(snW.xz), snUp);
+      float snD = snDrift(snR.rg, snWide(snW.xz), snUp, snO);
       // a dusting everywhere, thicker where the grain is high, and the drifts over it
-      float snC = snO * snUp * max(snD, ${DUST} * smoothstep(0.95, 0.1, snR.g - 0.35 * snAmount));
+      float snC = snUp * max(snD, ${DUST} * snDust(snR.rg, snO));
       // wet where it has just melted
       diffuseColor.rgb *= 1.0 - 0.3 * snC * snM;
-      snC *= 1.0 - smoothstep(0.2, 0.75, snM);
-      diffuseColor.rgb = mix(${UNDER}, ${SNOW} * (0.94 + 0.06 * snR.g), snC * ${WHITE});
-      snTilt = vec3(-snG.x, 0.0, -snG.y) * (0.45 * snC * (0.3 + 0.7 * snD));
+      snC *= snPacked(snR.rg, snM);
+      diffuseColor.rgb = mix(${UNDER}, ${SNOW} * mix(vec3(0.74, 0.8, 0.9), vec3(1.0), smoothstep(0.25, 0.65, snR.r)), snC * ${WHITE});
+      snTilt = vec3(-snG.x, 0.0, -snG.y) * (0.32 * snC * (0.3 + 0.7 * snD));
+      snK = snC;
     }
   }`;
     const FRAG_BASE_NORMAL = `#include <normal_fragment_maps>
@@ -133,12 +184,12 @@ void main() {`;
     // How deep the snow is over a point, 0 to 1. p.y is the surface under it.
     const LAYER_FUNCS = `
 float snHigh(vec3 p, float lod, float open, float wide, float up) {
-  vec2 r = snRough(p.xz, lod).rg;
+  vec2 r = snRough(p.xz, max(lod, 1.0)).rg;
   float m = snMelted(p);
-  float lie = snDrift(r, wide, up) * open;
+  float lie = snDrift(r, wide, up, open);
   // pushed up a little beside a track
   float rim = smoothstep(0.02, 0.2, m) * (1.0 - smoothstep(0.2, 0.5, m));
-  return lie * ((0.42 + 0.4 * r.r + 0.14 * r.g) * (1.0 - smoothstep(0.12, 0.85, m)) + (0.14 + 0.14 * r.g) * rim);
+  return lie * ((0.44 + 0.46 * r.r + 0.06 * r.g) * (1.0 - 0.9 * smoothstep(0.12, 0.85, m)) + (0.2 + 0.16 * r.g) * rim);
 }
 void main() {`;
     const FRAG_LAYER = `#include <color_fragment>
@@ -151,10 +202,10 @@ void main() {`;
   vec3 snP = snW - vec3(0.0, snDepth, 0.0);
   float snO = snOpen(snP, snTopBias, (snRough(snP.xz, 0.0).ba - 0.5));
   float snW2 = snWide(snP.xz), snUp = smoothstep(0.4, 0.75, snN.y);
-  if (snO <= 0.0) discard;
+  if (snO <= 0.0 || snWet(snP)) discard;
   float snLod = clamp(log2(snFar * 0.03), 0.0, 7.0);
   // from further away the depth is under a pixel
-  float snSteps = snFar < 22.0 ? float(SN_STEPS) : snFar < 45.0 ? 5.0 : 2.0;
+  float snSteps = snFar < 14.0 ? float(SN_STEPS) : snFar < 30.0 ? min(5.0, float(SN_STEPS)) : 2.0;
   // height over the surface falls evenly along the ray
   float snFall = -dot(snV, snN) / snN.y;
   float snLen = min(snDepth / max(snFall, 0.001), 2.5);
@@ -173,22 +224,199 @@ void main() {`;
     snQ += snFlat;
   }
   if (snHit && snH < 0.999) {
-    float snBack = (snA - snH) / max(0.0001, snA - snH + snWas);
-    snQ -= snFlat * snBack;
-    snA = snHigh(snQ, snLod, snO, snW2, snUp);
+    // closer in on where the ray goes into the snow
+    float snLo = 0.0, snHi = 1.0, snOverHi = snA - snH, snOverLo = snWas, snTop1 = snH;
+    vec3 snEnd = snQ;
+    for (int i = 0; i < (snFar < 14.0 ? 3 : 1); i++) {
+      float snBack = mix(snLo, snHi, snOverHi / max(0.0001, snOverHi + snOverLo));
+      snQ = snEnd - snFlat * snBack;
+      snH = snTop1 + snDrop * snBack;
+      snA = snHigh(snQ, snLod, snO, snW2, snUp);
+      if (snA >= snH) { snLo = snBack; snOverHi = snA - snH; } else { snHi = snBack; snOverLo = snH - snA; }
+    }
   }
-  if (!snHit || snA < 0.05) discard;
+  if (!snHit || snA < 0.015) discard;
   float snE = 0.05 + snFar * 0.002;
   vec2 snG = vec2(snHigh(snQ + vec3(snE, 0.0, 0.0), snLod, snO, snW2, snUp) - snA, snHigh(snQ + vec3(0.0, 0.0, snE), snLod, snO, snW2, snUp) - snA) * (snDepth / snE);
   float snFade = 1.0 - smoothstep(0.6, 1.0, snFar / snRange);
   vec3 snUpN = normalize(vec3(snN.x / snN.y - snG.x * snFade, 1.0, snN.z / snN.y - snG.y * snFade));
+  // the snow's own shadow: how far it stands over the way to the sun
+  float snSun = 1.0;
+  #if NUM_DIR_LIGHTS > 0 && SN_SUN > 0
+    float snCut = snMelted(snQ);
+    if (snFar < 26.0 && (snCut > 0.0 || snMelted(snQ + vec3(0.3, 0.0, 0.3)) + snMelted(snQ - vec3(0.3, 0.0, 0.3)) > 0.0)) {
+      vec3 snL = (vec4(directionalLights[0].direction, 0.0) * viewMatrix).xyz;
+      if (snL.y > 0.05) {
+        vec2 snT = snL.xz / max(length(snL.xz), 0.001);
+        float snRise = snL.y / max(length(snL.xz), 0.12) / snDepth, snOver = 0.0;
+        for (int i = 1; i <= SN_SUN; i++) {
+          float d = 0.3 * float(i) / float(SN_SUN);
+          snOver = max(snOver, snHigh(snQ + vec3(snT.x * d, 0.0, snT.y * d), snLod, snO, snW2, snUp) - snA - snRise * d);
+        }
+        snSun = 1.0 - 0.75 * smoothstep(0.03, 0.4, snOver) * (1.0 - smoothstep(16.0, 26.0, snFar));
+      }
+    }
+  #endif
   // blue in the hollows, a glint here and there
-  vec2 snS = snRough(snQ.xz * 6.3, 0.0).rg;
-  float snGlint = step(0.84, snS.g) * step(0.6, fract(snS.r * 37.0 + dot(snV, vec3(9.0, 13.0, 7.0)))) * (1.0 - smoothstep(5.0, 18.0, snFar));
-  float snC = 1.0;
-  diffuseColor.rgb = mix(${UNDER}, mix(vec3(0.45, 0.53, 0.68), ${SNOW}, smoothstep(0.05, 0.5, snA)) * (0.94 + 0.06 * snRough(snQ.xz, snLod).g), ${WHITE}) + 0.35 * snGlint;`;
+  vec2 snS = snQ.xz * 22.0, snAt = fract(snS) - 0.5;
+  float snId = fract(sin(dot(floor(snS), vec2(12.99, 78.23))) * 43758.5);
+  float snGlint = step(0.985, snId) * smoothstep(0.3, 0.1, length(snAt)) * step(0.55, fract(snId * 911.0 + dot(snV, vec3(9.0, 13.0, 7.0)))) * (1.0 - smoothstep(4.0, 11.0, snFar));
+  // where it runs out it takes the look of the cover it ends on
+  vec2 snR = snRough(snQ.xz, snLod).rg;
+  float snM = snMelted(snQ), snEnd2 = smoothstep(0.02, 0.4, snA);
+  float snC = mix(snUp * max(snDrift(snR, snW2, snUp, snO), ${DUST} * snDust(snR, snO)) * snPacked(snR, snM), 1.0, max(snEnd2, smoothstep(0.02, 0.2, snM) * (1.0 - smoothstep(0.3, 0.7, snM))));
+  float snK = snC;
+  snUpN = normalize(mix(snN, snUpN, 0.25 + 0.75 * snEnd2));
+  diffuseColor.rgb = mix(${UNDER}, mix(${SNOW}, mix(vec3(0.36, 0.43, 0.55), ${SNOW}, smoothstep(0.05, 0.6, snA)), smoothstep(0.02, 0.2, snM)) * mix(vec3(0.74, 0.8, 0.9), vec3(1.0), smoothstep(0.25, 0.65, snRough(snQ.xz, snLod).r)), snC * ${WHITE}) + 0.35 * snGlint;`;
     const FRAG_LAYER_NORMAL = `#include <normal_fragment_maps>
   normal = normalize((viewMatrix * vec4(snUpN, 0.0)).xyz);`;
+
+    const EXPOSE = "outgoingLight = snExpose(outgoingLight, snK);\n#include <opaque_fragment>";
+
+    // ---------- ice ----------
+
+    // Cracked plates: x how far to the nearest crack in metres, y the plate's own random number.
+    const ICE_FUNCS = `
+vec2 snCell(vec2 p) {
+  ivec2 c = ivec2(floor(p)); vec2 f = fract(p), near = vec2(9.0), next = vec2(9.0); float d1 = 99.0, d2 = 99.0, id = 0.0;
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
+    ivec2 k = c + ivec2(i, j);
+    uint h = uint(k.x) * 374761393u + uint(k.y) * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; h ^= h >> 16;
+    vec2 o = vec2(i, j) + vec2(h & 1023u, (h >> 10) & 1023u) / 1023.0 - f;
+    float d = dot(o, o);
+    if (d < d1) { d2 = d1; next = near; d1 = d; near = o; id = float(h >> 20) / 4095.0; } else if (d < d2) { d2 = d; next = o; }
+  }
+  return vec2((d2 - d1) / (2.0 * max(length(next - near), 0.001)), id);
+}
+void main() {`;
+    const FRAG_ICE = `#include <normal_fragment_maps>
+  float snK = 0.0;
+  if (snOn > 0.0 && snIce > 0.0) {
+    vec3 snDx = dFdx(snW), snDy = dFdy(snW), snN = normalize(cross(snDx, snDy));
+    if (dot(snN, snW - cameraPosition) > 0.0) snN = -snN;
+    float snUp = smoothstep(0.75, 0.95, abs(snN.y));
+    if (snUp > 0.0) {
+      vec4 snR = textureGrad(snNoise, snW.xz * 0.03125, snDx.xz * 0.03125, snDy.xz * 0.03125);
+      vec2 snG = (snR.ba - 0.5) * 2.0;
+      float snV = snWide(snW.xz), snFar = length(snW - cameraPosition), snPx = max(length(snDx.xz), length(snDy.xz));
+      // it closes over in patches that grow into each other
+      float snGrow = snIce * 1.62 - 0.24 - (0.5 * snR.r + 0.5 * snV);
+      // close up the drifts are too coarse: finer grain and small plates give every edge its shape
+      float snNear = snFine * (1.0 - smoothstep(0.02, 0.12, snPx));
+      vec4 snR2 = textureGrad(snNoise, snW.zx * 0.19, snDx.zx * 0.19, snDy.zx * 0.19);
+      float snBits = (snR2.g - 0.5) * 0.8 + (snR2.r - 0.5) * 0.4;
+      vec2 snBit = snNear > 0.0 ? snCell(snW.xz * 2.3 + (snR2.ba - 0.5) * 0.5) : vec2(0.2, 0.5);
+      snGrow += ((snBit.y - 0.5) * 0.09 + snBits * 0.05) * snNear;
+      float snSoft = clamp(fwidth(snGrow), 0.002, 0.05);
+      // the thinnest ice is clear, with a bright rim where it ends
+      float snThin = smoothstep(-0.07 - snSoft, -0.07 + snSoft, snGrow) * snUp, snF = smoothstep(-snSoft, snSoft, snGrow) * snUp;
+      float snRim = snThin * (1.0 - smoothstep(0.004, 0.012 + snSoft, abs(snGrow + 0.066))) * snNear;
+      float snB = snMelted(snW);
+      vec2 snBent = snW.xz + snG * 0.35;
+      vec2 snBig = snCell(snBent * 0.21);
+      float snLine = (1.0 - smoothstep(0.012, 0.035 + snPx, snBig.x * 4.8)) * (0.35 + 0.65 * smoothstep(0.35, 0.6, snR.r)) * min(1.0, 0.06 / (0.03 + snPx));
+      float snTone = 0.0; vec2 snLean = vec2(0.0);
+      if (snB > 0.02) {
+        // broken: shards, fewer and further apart the harder it was hit
+        vec2 snS = snCell(snBent * 1.15);
+        float snEdge = snS.x / 1.15, snHole = smoothstep(0.02, 0.12, snB);
+        float snGap = 0.015 + 0.16 * snB * snB;
+        float snIn = smoothstep(snGap, snGap + 0.03 + snPx, snEdge) * (1.0 - step(0.16 + 0.55 * snS.y, snB) * step(snS.y, 0.86));
+        snLine = max(snLine, snHole * (1.0 - smoothstep(snGap + 0.02, snGap + 0.05 + snPx, snEdge)));
+        float snKeep = mix(1.0, snIn, smoothstep(0.08, 0.2, snB));
+        snF *= snKeep;
+        snThin *= snKeep;
+        snRim *= snKeep;
+        snTone = (snS.y - 0.5) * 0.22 * snHole;
+        snLean = (vec2(snS.y, fract(snS.y * 17.0)) - 0.5) * 0.3 * snB;
+      }
+      float snHoar = 0.3 * snR.g + 0.7 * snV + snBits * 0.22 * snNear;
+      float snFrost = smoothstep(0.46, 0.62, snHoar) * (0.35 + 0.4 * smoothstep(0.35, 0.65, snR2.g)) + 0.35 * (1.0 - smoothstep(0.02, 0.16, snGrow));
+      float snCover = snOpen(snW, snTopBias, snG * 0.5) * smoothstep(0.56, 0.62 + snSoft, 0.6 * snR.r + 0.4 * snV + snBits * 0.1 * snNear) * smoothstep(0.5, 1.0, snIce) * (1.0 - smoothstep(0.02, 0.1, snB));
+      vec3 snCol = mix(vec3(0.27, 0.46, 0.57), vec3(0.6, 0.71, 0.78), snFrost) + snTone;
+      float snDeep = min(snThick / 3.0, 1.0);
+      vec3 snRay = normalize(snW - cameraPosition);
+      vec2 snSlide = snRay.xz / max(-snRay.y, 0.3);
+      snCol = mix(snCol, snCol * vec3(0.8, 0.93, 1.0) + vec3(0.0, 0.01, 0.02), snDeep);
+      if (snDeep > 0.1 && snFine > 0.0 && snFar < 90.0) {
+        float snLow = snCell((snBent + snSlide * snThick * 0.3) * 0.21).x;
+        snCol = mix(snCol, vec3(0.62, 0.74, 0.82), (1.0 - smoothstep(0.02, 0.1 + snPx, snLow * 4.8)) * 0.35 * snDeep * (1.0 - smoothstep(50.0, 90.0, snFar)));
+      }
+      snCol = mix(snCol, vec3(0.74, 0.8, 0.85), snLine * 0.8);
+      snCol = mix(snCol, ${SNOW}, snCover * 0.8);
+      float snClear = snThin * (1.0 - snF);
+      diffuseColor = mix(diffuseColor, vec4(0.3, 0.52, 0.66, 0.72), snClear * 0.6);
+      diffuseColor = mix(diffuseColor, vec4(0.72, 0.82, 0.88, 0.95), snRim * 0.7);
+      diffuseColor.rgb = mix(diffuseColor.rgb, snCol, snF);
+      diffuseColor.a = mix(diffuseColor.a, mix(0.8, 0.97, snDeep) + 0.02 * max(snFrost, snCover), snF);
+      if (snB > 0.1 && snF < 1.0 && snRay.y < 0.0) {
+        // through the hole, the broken side of the ice around it
+        float snCut = min(snThick * 0.4, 1.0), snWall = 0.0, snAtD = 1.0;
+        for (int i = 4; i > 0; i--) {
+          float d = float(i) * 0.25;
+          if (snMelted(snW + vec3(snSlide.x, 0.0, snSlide.y) * snCut * d) < 0.2) { snWall = 1.0; snAtD = d; }
+        }
+        diffuseColor = mix(diffuseColor, vec4(mix(vec3(0.66, 0.8, 0.88), vec3(0.2, 0.45, 0.62), snAtD), 0.95), snWall * (1.0 - snF) * 0.85);
+      }
+      roughnessFactor = mix(roughnessFactor, 0.16 + 0.4 * snFrost + 0.4 * snCover, max(snF, snClear * 0.5));
+      metalnessFactor *= 1.0 - snF;
+      vec2 snT = -snG * (0.05 + 0.25 * snCover) - (snR2.ba - 0.5) * (0.06 + 0.3 * snCover) * snNear + snLean;
+      normal = normalize(mix(normal, (viewMatrix * vec4(normalize(snN + vec3(snT.x, 0.0, snT.y)), 0.0)).xyz, max(snF, snClear * 0.8)));
+      snK = snF;
+    }
+    else {
+      // An open side of the water (the walls between joined blocks aren't drawn): frozen from the waterline down, in
+      // streaks where it ran.
+      // one of the two axes: the wall's own direction is never quite the same in two pixels
+      vec2 snAlong = abs(snN.x) > abs(snN.z) ? vec2(0.0, 1.0) : vec2(1.0, 0.0);
+      vec2 snS = vec2(dot(snW.xz, snAlong), snW.y), snSx = vec2(dot(snDx.xz, snAlong), snDx.y), snSy = vec2(dot(snDy.xz, snAlong), snDy.y);
+      float snPx = max(length(snSx), length(snSy));
+      vec4 snR = textureGrad(snNoise, snS * vec2(0.11, 0.018), snSx * vec2(0.11, 0.018), snSy * vec2(0.11, 0.018));
+      vec4 snR2 = textureGrad(snNoise, snS * vec2(0.3, 0.07), snSx * vec2(0.3, 0.07), snSy * vec2(0.3, 0.07));
+      float snDown;
+      #if SN_WATER == 2
+        snDown = vBeTop < 1e8 ? max(vBeTop - snW.y, 0.0) : snUnder(snW, snN.xz * -1.5);
+      #else
+        snDown = snUnder(snW, snN.xz * -1.5);
+      #endif
+      vec3 snAt = snW + vec3(0.0, snDown, 0.0);
+      // down to how thick the ice is, further where the water runs
+      float snGrow = min(snIce * 2.0 - 0.3 - 0.75 * snR.r, (snThick * (0.45 + 1.1 * snR.r) + (snR2.g - 0.5) * 0.5 - snDown) * 0.6);
+      float snSoft = clamp(snPx * 0.4, 0.004, 0.06), snF = smoothstep(-snSoft, snSoft, snGrow);
+      snF *= 1.0 - smoothstep(0.3, 0.45, snMelted(snAt) + (snR2.g - 0.5) * 0.2);
+      vec2 snBig = snCell(snS * vec2(0.3, 0.2) + (snR2.ba - 0.5) * 0.2);
+      float snLine = (1.0 - smoothstep(0.012, 0.03 + snPx, snBig.x * 4.0)) * min(1.0, 0.06 / (0.03 + snPx));
+      float snFrost = clamp(smoothstep(0.42, 0.66, 0.6 * snR.g + 0.4 * snR2.r) * 0.65 + 0.8 * exp(-snDown * 5.0) + 0.3 * (1.0 - smoothstep(0.02, 0.2, snGrow)), 0.0, 1.0);
+      vec3 snCol = mix(mix(vec3(0.24, 0.44, 0.56), vec3(0.64, 0.75, 0.82), snFrost), vec3(0.76, 0.83, 0.88), snLine * 0.6);
+      diffuseColor = mix(diffuseColor, vec4(snCol, 0.86 + 0.12 * snFrost), snF);
+      roughnessFactor = mix(roughnessFactor, 0.2 + 0.4 * snFrost, snF);
+      metalnessFactor *= 1.0 - snF;
+      vec3 snT = vec3(snAlong.x, 0.0, snAlong.y) * ((snR.b - 0.5) * 0.9 + (snR2.b - 0.5) * 0.5);
+      normal = normalize(mix(normal, (viewMatrix * vec4(normalize(snN + snT), 0.0)).xyz, snF));
+      snK = snF;
+    }
+  }`;
+
+    // The Better Editor's water materials (tm_water.js): the rippling one, the plain ones of low water quality, and the
+    // one that only says where water is.
+    const waters = new Set();
+    function water(material) {
+        if (waters.has(material)) return;
+        waters.add(material);
+        if (!material.isMeshStandardMaterial) return;
+        material.defines = { ...material.defines, SN_WATER: material.customProgramCacheKey?.() === "be-water" ? 2 : 1 };
+        const before = material.onBeforeCompile;
+        material.onBeforeCompile = function (shader, renderer) {
+            before && before.call(this, shader, renderer);
+            ready();
+            Object.assign(shader.uniforms, U);
+            shader.vertexShader = shader.vertexShader.replace("void main() {", VERT_DECL).replace("#include <project_vertex>", VERT_BASE);
+            shader.fragmentShader = shader.fragmentShader
+                .replace("void main() {", COMMON.replace("void main() {", ICE_FUNCS))
+                .replace("#include <normal_fragment_maps>", FRAG_ICE)
+                .replace("#include <opaque_fragment>", EXPOSE);
+        }.bind(material);
+    }
 
     // Before the renderer's addMaterial, which wraps onBeforeCompile and uses its text as the program's key: what differs
     // between materials has to be in their defines.
@@ -207,7 +435,8 @@ void main() {`;
             shader.fragmentShader = shader.fragmentShader
                 .replace("void main() {", isLayer ? COMMON.replace("void main() {", LAYER_FUNCS) : COMMON)
                 .replace("#include <color_fragment>", isLayer ? FRAG_LAYER : FRAG_BASE);
-            shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", isLayer ? FRAG_LAYER_NORMAL : FRAG_BASE_NORMAL);
+            shader.fragmentShader = shader.fragmentShader.replace("#include <normal_fragment_maps>", isLayer ? FRAG_LAYER_NORMAL : FRAG_BASE_NORMAL).replace("#include <opaque_fragment>", EXPOSE);
+            if (isLayer) shader.fragmentShader = shader.fragmentShader.replace("#include <lights_fragment_end>", "#include <lights_fragment_end>\n  reflectedLight.directDiffuse *= snSun;");
         }.bind(material);
         return material;
     }
@@ -230,7 +459,7 @@ void main() {`;
             magFilter: T.LinearFilter,
             minFilter: T.LinearMipmapLinearFilter,
             generateMipmaps: true,
-            anisotropy: low ? 2 : 8,
+            anisotropy: level === LEVELS.low ? 2 : 8,
         });
         const paint = new T.ShaderMaterial({
             depthTest: false,
@@ -293,7 +522,7 @@ void main() {
     let melt = null;
 
     function makeMelt() {
-        const size = low ? 96 : 144, res = low ? 1024 : 2048;
+        const size = level.melt, res = level.texels;
         const target = new T.WebGLRenderTarget(res, res, {
             type: T.HalfFloatType,
             format: T.RGBAFormat,
@@ -316,23 +545,26 @@ void main() {
             blendSrcAlpha: T.OneFactor,
             blendDstAlpha: T.OneFactor,
             transparent: true,
+            // The height goes on a little past the mark: next to a texel without one, blending the two would cut the edge in steps.
+            defines: { SKIRT: "0.25" },
             uniforms: { tile: { value: new T.Vector2() }, size: { value: size }, now: { value: 0 } },
             vertexShader: `uniform vec2 tile; uniform float size, now;
 varying vec2 p; varying vec4 e; varying vec3 m;
 void main() {
   vec4 ends = instanceMatrix[0], info = instanceMatrix[1];
   vec2 d = ends.zw - ends.xy; float l = length(d); d = l > 0.0001 ? d / l : vec2(1.0, 0.0);
-  float w = info.y;
+  float w = info.y + SKIRT;
   p = (ends.xy + ends.zw) * 0.5 + d * position.x * (l * 0.5 + w) + vec2(-d.y, d.x) * position.y * w;
-  e = ends; m = vec3(info.x, w, info.z * exp((info.w - now) / ${REFILL.toFixed(1)}));
+  e = ends; m = vec3(info.x, info.y, info.z * exp((info.w - now) / ${REFILL.toFixed(1)}));
   gl_Position = m.z < 0.01 ? vec4(2.0, 2.0, 0.0, 1.0) : vec4((p - tile) / size * 2.0 - 1.0, 0.0, 1.0);
 }`,
             fragmentShader: `varying vec2 p; varying vec4 e; varying vec3 m;
 void main() {
   vec2 a = p - e.xy, b = e.zw - e.xy;
-  float d = length(a - b * clamp(dot(a, b) / max(dot(b, b), 0.0001), 0.0, 1.0)) / m.y;
-  if (d >= 1.0) discard;
-  gl_FragColor = vec4(m.x, 0.0, 0.0, m.z * (1.0 - smoothstep(0.45, 1.0, d)));
+  float d = length(a - b * clamp(dot(a, b) / max(dot(b, b), 0.0001), 0.0, 1.0));
+  if (d >= m.y + SKIRT) discard;
+  d /= m.y;
+  gl_FragColor = vec4(m.x, 0.0, 0.0, m.z * (1.0 - smoothstep(0.35, 1.0, d)));
 }`,
         });
         const refill = new T.ShaderMaterial({
@@ -476,13 +708,73 @@ void main() {
         unsent = Math.min(MARKS, unsent + 1);
     }
 
-    // Every drawn car, every frame, with its latest state. The wheels melt right through, the belly only the top.
+    // The car's body as a box in its own frame (the physics' hull): how its four long edges lie in the world now.
+    const HULL = { y: [0.234, 0.998], x: 0.773, z: [-1.996, 1.69] };
+    const hull = { front: null, back: null, low: 0, high: 0 };
+    function placeHull(p, q) {
+        const end = (z) => {
+            const at = [];
+            for (const x of [-HULL.x, HULL.x])
+                for (const y of HULL.y) {
+                    const tx = 2 * (q.y * z - q.z * y), ty = 2 * (q.z * x - q.x * z), tz = 2 * (q.x * y - q.y * x);
+                    at.push([p.x + x + q.w * tx + q.y * tz - q.z * ty, p.y + y + q.w * ty + q.z * tx - q.x * tz, p.z + z + q.w * tz + q.x * ty - q.y * tx]);
+                }
+            at.sort((a, b) => a[1] - b[1]);
+            // the two lowest corners: the middle of what faces the ground, and half its width there
+            const [a, b] = at;
+            return { x: (a[0] + b[0]) / 2, z: (a[2] + b[2]) / 2, y: a[1], top: at[3][1], half: Math.hypot(a[0] - b[0], a[2] - b[2]) / 2 };
+        };
+        hull.back = end(HULL.z[0]);
+        hull.front = end(HULL.z[1]);
+        hull.low = Math.min(hull.back.y, hull.front.y);
+        hull.high = Math.max(hull.back.top, hull.front.top);
+    }
+    const moved = (was) => (was ? Math.max(Math.hypot(hull.front.x - was[0], hull.front.z - was[1]), Math.hypot(hull.back.x - was[2], hull.back.z - was[3])) : Infinity);
+    const ends = () => [hull.front.x, hull.front.z, hull.back.x, hull.back.z];
+
+    // Marks the part of the body between its ends that is below `level(end)`: how far under, 0 to 1, at the front and back.
+    function press(front, back, y, wider, strength) {
+        if (front <= 0 && back <= 0) return;
+        const { front: f, back: b } = hull, cut = (a, c) => (a > 0 ? 0 : Math.min(0.95, a / (a - c)));
+        const width = Math.max(0.28, Math.min(HULL.x, (f.half + b.half) / 2)) + wider;
+        // the mark is round at its ends, which stay inside the body
+        const inset = Math.min(0.45, width / 3.7), t0 = Math.max(cut(front, back), inset), t1 = 1 - Math.max(cut(back, front), inset);
+        const at = (t) => [f.x + (b.x - f.x) * t, f.z + (b.z - f.z) * t], a = at(Math.min(t0, t1)), c = at(Math.max(t0, t1));
+        mark(a[0], a[1], c[0], c[1], y, width, strength);
+    }
+
+    // The ground under a car: from its wheels, or while none touch, from where the body is hitting it.
+    function groundUnder(last, state, wheels, sum, fall) {
+        if (wheels > 1) {
+            const n = [0, 0, 0];
+            for (const c of state.wheelContact) if (c && c.normal.y >= 0.4) (n[0] += c.normal.x), (n[1] += c.normal.y), (n[2] += c.normal.z);
+            last.ground = { x: sum[0] / wheels, y: sum[1] / wheels, z: sum[2] / wheels, sx: -n[0] / n[1], sz: -n[2] / n[1] };
+            last.hits = 0;
+            return last.ground;
+        }
+        const end = hull.front.y < hull.back.y ? hull.front : hull.back, g = last.ground;
+        const off = g ? end.y - (g.y + (end.x - g.x) * g.sx + (end.z - g.z) * g.sz) : Infinity;
+        last.hits = state.collisionImpulses?.length ? (last.hits ?? 0) + 1 : 0;
+        // a hit well away from the last ground may be a wall: only a body that keeps sliding on it has found new ground
+        if (last.hits && Math.abs(fall) < 6 && (Math.abs(off) < 0.6 || last.hits > 5)) last.ground = { x: end.x, y: end.y, z: end.z, sx: Math.abs(off) < 0.6 ? g.sx : 0, sz: Math.abs(off) < 0.6 ? g.sz : 0 };
+        return last.ground;
+    }
+
+    // Every drawn car, every frame, with its latest state. The wheels press the snow right down, the body as far as it reaches.
     const TELEPORT = 12;
     function car(owner, state, dt) {
         if (!U.snOn.value || !(dt > 0) || !state.hasStarted) return;
         const p = state.position, last = (owner.__snow ??= { at: null, wheels: [null, null, null, null], belly: null, spray: 0 });
         const speed = last.at ? Math.hypot(p.x - last.at[0], p.y - last.at[1], p.z - last.at[2]) / dt : 0;
+        const fall = last.at ? (last.at[1] - p.y) / dt : 0;
         last.at = [p.x, p.y, p.z];
+        placeHull(p, state.quaternion);
+        if (speed * dt > TELEPORT) last.ground = last.belly = null;
+        if (pools && wade(last, p, speed, fall)) {
+            last.wheels.fill(null);
+            last.belly = null;
+            return;
+        }
         const gap = Math.max(0.35, Math.min(3, speed / 30));
         let cx = 0, cy = 0, cz = 0, touching = 0;
         for (let i = 0; i < 4; i++) {
@@ -503,13 +795,74 @@ void main() {
             last.wheels[i] = [x, y, z];
             if (i > 1 && speed > 7) spray(x, y, z, (x - from[0]) / (far || 1), (z - from[2]) / (far || 1), speed);
         }
-        if (touching < 3) return void (last.belly = null);
-        const x = cx / touching, y = cy / touching, z = cz / touching, was = last.belly;
-        const far = was ? Math.hypot(x - was[0], y - was[1], z - was[2]) : 0;
-        if (was && far < gap * 1.5) return;
-        const from = was && far < TELEPORT ? was : [x, y, z];
-        mark(from[0], from[2], x, z, (from[1] + y) / 2, 1.25, 0.34);
-        last.belly = [x, y, z];
+        const g = groundUnder(last, state, touching, [cx, cy, cz], fall);
+        if (!g || moved(last.belly) < Math.max(0.3, Math.min(1.5, speed / 60))) return;
+        const deep = U.snDepth.value * 0.8, flat = touching > 2;
+        // how far each end of the body is into the snow; on its wheels, the belly brushes the top off
+        const into = (end) => Math.max(flat ? 0.45 : 0, Math.min(1, (deep - (end.y - (g.y + (end.x - g.x) * g.sx + (end.z - g.z) * g.sz))) / deep));
+        const front = into(hull.front), back = into(hull.back);
+        if (front <= 0 && back <= 0) return void (last.belly = null);
+        press(front, back, g.y + ((hull.front.x + hull.back.x) / 2 - g.x) * g.sx + ((hull.front.z + hull.back.z) / 2 - g.z) * g.sz, 0.12, 0.15 + 0.75 * Math.max(front, back));
+        if (!flat && speed > 5) spray(hull.back.x, hull.low + 0.1, hull.back.z, (hull.front.x - hull.back.x) / 3.7, (hull.front.z - hull.back.z) / 3.7, speed);
+        last.belly = ends();
+    }
+
+    // ---------- cars in water ----------
+
+    // The track's water, as squares of 10 m to the boxes that touch them. Every car on the track shares it.
+    let pools = null;
+    const POOL = 10, poolKey = (x, z) => Math.floor(x / POOL) * 65536 + Math.floor(z / POOL);
+    let poolsOf = null, poolsAt = -1e9;
+    function pond(trackData) {
+        // many ghosts start at once, all on the same track
+        if (poolsOf === trackData && performance.now() - poolsAt < 2000) return;
+        poolsOf = trackData;
+        poolsAt = performance.now();
+        pools = null;
+        try {
+            for (const q of self.TM.zones(trackData)) {
+                if (q.type !== "Water" && q.type !== "Shallow") continue;
+                pools ??= new Map();
+                const box = { min: q.min, max: q.max, top: q.surface ?? q.max[1] };
+                for (let x = Math.floor(q.min[0] / POOL); x * POOL <= q.max[0]; x++)
+                    for (let z = Math.floor(q.min[2] / POOL); z * POOL <= q.max[2]; z++) {
+                        const k = x * 65536 + z, list = pools.get(k);
+                        list ? list.push(box) : pools.set(k, [box]);
+                    }
+            }
+        } catch (e) {
+            console.warn("[Snow] no ice to break:", e);
+        }
+    }
+
+    // True while the car is in water. Going through the surface, either way, smashes a hole as big as the hit.
+    function wade(last, p, speed, fall) {
+        const box = pools.get(poolKey(p.x, p.z))?.find((q) => p.x >= q.min[0] && p.x <= q.max[0] && p.z >= q.min[2] && p.z <= q.max[2] && p.y >= q.min[1] - 1 && p.y <= q.max[1] + 4);
+        // from its lowest point to its highest, whichever way up it is: the wheels reach below the body
+        const legs = Math.max(0, hull.low - p.y + 0.14);
+        if (!box || hull.low - legs > box.top + 0.15) {
+            last.wet = null;
+            return false;
+        }
+        if (hull.high < box.top - 0.7) {
+            last.wet = null; // all the way under it
+            return true;
+        }
+        const was = last.wet, far = moved(was), hit = Math.min(1, (Math.abs(fall) + speed * 0.3) / 30);
+        if (speed > 400) return true; // put back somewhere else, not driven
+        if (was && far < 0.6) return true;
+        // the ice goes where the body is in it, a little wider than the body
+        const into = (end) => box.top + 0.2 - (end.y - legs);
+        press(into(hull.front), into(hull.back), box.top, 0.75, 0.95);
+        const end = hull.front.y < hull.back.y ? hull.front : hull.back;
+        if (was && far < TELEPORT) {
+            if (speed > 9) shatter(end.x, box.top, end.z, speed, 5, 0.25);
+        } else {
+            if (hit > 0.12) mark(end.x, end.z, p.x, p.z, box.top, 1.4 + 4.6 * hit, 1);
+            if (speed > 3) shatter(end.x, box.top, end.z, speed, 24 + Math.round(66 * hit), hit);
+        }
+        last.wet = ends();
+        return true;
     }
 
     // ---------- the layer over the track's upward faces ----------
@@ -572,6 +925,7 @@ void main() {
         layer.receiveShadow = true;
         layer.visible = false;
         layer.userData.nswsSnow = true;
+        layer.renderOrder = -1; // before the track, so what lies under the snow is never shaded
         entry.layer = layer;
         topDirty = true;
         topAt = clock + 0.4;
@@ -636,20 +990,64 @@ void main() {
     }
 
     function groundPlane() {
-        const g = new T.PlaneGeometry(2 * RANGE.high, 2 * RANGE.high);
+        const g = new T.PlaneGeometry(2 * LEVELS.high.range, 2 * LEVELS.high.range);
         g.rotateX(-Math.PI / 2);
         g.setAttribute("color", new T.BufferAttribute(new Float32Array(g.attributes.position.count * 3), 3));
         const m = new T.Mesh(g, layerMaterial);
         m.receiveShadow = true;
         m.frustumCulled = false;
         m.userData.nswsSnow = true;
+        m.renderOrder = -1;
         return m;
     }
 
     // ---------- open sky ----------
 
     let topTarget = null, topMaterial = null;
-    function drawTop() {
+    const waterDepth = new WeakMap(); // geometry -> its water's lowest point
+    function waterBottom(g, materials) {
+        if (waterDepth.has(g)) return waterDepth.get(g);
+        let lo = Infinity, hi = -Infinity;
+        for (const { start, count, materialIndex } of g.groups)
+            if (waters.has(materials[materialIndex]))
+                for (let i = start; i < start + count; i++) {
+                    const y = g.attributes.position.getY(g.index ? g.index.getX(i) : i);
+                    if (y < lo) lo = y;
+                    if (y > hi) hi = y;
+                }
+        // only its surface was kept: as deep as a block
+        const bottom = hi - lo < 0.05 ? hi - 5 : lo;
+        waterDepth.set(g, bottom);
+        return bottom;
+    }
+
+    // Water goes over the finished heights in a pass of its own: green its surface, blue its bottom.
+    function addWater(world, cam) {
+        const scene = new T.Scene(), used = [];
+        for (const o of world.children) {
+            if (!o.isInstancedMesh || !Array.isArray(o.material) || !o.material.some((m) => waters.has(m))) continue;
+            const paint = new T.ShaderMaterial({
+                side: T.DoubleSide, transparent: true, depthTest: false, depthWrite: false,
+                blending: T.CustomBlending, blendEquation: T.MaxEquation, blendSrc: T.OneFactor, blendDst: T.OneFactor,
+                uniforms: { bottom: { value: waterBottom(o.geometry, o.material) } },
+                vertexShader: "uniform float bottom; varying vec2 y; void main() { mat4 m = modelMatrix * instanceMatrix; vec4 w = m * vec4(position, 1.0); y = vec2(w.y, (m * vec4(position.x, bottom, position.z, 1.0)).y); gl_Position = projectionMatrix * viewMatrix * w; }",
+                fragmentShader: "varying vec2 y; void main() { gl_FragColor = vec4(-1000.0, max(y.x, y.y), min(y.x, y.y), 1.0); }",
+            });
+            const none = new T.ShaderMaterial({ visible: false });
+            const m = new T.InstancedMesh(o.geometry, o.material.map((k) => (waters.has(k) ? paint : none)), 0);
+            m.instanceMatrix = o.instanceMatrix;
+            m.count = o.count;
+            m.frustumCulled = false;
+            scene.add(m);
+            used.push(paint);
+        }
+        if (used.length) gl.render(scene, cam);
+        for (const m of used) m.dispose();
+        return used.length;
+    }
+
+    let watery = 0;
+    function drawTop(world) {
         topDirty = false;
         const box = new T.Box3(), scene = new T.Scene();
         topMaterial ??= new T.ShaderMaterial({
@@ -673,7 +1071,7 @@ void main() {
             newTrack();
         }
         const pad = 4, w = box.max.x - box.min.x + 2 * pad, d = box.max.z - box.min.z + 2 * pad;
-        const res = low ? 1024 : 2048, fit = (v) => Math.max(64, Math.min(res, Math.ceil(v * 5)));
+        const res = level.top, fit = (v) => Math.max(64, Math.min(res, Math.ceil(v * 5)));
         const rw = fit(w), rd = fit(d);
         if (topTarget?.width !== rw || topTarget?.height !== rd) {
             topTarget?.dispose();
@@ -694,6 +1092,7 @@ void main() {
         gl.setClearColor(0x000000, 0);
         gl.clear(true, true, false);
         gl.render(scene, cam);
+        watery = addWater(world, cam);
         U.snTop.value = topTarget.texture;
         U.snTopBox.value.set(box.min.x - pad, box.min.z - pad, 1 / w, 1 / d);
         U.snTopBias.value = 0.5 + 1.6 * Math.max(w / rw, d / rd);
@@ -701,13 +1100,14 @@ void main() {
 
     function newTrack() {
         amount = START_AT;
+        iceAge = 0;
         head = total = fresh = 0;
         if (melt) melt.cx = 1e9;
     }
 
     // ---------- things in the air: flakes, spray, fireworks ----------
 
-    const SPRAY = 900, BURSTS = 14, SPARKS = 170;
+    const SPRAY = 900, CHIPS = 320, BURSTS = 14, SPARKS = 170;
     let air = null;
     const POINT_FRAG = "varying vec4 tint; void main() { float d = length(gl_PointCoord - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(tint.rgb, tint.a * (1.0 - d) * (1.0 - d)); }";
     // a spark: white hot in the middle
@@ -727,7 +1127,7 @@ void main() {
 
     function makeAir() {
         const px = { value: 1 }, now = { value: 0 };
-        const N = low ? 1500 : 4600;
+        const N = level.flakes;
         // Flakes are little quads that stretch along the way they cross the screen, so they streak past at speed.
         const spot = new Float32Array(N * 12), seed = new Float32Array(N * 16), index = new Uint16Array(N * 6);
         for (let i = 0; i < N; i++) {
@@ -784,6 +1184,39 @@ void main() {
   gl_Position = under || t > life || t < 0.0 || born.x <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * mv;
   gl_PointSize = clamp((0.45 + 1.7 * t + 0.1 * born.y) * px / max(0.3, -mv.z), 2.0, 110.0);
 }`);
+        // Bits of ice: flat, uneven quads that tumble.
+        const ice = new T.BufferGeometry(), corner = new Float32Array(CHIPS * 12), order = new Uint16Array(CHIPS * 6);
+        for (let i = 0; i < CHIPS; i++) {
+            const id = Math.random();
+            for (let k = 0; k < 4; k++) {
+                const a = (k + 0.7 * Math.random()) * 1.571, r = 0.5 + 0.5 * Math.random();
+                corner.set([Math.cos(a) * r, Math.sin(a) * r, id], (i * 4 + k) * 3);
+            }
+            order.set([0, 1, 2, 0, 2, 3].map((k) => k + i * 4), i * 6);
+        }
+        ice.setAttribute("position", new T.BufferAttribute(new Float32Array(CHIPS * 12), 3));
+        ice.setAttribute("speed", new T.BufferAttribute(new Float32Array(CHIPS * 12), 3));
+        ice.setAttribute("born", new T.BufferAttribute(new Float32Array(CHIPS * 8), 2));
+        ice.setAttribute("corner", new T.BufferAttribute(corner, 3));
+        ice.setIndex(new T.BufferAttribute(order, 1));
+        const chips = new T.Mesh(ice, new T.ShaderMaterial({
+            transparent: true, depthWrite: false, side: T.DoubleSide, uniforms: { now },
+            vertexShader: `attribute vec3 speed, corner; attribute vec2 born; uniform float now; varying vec4 tint;
+void main() {
+  float t = now - born.x, a = t * (4.0 + 9.0 * corner.z) + corner.z * 40.0, b = a * 0.7 + corner.z * 90.0;
+  vec3 p = position + speed * t + vec3(0.0, -11.0 * t * t, 0.0);
+  vec3 u = vec3(cos(a), sin(a), 0.0), v = vec3(-sin(a) * cos(b), cos(a) * cos(b), sin(b));
+  vec3 n = cross(u, v);
+  p += (u * corner.x + v * corner.y) * born.y;
+  tint = vec4(mix(vec3(0.5, 0.7, 0.82), vec3(0.95, 0.98, 1.0), pow(abs(dot(n, normalize(vec3(0.4, 0.8, 0.3)))), 2.0)), 0.85);
+  // back in the water it came out of
+  gl_Position = born.x <= 0.0 || t < 0.0 || p.y < position.y - 0.4 ? vec4(2.0, 2.0, 2.0, 1.0) : projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`,
+            fragmentShader: "varying vec4 tint; void main() { gl_FragColor = tint; }",
+        }));
+        chips.frustumCulled = chips.matrixAutoUpdate = chips.visible = false;
+        chips.renderOrder = 5;
+        chips.userData.nswsSnow = true;
         const S = BURSTS * SPARKS, dir = new Float32Array(S * 3), which = new Float32Array(S * 2);
         for (let i = 0; i < S; i++) {
             const y = 1 - (2 * ((i % SPARKS) + 0.5)) / SPARKS, a = i * 2.39996, r = Math.sqrt(1 - y * y), k = 0.82 + 0.18 * Math.random();
@@ -814,11 +1247,11 @@ void main() {
   gl_PointSize = clamp(1.5 * px / max(1.0, -mv.z), 3.0, 34.0);
 }`, SPARK_FRAG);
         bursts.visible = puffs.visible = false;
-        air = { px, now, flow, was: null, flakes, puffs, bursts, next: 0, burst: 0, burstsUntil: 0, puffsUntil: 0, dirty: 0 };
+        air = { px, now, flow, was: null, flakes, puffs, bursts, chips, chip: 0, chipsUntil: 0, chipped: false, next: 0, burst: 0, burstsUntil: 0, puffsUntil: 0, dirty: 0 };
     }
 
     function spray(x, y, z, dx, dz, speed) {
-        if (!air || low) return;
+        if (!air || !level.powder) return;
         const a = air.puffs.geometry.attributes, k = Math.min(1, speed / 45);
         for (let n = 0; n < 4; n++) {
             const i = air.next, side = n & 1 ? 1 : -1, r = Math.random();
@@ -830,6 +1263,24 @@ void main() {
         }
         air.dirty = 1;
         air.puffsUntil = clock + 1;
+    }
+
+    // Ice flying up from where a car went through it.
+    function shatter(x, y, z, speed, count, hit) {
+        if (!air || U.snIce.value < 0.25) return;
+        const a = air.chips.geometry.attributes, k = 0.5 + hit;
+        for (let n = level.powder ? count : count >> 1; n > 0; n--) {
+            const i = air.chip, way = Math.random() * 6.283, out = (1 + 6 * Math.random()) * k, r = 1.8 * Math.random();
+            air.chip = (i + 1) % CHIPS;
+            const size = 0.09 + 0.3 * Math.random() ** 2 * k, up = (3 + 8 * Math.random()) * k;
+            for (let c = i * 4; c < i * 4 + 4; c++) {
+                a.position.setXYZ(c, x + Math.cos(way) * r, y, z + Math.sin(way) * r);
+                a.speed.setXYZ(c, Math.cos(way) * out, up, Math.sin(way) * out);
+                a.born.setXY(c, clock, size);
+            }
+        }
+        air.chipped = true;
+        air.chipsUntil = clock + 2.2;
     }
 
     const COLORS = [[1, 0.12, 0.1], [0.1, 0.95, 0.25], [0.15, 0.35, 1], [1, 0.68, 0.08], [1, 0.2, 0.8], [0.6, 0.2, 1]];
@@ -847,15 +1298,29 @@ void main() {
 
     // ---------- each frame ----------
 
-    let lastAt = 0, wasLow = null, failed = false;
+    // A device that can't keep up gets the 3D layer over a shorter stretch, in two steps; the cover beyond stays.
+    const touch = !!window.matchMedia?.("(pointer: coarse)").matches;
+    let reach = 1, pace = 1 / 60, slowFor = 0;
+    function ease(dt) {
+        if (dt > 0.25) return; // a load or a hidden page
+        pace += (dt - pace) * 0.05;
+        slowFor = pace > 1 / 42 ? slowFor + dt : 0;
+        if (slowFor < 3 || reach < 0.4) return;
+        reach *= 0.6;
+        slowFor = 0;
+    }
+
+    let lastAt = 0, wasLevel = null, failed = false;
     const saved = { color: null };
     // Called by the renderer just before it draws the scene.
     function frame(m, renderer, scene, camera, lowPerformance) {
         if (failed || renderer.domElement?.id !== "screen") return;
         const at = performance.now(), dt = Math.min(0.1, (at - lastAt) / 1000);
+        if (mode !== "off") ease((at - lastAt) / 1000);
         lastAt = at;
         clock += dt;
-        const on = mode !== "off";
+        // Too much for a computer with no graphics card, and heights this big are too coarse in the maps (one track is at 4,000,000).
+        const on = mode !== "off" && !window.__nswsSoftwareGL && Math.abs(camera.matrixWorld.elements[13]) < 1500;
         try {
             T ??= window.__nswsTHREE;
             if (!T) return;
@@ -865,14 +1330,18 @@ void main() {
                 gl = renderer;
                 clearLayers();
                 layerMaterial = patch(new T.MeshLambertMaterial({ vertexColors: true }), true);
-                layerMaterial.defines.SN_STEPS = 9;
+                Object.assign(layerMaterial.defines, { SN_STEPS: level.steps, SN_SUN: level.sun });
                 m.addMaterial(layerMaterial);
             }
-            low = !!lowPerformance || !!window.__nswsSoftwareGL;
-            if (low !== wasLow) {
-                wasLow = low;
+            level = LEVELS[detail] ?? LEVELS[lowPerformance ? "low" : touch ? "medium" : "high"];
+            if (level !== wasLevel) {
+                wasLevel = level;
+                reach = 1;
+                U.snFine.value = level.fine;
+                Object.assign(layerMaterial.defines, { SN_STEPS: level.steps, SN_SUN: level.sun });
+                layerMaterial.needsUpdate = true;
                 dropMelt();
-                if (air) for (const p of [air.flakes, air.puffs, air.bursts]) (p.removeFromParent(), p.geometry.dispose(), p.material.dispose());
+                if (air) for (const p of [air.flakes, air.puffs, air.bursts, air.chips]) (p.removeFromParent(), p.geometry.dispose(), p.material.dispose());
                 air = null;
                 topDirty = true;
             }
@@ -881,20 +1350,22 @@ void main() {
             U.snOn.value = on ? 1 : 0;
             if (on) {
                 amount = Math.min(1, amount + (dt * (1 - START_AT)) / FULL_AFTER);
+                if (U.snIce.value > 0) iceAge += dt;
                 scan(scene);
                 const until = performance.now() + (old.length ? 4 : 2);
                 while (todo.length && performance.now() < until) build(todo.pop());
             } else if (layers.size) clearLayers();
-            const deep = on && mode === "3d" && !window.__nswsSoftwareGL;
-            U.snAmount.value = 0.15 + 0.95 * amount;
+                        U.snAmount.value = 0.15 + 0.95 * amount;
+            U.snIce.value = Math.max(0, Math.min(1, (amount - START_AT - 0.03) / (0.9 - START_AT)));
+            U.snThick.value = THICKEST * Math.sqrt(Math.min(1, iceAge / THICK_AFTER));
             U.snDepth.value = DEPTH * (0.35 + 0.65 * amount);
-            const range = (U.snRange.value = low ? RANGE.low : RANGE.high);
+            const range = (U.snRange.value = level.range * reach);
             const e = camera.matrixWorld.elements;
             for (const [mesh, { layer }] of layers) {
                 if (!layer) continue;
-                if (deep && !layer.parent) scene.add(layer);
+                if (on && !layer.parent) scene.add(layer);
                 const s = layer.boundingSphere, x = s.center.x - e[12], y = s.center.y - e[13], z = s.center.z - e[14], r = s.radius + range;
-                layer.visible = deep && mesh.visible && x * x + y * y + z * z < r * r;
+                layer.visible = on && mesh.visible && x * x + y * y + z * z < r * r;
             }
             groundLayer ??= groundPlane();
             groundLayer.parent || scene.add(groundLayer);
@@ -905,10 +1376,10 @@ void main() {
                     a.needsUpdate = true;
                 }
             }
-            groundLayer.visible = deep && e[13] < range;
+            groundLayer.visible = on && e[13] < range;
             groundLayer.position.set(Math.round(e[12] / 8) * 8, 0, Math.round(e[14] / 8) * 8);
 
-            for (const p of [air.flakes, air.puffs, air.bursts]) p.parent || scene.add(p);
+            for (const p of [air.flakes, air.puffs, air.bursts, air.chips]) p.parent || scene.add(p);
             air.now.value = clock;
             air.px.value = renderer.domElement.height * 0.5 * camera.projectionMatrix.elements[5];
             // how far the world moves past the camera in a sixtieth of a second; a cut to another view is no movement
@@ -922,6 +1393,12 @@ void main() {
             air.flakes.visible = flakesOn && !window.__nswsSoftwareGL;
             air.puffs.visible = on && clock < air.puffsUntil;
             air.bursts.visible = clock < air.burstsUntil;
+            air.chips.visible = on && clock < air.chipsUntil;
+            if (air.chipped) {
+                const { position, speed, born } = air.chips.geometry.attributes;
+                position.needsUpdate = speed.needsUpdate = born.needsUpdate = true;
+                air.chipped = false;
+            }
             if (air.dirty) {
                 for (const a of Object.values(air.puffs.geometry.attributes)) a.needsUpdate = true;
                 air.dirty = 0;
@@ -935,7 +1412,7 @@ void main() {
             renderer.shadowMap.enabled = false;
             try {
                 painted || paintNoise();
-                if (topDirty && !todo.length && clock > topAt) drawTop();
+                if (topDirty && !todo.length && clock > topAt) drawTop(scene);
                 updateMelt(camera);
             } finally {
                 renderer.shadowMap.enabled = shadows;
@@ -948,7 +1425,7 @@ void main() {
             failed = true;
             U.snOn.value = 0;
             clearLayers();
-            for (const p of [groundLayer, air?.flakes, air?.puffs, air?.bursts]) p?.removeFromParent();
+            for (const p of [groundLayer, air?.flakes, air?.puffs, air?.bursts, air?.chips]) p?.removeFromParent();
             console.warn("[Snow] turned off:", e);
         }
     }
@@ -956,11 +1433,14 @@ void main() {
     window.NswsSnow = {
         patch: (m) => patch((ground ??= m), false) && patch(m, false),
         track,
+        water,
+        pond,
         frame,
         car,
         firework,
         set(options) {
             if (options.mode) mode = options.mode;
+            if (options.detail) detail = options.detail;
             if (options.flakes != null) flakesOn = options.flakes;
         },
         get amount() {
@@ -969,6 +1449,10 @@ void main() {
         set amount(v) {
             amount = v;
         },
-        stats: () => ({ failed, mode, low, amount, layers: layers.size, shown: [...layers.values()].filter((l) => l.layer?.visible).length, marks: total, top: topTarget && [topTarget.width, topTarget.height] }),
+        // seconds of ice, for tests
+        set iceAge(v) {
+            iceAge = v;
+        },
+        stats: () => ({ failed, mode, level: Object.keys(LEVELS).find((k) => LEVELS[k] === level), reach, amount, ice: U.snIce.value, thick: U.snThick.value, watery, pools: pools?.size ?? 0, layers: layers.size, shown: [...layers.values()].filter((l) => l.layer?.visible).length, marks: total, top: topTarget && [topTarget.width, topTarget.height] }),
     };
 })();

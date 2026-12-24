@@ -1,5 +1,18 @@
 [
     {
+        "version": "v15.24",
+        "changes": [
+            "Water no longer has snow under it. It slowly freezes over instead, and the ice breaks when you go through it",
+            "Ice gets thicker the longer you play, and creeps down the open sides of the water too",
+            "The body of the car presses into snow and breaks ice too, whichever way up it lands",
+            "Better looking snow: deeper, with real edges on your tyre tracks, and no longer blinding white in the sun or on ice",
+            "Your tyres leave packed snow behind instead of clearing it, and snow fades into bare ground in patches",
+            "Snow detail in More > Holidays: Auto, Low, Medium or High. Snow is always 3D now, and lighter on phones",
+            "One switch in More > Holidays turns off every holiday effect while driving",
+            "A holiday note on the main menu. The holiday campaign is being delayed a bit, sorry!"
+        ]
+    },
+    {
         "version": "v15.23",
         "changes": [
             "Better looking snow: a light dusting that grows into real drifts, with smooth edges under trees and roofs",

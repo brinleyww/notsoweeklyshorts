@@ -18,7 +18,7 @@
     const testIn = local ? parseFloat(new URLSearchParams(location.search).get("newyear")) : NaN;
     const MIDNIGHT = Number.isFinite(testIn) ? Date.now() + testIn * 1000 : Date.UTC(YEAR, 0, 1);
 
-    const DEFAULTS = { snow: "auto", flakes: true, hat: true, theme: true, music: true, count: true, song: true };
+    const DEFAULTS = { drive: true, snow: "auto", detail: "auto", flakes: true, hat: true, theme: true, music: true, count: true, song: true };
     let state = { ...DEFAULTS };
     try {
         state = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
@@ -127,6 +127,16 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 #nsws-hol .line small{display:block;margin-top:2px;font-size:13px;line-height:1.3;color:rgba(255,255,255,.65);}
 #nsws-hol .line>.right{flex-shrink:0;display:flex;font-size:20px;font-variant-numeric:tabular-nums;}
 #nsws-hol .button.on{box-shadow:inset 0 -3px ${RED};background-color:var(--button-hover-color);}
+.nsws-hol-note{margin:0;padding:0;position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;background-color:rgba(10,18,20,.6);border:none;pointer-events:auto;}
+.nsws-hol-note::backdrop{background-color:transparent;}
+.nsws-hol-note>div{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;width:560px;max-width:calc(100% - 20px);max-height:calc(100% - 20px);overflow-y:auto;padding:24px 10px 10px;background-color:var(--surface-color);color:var(--text-color);text-align:center;}
+.nsws-holidays .nsws-hol-note>div{padding-top:58px;}
+.nsws-hol-note h2{margin:0 0 12px;font-size:42px;line-height:1.05;font-weight:normal;}
+.nsws-hol-note .text{margin:0 0 10px;padding:16px 20px;background-color:var(--surface-secondary-color);text-align:left;font-size:21px;line-height:1.3;}
+.nsws-hol-note p{margin:0 0 12px;}
+.nsws-hol-note p:last-child{margin:0;text-align:right;opacity:.75;}
+.nsws-hol-note .button{margin:0;min-width:200px;}
+@media (max-height:460px){.nsws-hol-note h2{font-size:30px;margin-bottom:8px;}.nsws-hol-note .text{font-size:17px;padding:10px 14px;}.nsws-hol-note p{margin-bottom:8px;}}
 @media (max-width:560px){#nsws-hol .line{flex-wrap:wrap;}#nsws-hol .top{padding:8px 12px;}}
 `;
 
@@ -137,9 +147,8 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     const HAT_SVG = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 92"><path fill="#a81f2a" d="M22 70C28 34 50 10 78 10c18 0 30 12 32 34l-14 2c-2-8-6-12-12-12 6 10 10 22 12 36z"/><path fill="${RED}" d="M22 70C28 34 50 10 78 10c8 0 15 2 20 7-14-2-24 6-20 18 6 10 10 21 12 35z"/><circle cx="105" cy="52" r="11" fill="#fff"/><rect x="12" y="64" width="92" height="20" rx="10" fill="#fff"/><path fill="#d3deee" d="M14 78h88a10 10 0 0 1-8 6H22a10 10 0 0 1-8-6z"/></svg>`);
 
-    function drawLights() {
-        // the game scales its menu to the window, so its own width counts, not the window's
-        const w = Math.max(320, menu.offsetWidth || innerWidth), span = 150, colors = [RED, "#35c46a", GOLD, "#4d9bff"], groups = colors.map(() => "");
+    function lightsSvg(w) {
+        const span = 150, colors = [RED, "#35c46a", GOLD, "#4d9bff"], groups = colors.map(() => "");
         let wire = "M0 6", n = 0;
         for (let x = 0; x < w; x += span) {
             wire += `Q${x + span / 2} 34 ${x + span} 6`;
@@ -148,7 +157,12 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
                 groups[i] += `<circle cx="${px}" cy="${py + 9}" r="13" fill="${colors[i]}" opacity=".22"/><path d="M${px - 3.5} ${py}h7v5h-7z" fill="#0b1f19"/><ellipse cx="${px}" cy="${py + 11}" rx="5" ry="8" fill="${colors[i]}"/><ellipse cx="${px - 1.5}" cy="${py + 8}" rx="1.4" ry="2.6" fill="#fff" opacity=".7"/>`;
             }
         }
-        lights.innerHTML = `<svg width="${w}" height="46" viewBox="0 0 ${w} 46"><path d="${wire}" fill="none" stroke="#0b1f19" stroke-width="2.5"/>${groups.map((g) => `<g>${g}</g>`).join("")}</svg>`;
+        return `<svg width="${w}" height="46" viewBox="0 0 ${w} 46"><path d="${wire}" fill="none" stroke="#0b1f19" stroke-width="2.5"/>${groups.map((g) => `<g>${g}</g>`).join("")}</svg>`;
+    }
+
+    function drawLights() {
+        // the game scales its menu to the window, so its own width counts, not the window's
+        lights.innerHTML = lightsSvg(Math.max(320, menu.offsetWidth || innerWidth));
     }
 
     function placeHat() {
@@ -199,13 +213,15 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     // ---------- the panel ----------
 
     let view = null;
-    const lowEnd = () => window.NswsSnow?.stats().low;
-    const snowMode = () => (state.snow === "auto" ? (lowEnd() ? "flat" : "3d") : state.snow);
+    const snowMode = () => (state.snow === "off" ? "off" : "3d");
+    // The one switch for everything the holidays add while driving.
+    const inRace = () => !!document.querySelector(".game-ui"),
+        quiet = () => !state.drive && inRace();
 
     function apply() {
         const on = inSeason();
         setClass(document.documentElement, "nsws-holidays", on && state.theme);
-        window.NswsSnow?.set({ mode: on ? snowMode() : "off", flakes: on && state.flakes });
+        window.NswsSnow?.set({ mode: on && state.drive ? snowMode() : "off", flakes: on && state.drive && state.flakes, detail: state.detail });
     }
 
     function choice(title, note, options, value, set) {
@@ -238,13 +254,17 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         view.time = time;
         row.append(when, time);
         body.appendChild(row);
-        body.appendChild(toggle("Countdown in races", "Shows at the top of the screen for the last 10 minutes.", "count"));
         body.appendChild(toggle("Play the New Year song", SONG_NAME + " starts one minute before midnight, so 1:00 of the song is " + YEAR + ". It needs the game's music on.", "song"));
-        body.appendChild(el("h2", null, "Snow"));
-        body.appendChild(choice("Snow on the track", "Builds up the longer you drive, and your tyres melt it. It never changes how the car drives.", [["off", "Off"], ["flat", "Flat"], ["3d", "3D"]], snowMode(), (v) => (state.snow = v)));
-        body.appendChild(toggle("Falling snow", null, "flakes"));
-        body.appendChild(el("h2", null, "Decorations"));
-        body.appendChild(toggle("Santa hat on your car", "Only you see it.", "hat"));
+        body.appendChild(el("h2", null, "While driving"));
+        body.appendChild(toggle("Holiday effects while driving", "Off leaves races as they always were: no snow, ice, Santa hat or countdown.", "drive"));
+        if (state.drive) {
+            body.appendChild(choice("Snow on the track", "Builds up the longer you drive, and your tyres press it down. Water freezes over until you go through it. It never changes how the car drives.", [["off", "Off"], ["3d", "On"]], snowMode(), (v) => (state.snow = v)));
+            if (snowMode() !== "off") body.appendChild(choice("Snow detail", "Lower is lighter on your device. Auto picks for you.", [["auto", "Auto"], ["low", "Low"], ["medium", "Medium"], ["high", "High"]], state.detail, (v) => (state.detail = v)));
+            body.appendChild(toggle("Falling snow", null, "flakes"));
+            body.appendChild(toggle("Santa hat on your car", "Only you see it.", "hat"));
+            body.appendChild(toggle("Countdown in races", "Shows at the top of the screen for the last 10 minutes.", "count"));
+        }
+        body.appendChild(el("h2", null, "Menu"));
         body.appendChild(toggle("Holiday menu", "Colours, lights and the hat on the logo.", "theme"));
         body.appendChild(toggle("Holiday bells", "Every button you point at plays the next note of a carol, instead of the usual menu song.", "music"));
         body.scrollTop = at;
@@ -449,7 +469,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     let count = null, lastSecond = null, nextBurst = 0, partied = false;
     function paintCount() {
-        const ms = left(), show = state.count && ms <= CHIP_MS && ms > -12e3;
+        const ms = left(), show = state.count && !quiet() && ms <= CHIP_MS && ms > -12e3;
         if (!count) {
             if (!show) return;
             count = el("div");
@@ -481,12 +501,12 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         const t = performance.now();
         if (!partied) {
             partied = true;
-            for (let i = 0; i < 6; i++) window.NswsSnow?.firework();
+            if (!quiet()) for (let i = 0; i < 6; i++) window.NswsSnow?.firework();
             nextBurst = t + 700;
         }
         if (t < nextBurst) return;
         nextBurst = t + 380 + 500 * Math.random();
-        window.NswsSnow?.firework();
+        if (!quiet()) window.NswsSnow?.firework();
     }
 
     function slow() {
@@ -592,7 +612,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     // From the car's own update, for the car the player drives.
     function car(owner, body, manager) {
-        const T = window.__nswsTHREE, want = state.hat && inSeason();
+        const T = window.__nswsTHREE, want = state.drive && state.hat && inSeason();
         let h = owner.__holHat;
         if (h && (!want || h.parent !== body)) {
             h.removeFromParent();
@@ -610,6 +630,56 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         h.castShadow = h.receiveShadow = true;
         h.position.set(0, roof.y + 0.02, roof.z);
         body.add(h);
+    }
+
+    // ---------- the note ----------
+
+    // Shown once to everyone, on the main menu. It takes the visit's one menu prompt (nsws_video_prompt.js and
+    // nsws_discord_invite.js wait for the next).
+    const NOTE_KEY = "nsws_holidays_note";
+    const NOTE = [
+        "Thank you for playing Not So Weekly Shorts this year, and to everyone who raced, built tracks and sent in ideas.",
+        "The holiday campaign is being delayed a bit. Sorry about that!",
+        "Until then, enjoy the snow. Have a great holiday and a happy new year!",
+        "brinleyww",
+    ];
+    let noteSeen = window.top !== window;
+    try {
+        noteSeen ||= !!localStorage.getItem(NOTE_KEY);
+    } catch (e) {
+        noteSeen = true; // it could never be remembered as read
+    }
+    let idleSince = 0;
+    function offerNote() {
+        if (noteSeen || window.__nswsMenuPromptShown || !inSeason()) return;
+        const buttonsBox = document.querySelector(".menu-ui > .main-buttons-container");
+        const idle = document.visibilityState === "visible" && buttonsBox?.offsetParent && !buttonsBox.classList.contains("hidden") && !view &&
+            !document.querySelector("dialog[open], #nsws-update-bg, #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
+        if (!idle) return void (idleSince = 0);
+        idleSince ||= performance.now();
+        if (performance.now() - idleSince < 700) return;
+        noteSeen = window.__nswsMenuPromptShown = true;
+        const dialog = el("dialog", "nsws-hol-note"), box = el("div"), text = el("div", "text"), ok = el("button", "button", "Happy holidays!");
+        dialog.setAttribute("aria-label", "Happy holidays");
+        for (const line of NOTE) text.appendChild(el("p", null, line));
+        const string = el("div", "nsws-hol-lights");
+        string.innerHTML = lightsSvg(560);
+        box.append(string, el("h2", null, "Happy holidays!"), text, ok);
+        dialog.appendChild(box);
+        dialog.addEventListener("close", () => {
+            try {
+                localStorage.setItem(NOTE_KEY, "1");
+            } catch (e) {}
+            dialog.remove();
+        });
+        ok.addEventListener("click", () => {
+            window.__nswsUIClick?.();
+            dialog.close();
+        });
+        for (const type of ["keydown", "keyup", "keypress"]) dialog.addEventListener(type, (e) => e.stopPropagation());
+        document.body.appendChild(dialog);
+        dialog.showModal();
+        ok.focus();
     }
 
     // ---------- start ----------
@@ -650,5 +720,11 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     setInterval(() => {
         slow();
         pace();
+        try {
+            offerNote();
+        } catch (e) {
+            // the game shows an error screen for anything thrown, and a greeting isn't worth that
+            console.warn("[Holidays] note:", e);
+        }
     }, 250);
 })();
