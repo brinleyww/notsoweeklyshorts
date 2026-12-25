@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.27",
+        "changes": [
+            "Snowballs: press and drag along the snow in the menus to roll one, let go to throw it. It lands on other buttons, and you can catch it in the air",
+            "Snow on buttons only brushes off exactly where the cursor touches it",
+            "Better looking snow and ice on High: grainy snow with crumbling tyre tracks and sparkles, and clear ice with bubbles and deep cracks",
+            "Snow and ice start fresh every time you open a track or a replay"
+        ]
+    },
+    {
         "version": "v15.26",
         "changes": [
             "Auto deco in the track editor is much better: it builds real landscapes, villages and castles around your road, and you can type what you want, like a Christmas village",

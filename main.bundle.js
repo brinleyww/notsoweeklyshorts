@@ -46875,10 +46875,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.set(this, Ar, e, "f"),
                 C.set(this, vr, document.createElement("div"), "f"),
                 C.get(this, vr, "f").className = "game-ui",
+                // Every race and replay starts with fresh snow (mod/nsws_snow.js).
+                self.NswsSnow?.reset?.(),
                 C.get(this, Ar, "f").appendChild(C.get(this, vr, "f"))
             }
             dispose() {
-                C.get(this, Ar, "f").removeChild(C.get(this, vr, "f"))
+                C.get(this, Ar, "f").removeChild(C.get(this, vr, "f")),
+                self.NswsSnow?.reset?.()
             }
             get element() {
                 return C.get(this, vr, "f")

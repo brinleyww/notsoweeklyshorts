@@ -267,7 +267,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         }
         body.appendChild(el("h2", null, "Menu"));
         body.appendChild(toggle("Holiday menu", "Colours, lights and the hat on the logo.", "theme"));
-        body.appendChild(toggle("Snow on buttons and panels", "Piles up in the menus and on the race display. Point at a button to knock it off.", "ui"));
+        body.appendChild(toggle("Snow on buttons and panels", "Piles up in the menus and on the race display. Brush it off with the cursor, or press and drag along it to roll a snowball and throw it.", "ui"));
         body.appendChild(toggle("Holiday bells", "Every button you point at plays the next note of a carol, instead of the usual menu song.", "music"));
         body.scrollTop = at;
     }
