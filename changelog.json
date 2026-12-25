@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.31",
+        "changes": [
+            "Blocks placed on half tiles are now drawn where the editor shows them, not half a tile off"
+        ]
+    },
+    {
         "version": "v15.30",
         "changes": [
             "Track draw distance is now a Render distance slider, from 100 m to full. The track fades out at that distance",

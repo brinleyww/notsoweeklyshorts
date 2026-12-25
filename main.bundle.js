@@ -32526,7 +32526,7 @@ window.__nswsAutoGhostNote = function(trackId) {
             // Plain Blocks are drawn as merged faces instead of instances: a face against another Block is dropped and
             // coplanar faces of one colour become rectangles. That is the same surface with about half the triangles on
             // big deco tracks. The merge runs in a worker (~100 ms on a 40k-Block track); until it is back the Blocks
-            // stay instanced. Blocks whose box is off the tile grid always stay instanced (`rest`).
+            // stay instanced. Blocks off the tile grid (turned by an eighth, or on a half step) always stay instanced (`rest`).
             function blockMergeInput(blocks, type) {
                 const src = [...type.colors.values()].find(e => null != e)?.geometry;
                 if (null == src || "color,normal,position" != Object.keys(src.attributes).sort().join())
@@ -32553,7 +32553,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         o.every(e => Math.abs(e - Math.round(e)) < 1e-3) ? o = o.map(Math.round) : o = null,
                         boxes.set(k, o)
                     }
-                    null == o || null == rgb[b[1]] ? rest.push(b) : placed.push(e.x + o[0], e.y + o[1], e.z + o[2], e.x + o[3], e.y + o[4], e.z + o[5], b[1])
+                    null == o || null == rgb[b[1]] || !(Number.isInteger(e.x) && Number.isInteger(e.y) && Number.isInteger(e.z)) ? rest.push(b) : placed.push(e.x + o[0], e.y + o[1], e.z + o[2], e.x + o[3], e.y + o[4], e.z + o[5], b[1])
                 }
                 return {
                     placed: Int32Array.from(placed),
