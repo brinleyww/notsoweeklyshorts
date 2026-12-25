@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.30",
+        "changes": [
+            "Track draw distance is now a Render distance slider, from 100 m to full. The track fades out at that distance",
+            "New Shadow distance slider for Medium shadows and up. Shorter is faster",
+            "New Automatic resolution setting: lowers the resolution while your frames are slow. It used to be only in Low performance mode",
+            "Big tracks run faster: parts behind the camera are no longer drawn"
+        ]
+    },
+    {
         "version": "v15.29",
         "changes": [
             "Better Editor's new logo marks its tracks, updates and loading screens"

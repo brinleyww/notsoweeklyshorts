@@ -6131,7 +6131,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 sand: 15322010,
                 night: 1778229
             };
-            // Low performance mode lowers the render resolution by itself while frames stay slow (a weak GPU is limited by
+            // Automatic resolution ("auto" = with Low performance mode) lowers the render resolution by itself while frames stay slow (a weak GPU is limited by
             // pixels), down to half, and tries a step back up now and then. Frames come at the screen's refresh rate or a
             // whole fraction of it, so one step often shows nothing: it keeps going down, and only when half the
             // resolution isn't faster either is it all undone and the scaling rests (the limit there is the CPU).
@@ -6351,7 +6351,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             i.get(this, P, "f").shadow.map = null,
                             i.get(this, k, "f").shadowMap.enabled = !1;
                     else {
-                        if (null != i.get(this, _, "f") && i.get(this, C, "f") != t && (i.get(this, _, "f").remove(),
+                        if (null != i.get(this, _, "f") && (i.get(this, C, "f") != t || this.nswsShadowCap !== this.getShadowDistance()) && (i.get(this, _, "f").remove(),
                         i.get(this, _, "f").dispose(),
                         i.set(this, _, null, "f"),
                         i.set(this, C, null, "f"),
@@ -6360,6 +6360,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             i.get(this, k, "f").shadowMap.enabled = !0,
                             i.set(this, _, i.get(this, y, "m", z).call(this, t), "f"),
                             this.nswsCsmFov = null,
+                            this.nswsShadowCap = this.getShadowDistance(),
                             i.set(this, C, t, "f");
                             for (const {material: e, onBeforeCompile: t, customProgramCacheKey: n} of i.get(this, R, "f"))
                                 i.get(this, y, "m", D).call(this, e, t, n)
@@ -6375,7 +6376,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         e(i.get(this, M, "f"));
                     // An FPS cap this low is slow frames by choice.
                     const fpsCap = i.get(this, x, "f")?.__nswsFpsCap;
-                    autoScaleStep(!this.sizeOverride && !(fpsCap > 0 && fpsCap < 50) && (i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1), performance.now()),
+                    autoScaleStep(!this.sizeOverride && !(fpsCap > 0 && fpsCap < 50) && autoTrackSetting(i.get(this, x, "f"), W.A.AutoResolution), performance.now()),
                     i.get(this, y, "m", N).call(this),
                     i.get(this, y, "m", G).call(this);
                     // Night tracks: moonlight and night fog here, the dark sky in the sky dome. Prism's own sky takes the time
@@ -6429,6 +6430,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 isTrackCullingEnabled() {
                     return autoTrackSetting(i.get(this, x, "f"), W.A.TrackCulling)
                 }
+                isTrackCullingAuto() {
+                    return "auto" == i.get(this, x, "f")?.getSetting(W.A.TrackCulling)
+                }
                 getTrackViewDistance() {
                     const e = i.get(this, x, "f");
                     if (null == e)
@@ -6437,6 +6441,15 @@ window.__nswsAutoGhostNote = function(trackId) {
                     "auto" == t && (t = e.getSettingBoolean(W.A.LowPerformanceMode) ? "900" : "full");
                     const n = parseFloat(t);
                     return n > 0 ? n : 1 / 0
+                }
+                getShadowDistance() {
+                    const e = parseFloat(i.get(this, x, "f")?.getSetting(W.A.ShadowDistance));
+                    return e > 0 ? e : 1 / 0
+                }
+                // A render distance the player picked; "auto" only drops far chunks.
+                getTrackCutDistance() {
+                    const e = parseFloat(i.get(this, x, "f")?.getSetting(W.A.TrackViewDistance));
+                    return e > 0 ? e : 1 / 0
                 }
                 // Full-strength fog is opaque at its distance, so nothing past it can be seen.
                 getFogHiddenDistance() {
@@ -6535,14 +6548,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                 case 3:
                     n = 500
                 }
-                switch (e) {
-                case 5:
-                    a = 5;
-                    break;
-                case 4:
-                case 3:
-                    a = 4
-                }
+                n = Math.min(n, this.getShadowDistance());
+                // Splits past the shadow distance are left out: each is a whole shadow map less to draw.
+                const cuts = (5 == e ? [15, 40, 150, 500] : 4 == e ? [15, 80, 300] : [15, 60, 150]).filter(e => e < .9 * n);
+                a = cuts.length + 1;
                 const s = new CSM({
                     maxFar: n,
                     lightFar: 15e3,
@@ -6551,17 +6560,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                     cascades: a,
                     mode: "custom",
                     customSplitsCallback: (t, n, i, r) => {
-                        5 == e ? (r.push((15 - n) / i),
-                        r.push((40 - n) / i),
-                        r.push((150 - n) / i),
-                        r.push((500 - n) / i),
-                        r.push(1)) : 4 == e ? (r.push((15 - n) / i),
-                        r.push((80 - n) / i),
-                        r.push((300 - n) / i),
-                        r.push(1)) : (r.push((15 - n) / i),
-                        r.push((60 - n) / i),
-                        r.push((150 - n) / i),
-                        r.push(1))
+                        for (const e of cuts)
+                            r.push((e - n) / i);
+                        r.push(1)
                     }
                     ,
                     parent: i.get(this, T, "f"),
@@ -6570,18 +6571,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                     lightIntensity: 4.7,
                     camera: i.get(this, M, "f")
                 });
-                s.fade = !0,
-                5 == e ? (s.lights[0].shadow.normalBias = .025,
-                s.lights[1].shadow.normalBias = .04,
-                s.lights[2].shadow.normalBias = .11,
-                s.lights[3].shadow.normalBias = .32,
-                s.lights[4].shadow.normalBias = 1.25) : 4 == e ? (s.lights[0].shadow.normalBias = .041,
-                s.lights[1].shadow.normalBias = .13,
-                s.lights[2].shadow.normalBias = .48,
-                s.lights[3].shadow.normalBias = 1.25) : (s.lights[0].shadow.normalBias = .04,
-                s.lights[1].shadow.normalBias = .12,
-                s.lights[2].shadow.normalBias = .36,
-                s.lights[3].shadow.normalBias = 1.15);
+                s.fade = !0;
+                const bias = 5 == e ? [.025, .04, .11, .32, 1.25] : 4 == e ? [.041, .13, .48, 1.25] : [.04, .12, .36, 1.15];
+                s.lights.forEach((e, t) => e.shadow.normalBias = bias[t]);
                 for (const e of s.lights)
                     e.shadow.intensity = .6;
                 return s
@@ -10008,7 +10000,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.FpsCapCustom = 58] = "FpsCapCustom",
                 e[e.RecordsPanel = 59] = "RecordsPanel",
                 e[e.HudFade = 60] = "HudFade",
-                e[e.CheckpointNumbers = 61] = "CheckpointNumbers"
+                e[e.CheckpointNumbers = 61] = "CheckpointNumbers",
+                e[e.AutoResolution = 62] = "AutoResolution",
+                e[e.ShadowDistance = 63] = "ShadowDistance"
             }(i || (i = {}));
             const r = i
         }
@@ -33905,10 +33899,24 @@ window.__nswsAutoGhostNote = function(trackId) {
             function wantsTrackSplit(e) {
                 return (e.isTrackCullingEnabled?.() ?? !1) || Number.isFinite(e.getTrackCullDistance?.() ?? 1 / 0)
             }
+            // With Track culling on "Auto", tracks this big are split outside Low performance mode too.
+            const AUTO_CULL_PARTS = 8e3;
             // Better Editor blocks are far heavier than stock parts (a bobsleigh piece 30k triangles), so a track with any
             // is always split and the camera skips what it can't see.
             function trackSplit(t, e) {
-                return wantsTrackSplit(e) || null != self.TM?.isTM && m.get(t, l, "f").some((p => self.TM.isTM(p.type.configuration.id)))
+                return wantsTrackSplit(e) || (e.isTrackCullingAuto?.() ?? !1) && m.get(t, l, "f").length >= AUTO_CULL_PARTS || null != self.TM?.isTM && m.get(t, l, "f").some((p => self.TM.isTM(p.type.configuration.id)))
+            }
+            // Chunks of different part types leave at different distances, which up close looks like buildings with parts
+            // missing. TRACK_CUT (clipping_planes_fragment) ends the whole track at one distance instead.
+            function setTrackCut(e, t) {
+                const n = Number.isFinite(t) ? t.toFixed(1) : void 0;
+                e.traverse(e => {
+                    for (const t of Array.isArray(e.material) ? e.material : [e.material])
+                        null == t || t.isShaderMaterial || t.defines?.TRACK_CUT === n || (t.defines ??= {},
+                        void 0 === n ? delete t.defines.TRACK_CUT : t.defines.TRACK_CUT = n,
+                        t.needsUpdate = !0)
+                }
+                )
             }
             function trackRenderState(e) {
                 let t = trackRenderStates.get(e);
@@ -34168,7 +34176,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 refreshCulling() {
                     const e = m.get(this, r, "f")
                       , t = trackRenderStates.get(this);
-                    (trackSplit(this, e) != (t?.split ?? !1) || trackSplit(this, e) && trackChunkSpan(e) != t.span) && this.generateMeshes()
+                    (trackSplit(this, e) != (t?.split ?? !1) || trackSplit(this, e) && trackChunkSpan(e) != t.span || null != t && e.getTrackCutDistance?.() != t.cut) && this.generateMeshes()
                 }
                 generateMeshes() {
                     m.get(this, i, "m", p).call(this);
@@ -34207,6 +34215,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , v = trackRenderState(this)
                       , y = new Map;
                     v.split = A,
+                    v.cut = d.getTrackCutDistance?.(),
                     v.span = span;
                     const nlParts = []
                         , nlAdd = (e, t) => {
@@ -34266,6 +34275,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                             scene.add(i),
                             list.push(i)
                         }
+                        setTrackCut(t, v.cut),
+                        null != i && setTrackCut(i, v.cut),
                         A && v.meshes.push({
                             mesh: t,
                             shadow: i,
@@ -34945,10 +34956,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                 bsdfs: "float G_BlinnPhong_Implicit( ) {\n\treturn 0.25;\n}\nfloat D_BlinnPhong( const in float shininess, const in float dotNH ) {\n\treturn RECIPROCAL_PI * ( shininess * 0.5 + 1.0 ) * pow( dotNH, shininess );\n}\nvec3 BRDF_BlinnPhong( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in vec3 specularColor, const in float shininess ) {\n\tvec3 halfDir = normalize( lightDir + viewDir );\n\tfloat dotNH = saturate( dot( normal, halfDir ) );\n\tfloat dotVH = saturate( dot( viewDir, halfDir ) );\n\tvec3 F = F_Schlick( specularColor, 1.0, dotVH );\n\tfloat G = G_BlinnPhong_Implicit( );\n\tfloat D = D_BlinnPhong( shininess, dotNH );\n\treturn F * ( G * D );\n} // validated",
                 iridescence_fragment: "#ifdef USE_IRIDESCENCE\n\tconst mat3 XYZ_TO_REC709 = mat3(\n\t\t 3.2404542, -0.9692660,  0.0556434,\n\t\t-1.5371385,  1.8760108, -0.2040259,\n\t\t-0.4985314,  0.0415560,  1.0572252\n\t);\n\tvec3 Fresnel0ToIor( vec3 fresnel0 ) {\n\t\tvec3 sqrtF0 = sqrt( fresnel0 );\n\t\treturn ( vec3( 1.0 ) + sqrtF0 ) / ( vec3( 1.0 ) - sqrtF0 );\n\t}\n\tvec3 IorToFresnel0( vec3 transmittedIor, float incidentIor ) {\n\t\treturn pow2( ( transmittedIor - vec3( incidentIor ) ) / ( transmittedIor + vec3( incidentIor ) ) );\n\t}\n\tfloat IorToFresnel0( float transmittedIor, float incidentIor ) {\n\t\treturn pow2( ( transmittedIor - incidentIor ) / ( transmittedIor + incidentIor ));\n\t}\n\tvec3 evalSensitivity( float OPD, vec3 shift ) {\n\t\tfloat phase = 2.0 * PI * OPD * 1.0e-9;\n\t\tvec3 val = vec3( 5.4856e-13, 4.4201e-13, 5.2481e-13 );\n\t\tvec3 pos = vec3( 1.6810e+06, 1.7953e+06, 2.2084e+06 );\n\t\tvec3 var = vec3( 4.3278e+09, 9.3046e+09, 6.6121e+09 );\n\t\tvec3 xyz = val * sqrt( 2.0 * PI * var ) * cos( pos * phase + shift ) * exp( - pow2( phase ) * var );\n\t\txyz.x += 9.7470e-14 * sqrt( 2.0 * PI * 4.5282e+09 ) * cos( 2.2399e+06 * phase + shift[ 0 ] ) * exp( - 4.5282e+09 * pow2( phase ) );\n\t\txyz /= 1.0685e-7;\n\t\tvec3 rgb = XYZ_TO_REC709 * xyz;\n\t\treturn rgb;\n\t}\n\tvec3 evalIridescence( float outsideIOR, float eta2, float cosTheta1, float thinFilmThickness, vec3 baseF0 ) {\n\t\tvec3 I;\n\t\tfloat iridescenceIOR = mix( outsideIOR, eta2, smoothstep( 0.0, 0.03, thinFilmThickness ) );\n\t\tfloat sinTheta2Sq = pow2( outsideIOR / iridescenceIOR ) * ( 1.0 - pow2( cosTheta1 ) );\n\t\tfloat cosTheta2Sq = 1.0 - sinTheta2Sq;\n\t\tif ( cosTheta2Sq < 0.0 ) {\n\t\t\treturn vec3( 1.0 );\n\t\t}\n\t\tfloat cosTheta2 = sqrt( cosTheta2Sq );\n\t\tfloat R0 = IorToFresnel0( iridescenceIOR, outsideIOR );\n\t\tfloat R12 = F_Schlick( R0, 1.0, cosTheta1 );\n\t\tfloat T121 = 1.0 - R12;\n\t\tfloat phi12 = 0.0;\n\t\tif ( iridescenceIOR < outsideIOR ) phi12 = PI;\n\t\tfloat phi21 = PI - phi12;\n\t\tvec3 baseIOR = Fresnel0ToIor( clamp( baseF0, 0.0, 0.9999 ) );\t\tvec3 R1 = IorToFresnel0( baseIOR, iridescenceIOR );\n\t\tvec3 R23 = F_Schlick( R1, 1.0, cosTheta2 );\n\t\tvec3 phi23 = vec3( 0.0 );\n\t\tif ( baseIOR[ 0 ] < iridescenceIOR ) phi23[ 0 ] = PI;\n\t\tif ( baseIOR[ 1 ] < iridescenceIOR ) phi23[ 1 ] = PI;\n\t\tif ( baseIOR[ 2 ] < iridescenceIOR ) phi23[ 2 ] = PI;\n\t\tfloat OPD = 2.0 * iridescenceIOR * thinFilmThickness * cosTheta2;\n\t\tvec3 phi = vec3( phi21 ) + phi23;\n\t\tvec3 R123 = clamp( R12 * R23, 1e-5, 0.9999 );\n\t\tvec3 r123 = sqrt( R123 );\n\t\tvec3 Rs = pow2( T121 ) * R23 / ( vec3( 1.0 ) - R123 );\n\t\tvec3 C0 = R12 + Rs;\n\t\tI = C0;\n\t\tvec3 Cm = Rs - T121;\n\t\tfor ( int m = 1; m <= 2; ++ m ) {\n\t\t\tCm *= r123;\n\t\t\tvec3 Sm = 2.0 * evalSensitivity( float( m ) * OPD, float( m ) * phi );\n\t\t\tI += Cm * Sm;\n\t\t}\n\t\treturn max( I, vec3( 0.0 ) );\n\t}\n#endif",
                 bumpmap_pars_fragment: "#ifdef USE_BUMPMAP\n\tuniform sampler2D bumpMap;\n\tuniform float bumpScale;\n\tvec2 dHdxy_fwd() {\n\t\tvec2 dSTdx = dFdx( vBumpMapUv );\n\t\tvec2 dSTdy = dFdy( vBumpMapUv );\n\t\tfloat Hll = bumpScale * texture2D( bumpMap, vBumpMapUv ).x;\n\t\tfloat dBx = bumpScale * texture2D( bumpMap, vBumpMapUv + dSTdx ).x - Hll;\n\t\tfloat dBy = bumpScale * texture2D( bumpMap, vBumpMapUv + dSTdy ).x - Hll;\n\t\treturn vec2( dBx, dBy );\n\t}\n\tvec3 perturbNormalArb( vec3 surf_pos, vec3 surf_norm, vec2 dHdxy, float faceDirection ) {\n\t\tvec3 vSigmaX = normalize( dFdx( surf_pos.xyz ) );\n\t\tvec3 vSigmaY = normalize( dFdy( surf_pos.xyz ) );\n\t\tvec3 vN = surf_norm;\n\t\tvec3 R1 = cross( vSigmaY, vN );\n\t\tvec3 R2 = cross( vN, vSigmaX );\n\t\tfloat fDet = dot( vSigmaX, R1 ) * faceDirection;\n\t\tvec3 vGrad = sign( fDet ) * ( dHdxy.x * R1 + dHdxy.y * R2 );\n\t\treturn normalize( abs( fDet ) * surf_norm - vGrad );\n\t}\n#endif",
-                clipping_planes_fragment: "#if NUM_CLIPPING_PLANES > 0\n\tvec4 plane;\n\t#ifdef ALPHA_TO_COVERAGE\n\t\tfloat distanceToPlane, distanceGradient;\n\t\tfloat clipOpacity = 1.0;\n\t\t#pragma unroll_loop_start\n\t\tfor ( int i = 0; i < UNION_CLIPPING_PLANES; i ++ ) {\n\t\t\tplane = clippingPlanes[ i ];\n\t\t\tdistanceToPlane = - dot( vClipPosition, plane.xyz ) + plane.w;\n\t\t\tdistanceGradient = fwidth( distanceToPlane ) / 2.0;\n\t\t\tclipOpacity *= smoothstep( - distanceGradient, distanceGradient, distanceToPlane );\n\t\t\tif ( clipOpacity == 0.0 ) discard;\n\t\t}\n\t\t#pragma unroll_loop_end\n\t\t#if UNION_CLIPPING_PLANES < NUM_CLIPPING_PLANES\n\t\t\tfloat unionClipOpacity = 1.0;\n\t\t\t#pragma unroll_loop_start\n\t\t\tfor ( int i = UNION_CLIPPING_PLANES; i < NUM_CLIPPING_PLANES; i ++ ) {\n\t\t\t\tplane = clippingPlanes[ i ];\n\t\t\t\tdistanceToPlane = - dot( vClipPosition, plane.xyz ) + plane.w;\n\t\t\t\tdistanceGradient = fwidth( distanceToPlane ) / 2.0;\n\t\t\t\tunionClipOpacity *= 1.0 - smoothstep( - distanceGradient, distanceGradient, distanceToPlane );\n\t\t\t}\n\t\t\t#pragma unroll_loop_end\n\t\t\tclipOpacity *= 1.0 - unionClipOpacity;\n\t\t#endif\n\t\tdiffuseColor.a *= clipOpacity;\n\t\tif ( diffuseColor.a == 0.0 ) discard;\n\t#else\n\t\t#pragma unroll_loop_start\n\t\tfor ( int i = 0; i < UNION_CLIPPING_PLANES; i ++ ) {\n\t\t\tplane = clippingPlanes[ i ];\n\t\t\tif ( dot( vClipPosition, plane.xyz ) > plane.w ) discard;\n\t\t}\n\t\t#pragma unroll_loop_end\n\t\t#if UNION_CLIPPING_PLANES < NUM_CLIPPING_PLANES\n\t\t\tbool clipped = true;\n\t\t\t#pragma unroll_loop_start\n\t\t\tfor ( int i = UNION_CLIPPING_PLANES; i < NUM_CLIPPING_PLANES; i ++ ) {\n\t\t\t\tplane = clippingPlanes[ i ];\n\t\t\t\tclipped = ( dot( vClipPosition, plane.xyz ) > plane.w ) && clipped;\n\t\t\t}\n\t\t\t#pragma unroll_loop_end\n\t\t\tif ( clipped ) discard;\n\t\t#endif\n\t#endif\n#endif",
-                clipping_planes_pars_fragment: "#if NUM_CLIPPING_PLANES > 0\n\tvarying vec3 vClipPosition;\n\tuniform vec4 clippingPlanes[ NUM_CLIPPING_PLANES ];\n#endif",
-                clipping_planes_pars_vertex: "#if NUM_CLIPPING_PLANES > 0\n\tvarying vec3 vClipPosition;\n#endif",
-                clipping_planes_vertex: "#if NUM_CLIPPING_PLANES > 0\n\tvClipPosition = - mvPosition.xyz;\n#endif",
+                clipping_planes_fragment: "#ifdef TRACK_CUT\n\tif ( vTrackCut > TRACK_CUT * ( 0.92 + 0.08 * fract( 52.9829189 * fract( dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) ) ) ) discard;\n#endif\n#if NUM_CLIPPING_PLANES > 0\n\tvec4 plane;\n\t#ifdef ALPHA_TO_COVERAGE\n\t\tfloat distanceToPlane, distanceGradient;\n\t\tfloat clipOpacity = 1.0;\n\t\t#pragma unroll_loop_start\n\t\tfor ( int i = 0; i < UNION_CLIPPING_PLANES; i ++ ) {\n\t\t\tplane = clippingPlanes[ i ];\n\t\t\tdistanceToPlane = - dot( vClipPosition, plane.xyz ) + plane.w;\n\t\t\tdistanceGradient = fwidth( distanceToPlane ) / 2.0;\n\t\t\tclipOpacity *= smoothstep( - distanceGradient, distanceGradient, distanceToPlane );\n\t\t\tif ( clipOpacity == 0.0 ) discard;\n\t\t}\n\t\t#pragma unroll_loop_end\n\t\t#if UNION_CLIPPING_PLANES < NUM_CLIPPING_PLANES\n\t\t\tfloat unionClipOpacity = 1.0;\n\t\t\t#pragma unroll_loop_start\n\t\t\tfor ( int i = UNION_CLIPPING_PLANES; i < NUM_CLIPPING_PLANES; i ++ ) {\n\t\t\t\tplane = clippingPlanes[ i ];\n\t\t\t\tdistanceToPlane = - dot( vClipPosition, plane.xyz ) + plane.w;\n\t\t\t\tdistanceGradient = fwidth( distanceToPlane ) / 2.0;\n\t\t\t\tunionClipOpacity *= 1.0 - smoothstep( - distanceGradient, distanceGradient, distanceToPlane );\n\t\t\t}\n\t\t\t#pragma unroll_loop_end\n\t\t\tclipOpacity *= 1.0 - unionClipOpacity;\n\t\t#endif\n\t\tdiffuseColor.a *= clipOpacity;\n\t\tif ( diffuseColor.a == 0.0 ) discard;\n\t#else\n\t\t#pragma unroll_loop_start\n\t\tfor ( int i = 0; i < UNION_CLIPPING_PLANES; i ++ ) {\n\t\t\tplane = clippingPlanes[ i ];\n\t\t\tif ( dot( vClipPosition, plane.xyz ) > plane.w ) discard;\n\t\t}\n\t\t#pragma unroll_loop_end\n\t\t#if UNION_CLIPPING_PLANES < NUM_CLIPPING_PLANES\n\t\t\tbool clipped = true;\n\t\t\t#pragma unroll_loop_start\n\t\t\tfor ( int i = UNION_CLIPPING_PLANES; i < NUM_CLIPPING_PLANES; i ++ ) {\n\t\t\t\tplane = clippingPlanes[ i ];\n\t\t\t\tclipped = ( dot( vClipPosition, plane.xyz ) > plane.w ) && clipped;\n\t\t\t}\n\t\t\t#pragma unroll_loop_end\n\t\t\tif ( clipped ) discard;\n\t\t#endif\n\t#endif\n#endif",
+                clipping_planes_pars_fragment: "#ifdef TRACK_CUT\n\tvarying float vTrackCut;\n#endif\n#if NUM_CLIPPING_PLANES > 0\n\tvarying vec3 vClipPosition;\n\tuniform vec4 clippingPlanes[ NUM_CLIPPING_PLANES ];\n#endif",
+                clipping_planes_pars_vertex: "#ifdef TRACK_CUT\n\tvarying float vTrackCut;\n#endif\n#if NUM_CLIPPING_PLANES > 0\n\tvarying vec3 vClipPosition;\n#endif",
+                clipping_planes_vertex: "#ifdef TRACK_CUT\n\tvTrackCut = length( mvPosition.xyz );\n#endif\n#if NUM_CLIPPING_PLANES > 0\n\tvClipPosition = - mvPosition.xyz;\n#endif",
                 color_fragment: "#if defined( USE_COLOR_ALPHA )\n\tdiffuseColor *= vColor;\n#elif defined( USE_COLOR )\n\tdiffuseColor.rgb *= vColor;\n#endif",
                 color_pars_fragment: "#if defined( USE_COLOR_ALPHA )\n\tvarying vec4 vColor;\n#elif defined( USE_COLOR )\n\tvarying vec3 vColor;\n#endif",
                 color_pars_vertex: "#if defined( USE_COLOR_ALPHA )\n\tvarying vec4 vColor;\n#elif defined( USE_COLOR ) || defined( USE_INSTANCING_COLOR ) || defined( USE_BATCHING_COLOR )\n\tvarying vec3 vColor;\n#endif",
@@ -55247,7 +55258,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, ws, "f").generateMeshes()
             }
             )),
-            // "Auto" follows Low performance mode.
+            // "Auto" is on in Low performance mode and on big tracks.
             C.get(this, ms, "m", Gs).call(this, "Track culling", [{
                 title: "Auto",
                 value: "auto"
@@ -55261,25 +55272,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, ws, "f").generateMeshes()
             }
             )),
-            C.get(this, ms, "m", Gs).call(this, "Track draw distance", [{
-                title: "Auto",
-                value: "auto"
-            }, {
-                title: "Full",
-                value: "full"
-            }, {
-                title: "Far",
-                value: "1500"
-            }, {
-                title: "Medium",
-                value: "900"
-            }, {
-                title: "Near",
-                value: "500"
-            }], R.A.TrackViewDistance, ( () => {
-                C.get(this, ws, "f").generateMeshes()
-            }
-            )),
+            settingSlider(this, "Render distance", R.A.TrackViewDistance, ["100", "150", "200", "300", "400", "500", "700", "900", "1200", "1500", "2000", "3000", "full", "auto"], (v, current) => "full" == v ? "Full" : "auto" == v ? "Auto (" + ("true" == current(R.A.LowPerformanceMode) ? "900 m" : "full") + ")" : v + " m"),
             C.get(this, ms, "m", Gs).call(this, "Menu background", [{
                 title: "Track",
                 value: "false"
@@ -55315,6 +55308,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, ws, "f").generateMeshes()
             }
             )),
+            settingSlider(this, "Shadow distance (Medium+)", R.A.ShadowDistance, ["100", "150", "200", "300", "500", "750", "1000", "1500", "full"], v => "full" == v ? "Full" : v + " m", !0),
             C.get(this, ms, "m", Gs).call(this, gs.getFromLanguage(C.get(this, Cs, "f"), "Clouds"), [{
                 title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
                 value: "false"
@@ -55346,44 +55340,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, ws, "f").refreshCulling()
             }
             )),
-            ( () => {
-                const pending = C.get(this, Ps, "f")
-                  , settings = C.get(this, bs, "f")
-                  , container = C.get(this, ks, "f");
-                const sliderRow = (title, key, stops, format) => {
-                    const current = parseFloat(pending.get(key) ?? settings.getSetting(key));
-                    settingChoices.set(key, stops);
-                    let index = 0;
-                    for (let n = 1; n < stops.length; n++)
-                        Math.abs(parseFloat(stops[n]) - current) < Math.abs(parseFloat(stops[index]) - current) && (index = n);
-                    const row = document.createElement("div");
-                    row.className = "setting";
-                    const label = document.createElement("p");
-                    row.appendChild(label);
-                    const input = document.createElement("input");
-                    input.type = "range",
-                    input.min = "0",
-                    input.max = (stops.length - 1).toString(),
-                    input.step = "1",
-                    input.value = index.toString();
-                    const show = () => label.textContent = title + ": " + format(stops[parseInt(input.value, 10)]);
-                    input.addEventListener("input", ( () => {
-                        pending.set(key, stops[parseInt(input.value, 10)]),
-                        settings.updateSettings(Array.from(pending)),
-                        show()
-                    }
-                    )),
-                    input.addEventListener("change", ( () => C.get(this, ws, "f").refreshCulling())),
-                    show(),
-                    row.appendChild(input),
-                    container.appendChild(row)
-                }
-                  , percent = v => Math.round(100 * parseFloat(v)) + "%";
-                sliderRow("Fog distance", R.A.FogDistance, ["50", "100", "150", "200", "300", "400", "500", "600", "800", "1000", "1250", "1500", "2000", "2500", "3000", "4000", "5000", "7500", "10000"], v => v + " m"),
-                sliderRow("Fog start", R.A.FogStart, ["0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"], percent),
-                sliderRow("Fog strength", R.A.FogStrength, ["0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"], percent)
-            }
-            )(),
+            settingSlider(this, "Fog distance", R.A.FogDistance, ["50", "100", "150", "200", "300", "400", "500", "600", "800", "1000", "1250", "1500", "2000", "2500", "3000", "4000", "5000", "7500", "10000"], v => v + " m"),
+            settingSlider(this, "Fog start", R.A.FogStart, ["0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9"], v => Math.round(100 * parseFloat(v)) + "%"),
+            settingSlider(this, "Fog strength", R.A.FogStrength, ["0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1"], v => Math.round(100 * parseFloat(v)) + "%"),
             C.get(this, ms, "m", Gs).call(this, "Fog colour", [{
                 title: "Sky",
                 value: "sky"
@@ -55432,6 +55391,17 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 describe()
             }
             )(),
+            // Lowers the resolution while frames are slow. "Auto" follows Low performance mode.
+            C.get(this, ms, "m", Gs).call(this, "Automatic resolution", [{
+                title: "Auto",
+                value: "auto"
+            }, {
+                title: gs.getFromLanguage(C.get(this, Cs, "f"), "Off"),
+                value: "false"
+            }, {
+                title: gs.getFromLanguage(C.get(this, Cs, "f"), "On"),
+                value: "true"
+            }], R.A.AutoResolution),
             ( () => {
                 const pending = C.get(this, Ps, "f")
                   , settings = C.get(this, bs, "f")
@@ -56176,6 +56146,48 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ;
         const settingChoices = new Map();
+        // onRelease: the setting is only applied when the slider is let go (it recompiles shaders).
+        function settingSlider(ui, title, key, stops, format, onRelease=!1) {
+            const pending = C.get(ui, Ps, "f")
+              , settings = C.get(ui, bs, "f")
+              , current = key => pending.get(key) ?? settings.getSetting(key)
+              , value = current(key);
+            settingChoices.set(key, stops);
+            let index = stops.indexOf(value);
+            if (index < 0) {
+                index = 0;
+                for (let n = 1; n < stops.length; n++)
+                    Math.abs(parseFloat(stops[n]) - parseFloat(value)) < Math.abs(parseFloat(stops[index]) - parseFloat(value)) && (index = n)
+            }
+            const row = document.createElement("div");
+            row.className = "setting";
+            const label = document.createElement("p");
+            row.appendChild(label);
+            const input = document.createElement("input");
+            input.type = "range",
+            input.min = "0",
+            input.max = (stops.length - 1).toString(),
+            input.step = "1",
+            input.value = index.toString();
+            const chosen = () => stops[parseInt(input.value, 10)]
+              , show = () => label.textContent = title + ": " + format(chosen(), current)
+              , apply = () => {
+                pending.set(key, chosen()),
+                settings.updateSettings(Array.from(pending))
+            };
+            input.addEventListener("input", ( () => {
+                onRelease || apply(),
+                show()
+            }
+            )),
+            input.addEventListener("change", ( () => {
+                onRelease ? apply() : C.get(ui, ws, "f").refreshCulling()
+            }
+            )),
+            show(),
+            row.appendChild(input),
+            C.get(ui, ks, "f").appendChild(row)
+        }
         const DEVICE_PRESET_STORAGE_KEY = "_nswsDevicePreset";
         const POLYFX_PRESET_STORAGE_KEY = "_polyfxGraphicsPreset";
         const DEVICE_PRESETS = [
@@ -64401,7 +64413,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsWaterQuality = () => this.getSetting(R.A.WaterQuality);
             }
             defaultSettings() {
-                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"], [R.A.HudFade, "true"], [R.A.CheckpointNumbers, "false"]])
+                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"], [R.A.HudFade, "true"], [R.A.CheckpointNumbers, "false"], [R.A.AutoResolution, "auto"], [R.A.ShadowDistance, "full"]])
             }
             defaultKeyBindings() {
                 return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]]])
