@@ -10,8 +10,8 @@
 //   those marks are in the melt map too, at the water's level, and freeze shut again the way tracks fill back up.
 (function () {
     "use strict";
-    const FULL_AFTER = 80; // seconds on a track until the snow is at its deepest
-    const START_AT = 0.3; // how much of it is there at first
+    const FULL_AFTER = 60; // seconds on a track until the snow is at its deepest
+    const START_AT = 0.45; // how much of it is there at first
     const REFILL = 45; // seconds for a melted mark to fill two thirds back up
     const DEPTH = 0.27; // metres
     // How much detail the snow has. range: how far out the 3D layer goes. steps and sun: looks into the snow per pixel, for
@@ -36,6 +36,7 @@
     let clock = 0;
     let amount = START_AT;
     const THICKEST = 3, THICK_AFTER = 300; // metres of ice, after this many seconds: quick at first, then slower
+    const ICE_AFTER = 50; // seconds until water is frozen right over
     let iceAge = 0;
 
     const U = {
@@ -142,14 +143,20 @@ float snMelted(vec3 w) {
 vec4 snRough(vec2 xz, float lod) { return textureLod(snNoise, xz * 0.03125, lod); }
 // The same picture turned and seen at another size, so the drifts don't repeat across a track.
 float snWide(vec2 xz) { return textureLod(snNoise, vec2(xz.x * 0.8 - xz.y * 0.6, xz.x * 0.6 + xz.y * 0.8) * 0.0083, 0.0).r; }
+// Fine grain at this pixel, -0.5 to 0.5: it breaks up every soft edge below.
+float snBit = 0.0;
+float snBitAt(vec2 xz, float lod, float px) {
+  return ((textureLod(snNoise, xz.yx * 0.21, lod + 2.7).g - 0.5) * 0.9 + (textureLod(snNoise, xz * 0.83, lod + 4.7).g - 0.5) * 1.1 * (1.0 - smoothstep(0.02, 0.07, px))) * (1.0 - smoothstep(0.06, 0.2, px)) * min(snFine, 1.0);
+}
 // The thin fall between the drifts: it gives out grain by grain towards a shelter.
-float snDust(vec2 r, float open) { return smoothstep(0.95, 0.1, r.y - 0.35 * snAmount) * smoothstep(0.7 * r.y - 0.3, 0.7 * r.y + 0.15, open) * smoothstep(0.0, 0.1, open); }
+float snDust(vec2 r, float open) { float d = r.y - 0.35 * snAmount - 1.1 * snBit; return mix(smoothstep(0.95, 0.1, d), smoothstep(0.52, 0.28, d), min(snFine, 1.0)) * smoothstep(0.7 * r.y - 0.3, 0.7 * r.y + 0.15, open) * smoothstep(0.0, 0.1, open); }
 // What a wheel leaves: a thin packed layer, worn through where the grain is low.
-float snPacked(vec2 r, float m) { return 1.0 - smoothstep(0.2, 0.75, m) * mix(0.8, 0.3, smoothstep(0.36, 0.64, 0.6 * r.y + 0.4 * r.x)); }
+float snPacked(vec2 r, float m) { return 1.0 - smoothstep(0.2, 0.75, m) * mix(0.8, 0.3, smoothstep(0.36, 0.64, 0.6 * r.y + 0.4 * r.x + 0.8 * snBit)); }
 // How far the drifts have closed over a point: flat faces first, slopes later.
 float snDrift(vec2 r, float wide, float up, float open) {
   float x = snAmount * 1.3 - 0.12 - 0.55 * (1.0 - up) - (0.46 * r.r + 0.18 * mix(0.5, r.g, up * up) + 0.36 * wide), n = 0.2 + 0.4 * r.x + 0.15 * r.y;
-  return smoothstep(-0.12, 0.2, x) * smoothstep(n - 0.25, n + 0.25, open) * smoothstep(0.0, 0.2, open);
+  x += 0.3 * snBit * (1.0 - smoothstep(0.1, 0.4, x));
+  return mix(smoothstep(-0.12, 0.2, x), smoothstep(-0.03, 0.12, x), min(snFine, 1.0)) * smoothstep(n - 0.25, n + 0.25, open) * smoothstep(0.0, 0.2, open);
 }
 void main() {`;
 
@@ -188,6 +195,7 @@ void main() {`;
     if (snUp > 0.0 && !snWet(snW)) {
       vec4 snR = textureGrad(snNoise, snW.xz * 0.03125, snDx.xz * 0.03125, snDy.xz * 0.03125);
       vec2 snG = (snR.ba - 0.5) * 2.0;
+      snBit = snBitAt(snW.xz, log2(max(length(snDx), length(snDy)) * 30.0) , max(length(snDx), length(snDy)));
       float snM = snMelted(snW), snO = snOpen(snW, snTopBias, snG * 0.5);
       float snD = snDrift(snR.rg, snWide(snW.xz), snUp, snO);
       // a dusting everywhere, thicker where the grain is high, and the drifts over it
@@ -236,6 +244,7 @@ void main() {`;
   #if SN_SUN > 2
     if (snFar < 30.0) snJag = (textureLod(snNoise, snP.xz * 0.27, snLod + 1.0).ba - 0.5) * 0.3 + (textureLod(snNoise, snP.xz * 0.9, snLod + 2.0).ba - 0.5) * 0.12;
   #endif
+  snBit = snBitAt(snP.xz, log2(snFar * 0.035), snFar * 0.0012);
   // from further away the depth is under a pixel
   float snSteps = snFar < 14.0 ? float(SN_STEPS) : snFar < 30.0 ? min(5.0, float(SN_STEPS)) : 2.0;
   // height over the surface falls evenly along the ray
@@ -319,9 +328,9 @@ void main() {`;
 
     // ---------- ice ----------
 
-    // Cracked plates: x how far to the nearest crack in metres, y the plate's own random number.
+    // Cracked plates: x how far to the nearest crack, y the plate's own random number, zw the way to its middle.
     const ICE_FUNCS = `
-vec2 snCell(vec2 p) {
+vec4 snPlate(vec2 p) {
   ivec2 c = ivec2(floor(p)); vec2 f = fract(p), near = vec2(9.0), next = vec2(9.0); float d1 = 99.0, d2 = 99.0, id = 0.0;
   for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) {
     ivec2 k = c + ivec2(i, j);
@@ -330,7 +339,16 @@ vec2 snCell(vec2 p) {
     float d = dot(o, o);
     if (d < d1) { d2 = d1; next = near; d1 = d; near = o; id = float(h >> 20) / 4095.0; } else if (d < d2) { d2 = d; next = o; }
   }
-  return vec2((d2 - d1) / (2.0 * max(length(next - near), 0.001)), id);
+  return vec4((d2 - d1) / (2.0 * max(length(next - near), 0.001)), id, near);
+}
+vec2 snCell(vec2 p) { return snPlate(p).xy; }
+// The pieces ice breaks into: all of a piece goes at once. x to its edge in metres, y its number, z how broken it is
+// (from 1 it is gone), w how hard it was hit.
+const float snShard = 1.05;
+vec4 snPiece(vec3 w) {
+  vec4 c = snPlate(w.xz * snShard);
+  float b = snMelted(vec3(w.x + c.z / snShard, w.y, w.z + c.w / snShard));
+  return vec4(c.x / snShard, c.y, b / (0.3 + 0.3 * c.y), b);
 }
 void main() {`;
     const FRAG_ICE = `#include <normal_fragment_maps>
@@ -341,64 +359,76 @@ void main() {`;
     float snUp = smoothstep(0.75, 0.95, abs(snN.y));
     if (snUp > 0.0) {
       vec4 snR = textureGrad(snNoise, snW.xz * 0.03125, snDx.xz * 0.03125, snDy.xz * 0.03125);
-      vec2 snG = (snR.ba - 0.5) * 2.0;
-      float snV = snWide(snW.xz), snFar = length(snW - cameraPosition), snPx = max(length(snDx.xz), length(snDy.xz));
-      // it closes over in patches that grow into each other
-      float snGrow = snIce * 1.62 - 0.24 - (0.5 * snR.r + 0.5 * snV);
-      // close up the drifts are too coarse: finer grain and small plates give every edge its shape
-      float snNear = min(snFine, 1.0) * (1.0 - smoothstep(0.02, 0.12, snPx));
       vec4 snR2 = textureGrad(snNoise, snW.zx * 0.19, snDx.zx * 0.19, snDy.zx * 0.19);
-      float snBits = (snR2.g - 0.5) * 0.8 + (snR2.r - 0.5) * 0.4;
-      vec2 snBit = snNear > 0.0 ? snCell(snW.xz * 2.3 + (snR2.ba - 0.5) * 0.5) : vec2(0.2, 0.5);
-      vec4 snR3 = snFine > 1.5 ? textureGrad(snNoise, snW.xz * 0.71, snDx.xz * 0.71, snDy.xz * 0.71) : vec4(0.5);
-      snGrow += ((snBit.y - 0.5) * 0.09 + snBits * 0.05) * snNear;
-      float snSoft = clamp(fwidth(snGrow), 0.002, 0.05);
-      // the thinnest ice is clear, with a bright rim where it ends
-      float snThin = smoothstep(-0.07 - snSoft, -0.07 + snSoft, snGrow) * snUp, snF = smoothstep(-snSoft, snSoft, snGrow) * snUp;
-      float snRim = snThin * (1.0 - smoothstep(0.004, 0.012 + snSoft, abs(snGrow + 0.066))) * snNear;
-      float snB = snMelted(snW);
-      vec2 snBent = snW.xz + snG * 0.35;
-      vec2 snBig = snCell(snBent * 0.21);
-      float snLine = (1.0 - smoothstep(0.012, 0.035 + snPx, snBig.x * 4.8)) * (0.35 + 0.65 * smoothstep(0.35, 0.6, snR.r)) * min(1.0, 0.06 / (0.03 + snPx));
-      float snTone = 0.0; vec2 snLean = vec2(0.0);
-      if (snB > 0.02) {
-        // broken: shards, fewer and further apart the harder it was hit
-        vec2 snS = snCell(snBent * 1.15);
-        float snEdge = snS.x / 1.15, snHole = smoothstep(0.02, 0.12, snB);
-        float snGap = 0.015 + 0.16 * snB * snB;
-        float snIn = smoothstep(snGap, snGap + 0.03 + snPx, snEdge) * (1.0 - step(0.16 + 0.55 * snS.y, snB) * step(snS.y, 0.86));
-        snLine = max(snLine, snHole * (1.0 - smoothstep(snGap + 0.02, snGap + 0.05 + snPx, snEdge)));
-        float snKeep = mix(1.0, snIn, smoothstep(0.08, 0.2, snB));
-        snF *= snKeep;
-        snThin *= snKeep;
-        snRim *= snKeep;
-        snTone = (snS.y - 0.5) * 0.22 * snHole;
-        snLean = (vec2(snS.y, fract(snS.y * 17.0)) - 0.5) * 0.3 * snB;
-      }
-      float snHoar = 0.3 * snR.g + 0.7 * snV + snBits * 0.22 * snNear;
-      float snFrost = smoothstep(0.46, 0.62, snHoar) * (0.35 + 0.4 * smoothstep(0.35, 0.65, snR2.g)) + 0.35 * (1.0 - smoothstep(0.02, 0.16, snGrow));
-      float snCover = snOpen(snW, snTopBias, snG * 0.5) * smoothstep(0.56, 0.62 + snSoft, 0.6 * snR.r + 0.4 * snV + snBits * 0.1 * snNear) * smoothstep(0.5, 1.0, snIce) * (1.0 - smoothstep(0.02, 0.1, snB));
       float snRich = snFine > 1.5 ? 1.0 : 0.0;
-      // frost grows in fine needles
-      snFrost = clamp(snFrost + snRich * snNear * ((snR3.g - 0.5) * 1.5 * smoothstep(0.05, 0.4, snFrost) + (snR3.r - 0.5) * 0.25), 0.0, 1.0);
-      vec3 snCol = mix(mix(vec3(0.27, 0.46, 0.57), vec3(0.13, 0.28, 0.36), snRich), vec3(0.6, 0.71, 0.78), snFrost) + snTone;
-      float snDeep = min(snThick / 3.0, 1.0);
+      vec4 snR3 = snRich > 0.0 ? textureGrad(snNoise, snW.xz * 0.71, snDx.xz * 0.71, snDy.xz * 0.71) : vec4(0.5);
+      vec2 snG = (snR.ba - 0.5) * 2.0;
       vec3 snRay = normalize(snW - cameraPosition);
-      vec2 snSlide = snRay.xz / max(-snRay.y, 0.3);
+      vec2 snSlide = snRay.xz / max(-snRay.y, 0.3); // how far a look goes sideways per metre down
+      float snV = snWide(snW.xz), snFar = length(snW - cameraPosition), snPx = max(length(snDx.xz), length(snDy.xz));
+      float snNear = 1.0 - smoothstep(0.02, 0.12, snPx), snDeep = min(snThick / 3.0, 1.0);
+      float snBits = ((snR2.g - 0.5) * 0.9 + (snR3.g - 0.5) * 0.7) * snNear;
+
+      // floes: each freezes in its own time, grows out from its middle, and they join up
+      vec2 snBent = snW.xz + snG * 0.35 + (snR2.ba - 0.5) * 0.3;
+      vec4 snFl = snPlate(snBent * 0.36);
+      float snEdge = snFl.x / 0.36, snWhen = 0.55 * smoothstep(0.32, 0.68, textureLod(snNoise, (snBent + snFl.zw / 0.36) * 0.03125, 2.0).r) + 0.45 * snFl.y;
+      float snGo = clamp((snIce * 1.55 - snWhen) / 0.5, 0.0, 1.0);
+      float snIn = snGo > 0.0 ? snEdge - 1.25 * (1.0 - snGo) * (1.0 - snGo) + 0.03 + snBits * 0.22 * (1.0 - 0.8 * snGo) : -1.0;
+      float snAA = max(snPx * 0.75, 0.004);
+      float snFloe = smoothstep(-snAA, snAA, snIn);
+      // the water between them: soft ice first, then clear
+      float snGrow = snIce * 1.9 - 0.85 - 0.5 * snR.r - 0.2 * snV + snBits * 0.12;
+      float snBetween = smoothstep(-0.02 - snPx * 0.2, 0.05 + snPx * 0.2, snGrow);
+      float snWhole = max(snFloe, snBetween);
+
+      // broken by a car: whole pieces go, the ones around them crack
+      float snB = snMelted(snW), snKeep = 1.0, snCrack = 0.0, snRaft = 0.0, snTone = (snFl.y - 0.5) * 0.05 * snFloe, snGone = 0.0;
+      vec2 snLean = vec2(0.0);
+      vec4 snS = vec4(1.0, 0.5, 0.0, 0.0);
+      if (snB > 0.0 || snMelted(snW + vec3(0.8, 0.0, 0.0)) + snMelted(snW - vec3(0.8, 0.0, 0.0)) + snMelted(snW + vec3(0.0, 0.0, 0.8)) + snMelted(snW - vec3(0.0, 0.0, 0.8)) > 0.0) {
+        snS = snPiece(snW);
+        float snGive = smoothstep(0.12, 0.4, snS.z), snAt = snS.x + snBits * 0.03;
+        snGone = step(1.0, snS.z);
+        snKeep = mix(1.0, smoothstep(-snAA, snAA, snAt - 0.012 - 0.05 * snGive), snGive);
+        snCrack = snGive * (1.0 - smoothstep(0.03, 0.075 + snPx, snAt)) * (1.0 - snGone);
+        float snOwn = fract(snS.y * 61.0);
+        snTone += (snOwn - 0.5) * 0.16 * snGive;
+        snLean = (vec2(snOwn, fract(snS.y * 17.0)) - 0.5) * (0.12 + 0.2 * snGone) * snGive;
+      }
+      // some of them stay afloat in the hole, fewer where the car went in (kept out of the block above: there the value came out as 0)
+      float snOff = snS.x + snBits * 0.03 - 0.045 - 0.09 * fract(snS.y * 23.0);
+      snRaft = snGone * step(0.45 + 0.3 * snS.w, fract(snS.y * 61.0)) * smoothstep(-snAA, snAA, snOff);
+      // and crumbs between
+      vec2 snC2 = snRich > 0.0 ? snCell(snW.xz * 5.2 + snG) : vec2(0.0);
+      float snC3 = snGone * step(0.7, snC2.y) * smoothstep(-snAA, snAA, snC2.x / 5.2 - 0.02 - 0.03 * fract(snC2.y * 37.0)) * (1.0 - 0.6 * smoothstep(0.7, 1.0, snS.w)) * (1.0 - smoothstep(0.03, 0.06, snPx));
+      snKeep = mix(snKeep, max(snRaft, snC3), snGone);
+      snCrack = max(snCrack, max(snRaft * (1.0 - smoothstep(0.015, 0.05 + snPx, snOff)), snC3 * 0.7 * (1.0 - snRaft)));
+      float snF = snWhole * snKeep * snUp;
+
+      // frost: thick on young floes and along their rims, in patches later
+      float snHoar = 0.35 * snR.g + 0.65 * snV + snBits * 0.3 + (snFl.y - 0.5) * 0.1 * snFloe;
+      float snFrost = smoothstep(0.45, 0.6, snHoar) * (0.4 + 0.45 * smoothstep(0.35, 0.65, snR2.g + (snR3.g - 0.5) * 0.7));
+      snFrost = max(snFrost, snFloe * (0.62 * (1.0 - 0.75 * snGo) * (1.0 - smoothstep(0.0, 0.2 + 0.25 * snFl.y, snIn + snBits * 0.2)) + 0.24 * (1.0 - snGo)));
+      snFrost = clamp(snFrost + snRich * snNear * (snR3.r - 0.5) * 0.4 + snRaft * 0.25, 0.0, 1.0);
+      // where two floes met there is a raised seam
+      float snSeam = snGo * (1.0 - smoothstep(0.005, 0.012 + 0.07 * snR2.r * snR2.r + snPx, snEdge + snBits * 0.05)) * min(1.0, 0.07 / (0.05 + snPx)) * (0.15 + 0.85 * smoothstep(0.38, 0.62, 0.5 * snR.r + 0.5 * snR2.r));
+      float snCover = snOpen(snW, snTopBias, snG * 0.5) * smoothstep(0.55, 0.6 + snPx, 0.55 * snR.r + 0.35 * snV + 0.1 * snFl.y + snBits * 0.22) * smoothstep(0.35, 0.9, snIce) * (1.0 - smoothstep(0.02, 0.1, snB)) * (1.0 - snRaft);
+
+      vec3 snCol = mix(vec3(0.15, 0.31, 0.39), vec3(0.62, 0.72, 0.785), snFrost) + snTone;
       snCol = mix(snCol, snCol * vec3(0.8, 0.93, 1.0) + vec3(0.0, 0.01, 0.02), snDeep);
-      if (snRich > 0.0 && snFar < 70.0) {
+      if (snRich > 0.0 && snFar < 70.0 && snF > 0.0) {
         // cracks as sheets that go down into the ice, and bubbles frozen in on their way up
         float snSee = (1.0 - smoothstep(40.0, 70.0, snFar)) * (1.0 - 0.8 * snFrost), snSheet = 0.0, snAir = 0.0;
-        float snTo = 0.12 + min(snThick, 2.5) * 0.35;
+        float snTo = 0.1 + min(snThick, 2.5) * 0.35;
         // each pixel looks at slightly other depths, so the sheets have no steps
         float snDither = fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))));
         for (int i = 1; i <= 5; i++) {
           float d = (float(i) - snDither) * 0.2;
-          vec2 at = snBent + snSlide * snTo * d;
-          float e = snCell(at * 0.21).x * 4.8;
+          float e = snPlate((snW.xz + snG * 0.35 + snSlide * snTo * d) * 0.21).x * 4.8;
           snSheet = max(snSheet, (1.0 - smoothstep(0.0, 0.05 + 0.1 * d + snPx, e)) * (1.0 - 0.75 * d));
           if (i > 3) continue;
-          vec2 b = (snBent + snSlide * snTo * float(i) * 0.28 + float(i) * 3.7) * 3.4, bc = floor(b);
+          vec2 b = (snW.xz + snG * 0.35 + snSlide * snTo * float(i) * 0.28 + float(i) * 3.7) * 3.4, bc = floor(b);
           float id = fract(sin(dot(mod(bc, 2048.0), vec2(41.3, 289.1))) * 43758.5453);
           if (id > 0.62) {
             float big = 0.05 + 0.24 * fract(id * 57.0) * fract(id * 211.0), off = length(fract(b) - 0.5 - 0.2 * (vec2(fract(id * 91.0), fract(id * 137.0)) - 0.5));
@@ -407,16 +437,18 @@ void main() {`;
           }
         }
         snAir *= smoothstep(0.5, 0.66, snWide(snW.xz * 5.0)) * (1.0 - smoothstep(0.06, 0.2, snPx));
-        snCol = mix(snCol, vec3(0.5, 0.71, 0.8), snSheet * 0.55 * snSee);
+        snCol = mix(snCol, vec3(0.5, 0.71, 0.8), snSheet * 0.55 * snSee * smoothstep(0.0, 0.12, snDeep));
         snCol = mix(snCol, vec3(0.72, 0.85, 0.9), snAir * 0.5 * snSee);
-      } else if (snDeep > 0.1 && snFine > 0.0 && snFar < 90.0) {
-        float snLow = snCell((snBent + snSlide * snThick * 0.3) * 0.21).x;
-        snCol = mix(snCol, vec3(0.62, 0.74, 0.82), (1.0 - smoothstep(0.02, 0.1 + snPx, snLow * 4.8)) * 0.35 * snDeep * (1.0 - smoothstep(50.0, 90.0, snFar)));
+      } else if (snFar < 90.0) {
+        float snLow = snCell((snBent + snSlide * snThick * 0.2) * 0.21).x;
+        snCol = mix(snCol, vec3(0.62, 0.74, 0.82), (1.0 - smoothstep(0.02, 0.1 + snPx, snLow * 4.8)) * 0.45 * (1.0 - smoothstep(50.0, 90.0, snFar)));
       }
-      snCol = mix(snCol, vec3(0.74, 0.8, 0.85), snLine * 0.8);
-      snCol = mix(snCol, ${SNOW}, snCover * 0.8);
-      vec2 snT = -snG * (0.05 + 0.25 * snCover) - (snR2.ba - 0.5) * (0.06 + 0.3 * snCover) * snNear + snLean;
-      snT -= snRich * snNear * (snR3.ba - 0.5) * (0.03 + 0.35 * snFrost + 0.4 * snCover);
+      snCol = mix(snCol, vec3(0.72, 0.8, 0.85), max(snSeam * 0.6, snCrack * 0.85));
+      snCol = mix(snCol, ${SNOW}, snCover * 0.85);
+      vec2 snT = -snG * (0.05 + 0.25 * snCover) - (snR2.ba - 0.5) * (0.06 + 0.5 * snCover + 0.25 * snFrost) * snNear + snLean;
+      snT -= snRich * snNear * (snR3.ba - 0.5) * (0.03 + 0.45 * snFrost + 0.5 * snCover);
+      // rims and seams stand up a little
+      if (snPx < 0.1) snT += normalize(snFl.zw + 1e-5) * 0.4 * (1.0 - smoothstep(0.0, 0.12, abs(snIn - 0.06))) * snFloe * (1.0 - 0.7 * snGo);
       if (snRich > 0.0) {
         // clear ice is a mirror at a low angle
         vec3 snTo = reflect(snRay, normalize(snN + vec3(snT.x, 0.0, snT.y)));
@@ -424,25 +456,31 @@ void main() {`;
         vec3 snSky = mix(vec3(0.72, 0.84, 0.93), vec3(0.2, 0.45, 0.78), smoothstep(0.0, 0.55, snTo.y));
         snCol = mix(snCol, snSky, min(snBack * 1.15, 0.85) * (1.0 - 0.75 * snFrost) * (1.0 - snCover));
       }
-      float snClear = snThin * (1.0 - snF);
-      diffuseColor = mix(diffuseColor, vec4(0.3, 0.52, 0.66, 0.72), snClear * 0.6);
-      diffuseColor = mix(diffuseColor, vec4(0.72, 0.82, 0.88, 0.95), snRim * 0.7);
-      diffuseColor.rgb = mix(diffuseColor.rgb, snCol, snF);
-      diffuseColor.a = mix(diffuseColor.a, mix(0.8, 0.97, snDeep) + 0.02 * max(snFrost, snCover), snF);
-      if (snB > 0.1 && snF < 1.0 && snRay.y < 0.0) {
+
+      // open water: soft new ice in it, and the pale foot of a floe under the surface
+      float snOpenW = 1.0 - snF;
+      float snMush = snOpenW * smoothstep(0.0, 0.35, snIce) * (1.0 - snGone) * (0.1 + 0.32 * smoothstep(0.3, 0.8, 0.5 * snV + 0.5 * snR.r + snBits * 0.35) + 0.1 * smoothstep(0.45, 0.6, snR3.r) * snNear);
+      diffuseColor = mix(diffuseColor, vec4(0.36, 0.55, 0.65, 0.85), snMush * snUp);
+      float snFoot = snGo > 0.0 ? smoothstep(-0.1 - 0.25 * min(snThick, 1.0), 0.0, snIn) * (1.0 - snFloe) * (1.0 - snGone) : 0.0;
+      diffuseColor = mix(diffuseColor, vec4(0.33, 0.6, 0.7, 0.9), snFoot * 0.7 * snUp);
+      if (snGone > 0.5 && snKeep < 1.0 && snWhole > 0.0 && snRay.y < 0.0) {
         // through the hole, the broken side of the ice around it
-        float snCut = min(snThick * 0.4, 1.0), snWall = 0.0, snAtD = 1.0;
-        float snCuts = snRich > 0.0 ? 12.0 : 4.0;
-        for (float i = snCuts; i > 0.0; i--) {
+        float snCut = 0.05 + min(snThick * 0.3, 0.8), snWall = 0.0, snAtD = 1.0, snCuts = snRich > 0.0 ? 7.0 : 3.0;
+        for (float i = 1.0; i <= snCuts; i++) {
           float d = i / snCuts;
-          if (snMelted(snW + vec3(snSlide.x, 0.0, snSlide.y) * snCut * d) < 0.2) { snWall = 1.0; snAtD = d; }
+          if (snPiece(snW + vec3(snSlide.x, 0.0, snSlide.y) * snCut * d).z < 1.0) { snWall = 1.0; snAtD = d - 0.5 / snCuts; break; }
         }
-        diffuseColor = mix(diffuseColor, vec4(mix(vec3(0.66, 0.8, 0.88), vec3(0.2, 0.45, 0.62), snAtD), 0.95), snWall * (1.0 - snF) * 0.85);
+        vec3 snSide = mix(vec3(0.6, 0.75, 0.82), vec3(0.16, 0.38, 0.5), smoothstep(0.0, 1.0, snAtD)) * (0.85 + 0.5 * (snR2.g - 0.5) + 0.35 * (snR3.g - 0.5));
+        diffuseColor = mix(diffuseColor, vec4(snSide, 0.95), snWall * snWhole * snOpenW);
+        snK = snWall * snWhole * snOpenW * 0.6;
       }
-      roughnessFactor = mix(roughnessFactor, mix(0.16, 0.07, snRich) + 0.4 * snFrost + 0.4 * snCover, max(snF, snClear * 0.5));
+      diffuseColor.rgb = mix(diffuseColor.rgb, snCol, snF);
+      diffuseColor.a = mix(diffuseColor.a, mix(0.86, 0.97, snDeep) + 0.02 * max(snFrost, snCover), snF);
+      roughnessFactor = mix(roughnessFactor, mix(0.16, 0.08, snRich) + 0.45 * snFrost + 0.4 * snCover, snF);
+      roughnessFactor = mix(roughnessFactor, 0.45, snMush);
       metalnessFactor *= 1.0 - snF;
-      normal = normalize(mix(normal, (viewMatrix * vec4(normalize(snN + vec3(snT.x, 0.0, snT.y)), 0.0)).xyz, max(snF, snClear * 0.8)));
-      snK = snF * mix(1.0, 0.55 + 0.45 * max(snFrost, snCover), snRich);
+      normal = normalize(mix(normal, (viewMatrix * vec4(normalize(snN + vec3(snT.x, 0.0, snT.y)), 0.0)).xyz, max(snF, snMush * 0.7)));
+      snK = max(snK, snF * mix(1.0, 0.55 + 0.45 * max(snFrost, snCover), snRich));
     }
     else {
       // An open side of the water (the walls between joined blocks aren't drawn): frozen from the waterline down, in
@@ -1425,13 +1463,13 @@ void main() {
             U.snOn.value = on ? 1 : 0;
             if (on) {
                 amount = Math.min(1, amount + (dt * (1 - START_AT)) / FULL_AFTER);
-                if (U.snIce.value > 0) iceAge += dt;
+                iceAge += dt;
                 scan(scene);
                 const until = performance.now() + (old.length ? 4 : 2);
                 while (todo.length && performance.now() < until) build(todo.pop());
             } else if (layers.size) clearLayers();
                         U.snAmount.value = 0.15 + 0.95 * amount;
-            U.snIce.value = Math.max(0, Math.min(1, (amount - START_AT - 0.03) / (0.9 - START_AT)));
+            U.snIce.value = Math.min(1, 0.16 + iceAge / ICE_AFTER);
             U.snThick.value = THICKEST * Math.sqrt(Math.min(1, iceAge / THICK_AFTER));
             U.snDepth.value = DEPTH * (0.35 + 0.65 * amount);
             const range = (U.snRange.value = level.range * reach);

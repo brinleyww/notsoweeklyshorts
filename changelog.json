@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.28",
+        "changes": [
+            "Water now freezes in floes that grow and join up, instead of blurry patches",
+            "Driving into ice breaks it into real pieces: cracked slabs, floating chunks and a thick broken edge",
+            "Fixed an ice outline showing up in water that had not frozen yet",
+            "Crisper, grainier snow edges, and tracks start with more snow on them"
+        ]
+    },
+    {
         "version": "v15.27",
         "changes": [
             "Snowballs: press and drag along the snow in the menus to roll one, let go to throw it. It lands on other buttons, and you can catch it in the air",
