@@ -1145,6 +1145,7 @@
         if (t.mode && t.mode !== "normal") c.appendChild(chip(MODE_NAME[t.mode] || t.mode, "nc-chip-strong"));
         if (isBE(t.code)) {
             const be = chip("Better Editor");
+            be.prepend(Object.assign(h("img"), { src: "images/better_editor.svg", alt: "" }));
             be.title = "Uses Better Editor blocks, which download the first time you play one";
             c.appendChild(be);
         }
@@ -1453,6 +1454,7 @@
 .nc-ctl{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;}
 .nc-num{flex:none;width:34px;text-align:center;font-size:21px;opacity:.7;}
 .nc-chip{font-size:13px;padding:2px 8px;border:1px solid rgba(255,255,255,.3);white-space:nowrap;opacity:.8;}
+.nc-chip>img{height:1em;margin-right:5px;vertical-align:-.12em;}
 .nc-chip-strong{border-color:#8f8ff0;opacity:1;}
 .nc-code{font-size:24px;letter-spacing:2px;margin-right:6px;user-select:all;}
 .nc-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px;}

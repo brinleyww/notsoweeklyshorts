@@ -1767,6 +1767,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
 .nt-chip{padding:2px 8px;font-size:13px;color:#fff;background:#192042;clip-path:polygon(4px 0,100% 0,calc(100% - 4px) 100%,0 100%);white-space:nowrap;}
 .nt-chip.mode{box-shadow:inset 0 -2px 0 #8f8ff0;}
 .nt-chip.be{color:#cfd3ff;}
+.nt-chip.be>img{height:1em;margin-right:5px;vertical-align:-.12em;}
 .nt-launch{z-index:100700;flex-direction:column;background:#192042;opacity:0;transition:opacity .3s;pointer-events:none;}
 .nt-launch.on{opacity:1;pointer-events:auto;}
 .nt-lcard{display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px;transform:translateY(14px) scale(.98);transition:transform .5s ease-out;}
@@ -2116,7 +2117,11 @@ select.nt-select{padding-right:10px;cursor:pointer;}
         const meta = el("div", "nt-meta");
         meta.appendChild(el("span", null, info.author ? "by " + info.author : "no author"));
         if (info.env) meta.appendChild(el("span", null, info.env));
-        if (info.kind === "be") meta.appendChild(el("span", "nt-chip be", "Better Editor"));
+        if (info.kind === "be") {
+            const chip = el("span", "nt-chip be", "Better Editor");
+            chip.prepend(Object.assign(el("img"), { src: "images/better_editor.svg", alt: "" }));
+            meta.appendChild(chip);
+        }
         if (allModes || normMode(info.mode) !== "normal") meta.appendChild(el("span", "nt-chip mode", MODE_LABEL[normMode(info.mode)]));
         if (extra) meta.appendChild(el("span", null, extra));
         return meta;

@@ -23,6 +23,7 @@
 .nsws-update>h2{margin:0;padding:14px 20px 0 20px;font-size:38px;font-weight:normal;text-align:center;color:var(--text-color);}
 .nsws-update>h3{margin:0;padding:6px 20px 14px 20px;font-size:22px;font-weight:normal;text-align:center;color:var(--text-color);opacity:.8;}
 .nsws-update>.version{margin:0 10px;padding:18px 20px;background-color:var(--surface-secondary-color);font-size:48px;text-align:center;color:var(--text-color);overflow-wrap:anywhere;}
+.nsws-update>.version img{height:.85em;margin-right:.3em;vertical-align:-.08em;}
 .nsws-update>.version>span{display:block;margin-bottom:8px;font-size:18px;opacity:.6;}
 .nsws-update>.version>small{display:block;margin-top:6px;font-size:24px;color:#8fd8ff;}
 .nsws-update>.warn{margin:10px 10px 0 10px;padding:12px 20px;background-color:var(--surface-secondary-color);color:#ff9a9a;font-size:20px;}
@@ -321,10 +322,12 @@
         const version = document.createElement("div");
         version.className = "version";
         version.innerHTML = "<span>Latest version</span>";
+        const mark = () => Object.assign(document.createElement("img"), { src: "images/better_editor.svg", alt: "" });
+        if (!pending) version.append(mark());
         version.append(pending ? pending.name || "New version" : pendingBE.name);
         if (pending && pendingBE) {
             const editor = document.createElement("small");
-            editor.textContent = "+ " + pendingBE.name;
+            editor.append("+ ", mark(), pendingBE.name);
             version.appendChild(editor);
         }
         box.appendChild(version);

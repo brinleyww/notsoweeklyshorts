@@ -42,6 +42,7 @@
 #nsws-changelog .body{overflow-y:auto;padding:12px 20px 18px;}
 #nsws-changelog .ver{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;margin:14px 0 4px;font-size:24px;color:#ffc94a;}
 #nsws-changelog .ver.be{color:#8fd8ff;}
+#nsws-changelog .ver>img{height:20px;}
 #nsws-changelog .ver:first-child{margin-top:0;}
 #nsws-changelog .ver>span{font-size:15px;color:var(--text-color);opacity:.55;white-space:nowrap;}
 #nsws-changelog ul{margin:0;padding-left:24px;font-size:19px;}
@@ -380,6 +381,7 @@
             return version ? "Better Editor v" + version : "Better Editor";
         },
         cls: "ver be",
+        icon: "images/better_editor.svg",
     };
 
     // One changelog as a queue with release times, refilled a batch at a time.
@@ -439,6 +441,7 @@
         const ver = el("div", kind.cls);
         const title = document.createTextNode("");
         const stamp = el("span");
+        if (kind.icon) ver.appendChild(Object.assign(el("img"), { src: kind.icon, alt: "" }));
         ver.append(title, stamp);
         item.draw = () => {
             title.data = kind.title(entry, item.release);

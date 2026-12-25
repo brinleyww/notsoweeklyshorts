@@ -134,6 +134,7 @@
 #nsws-editor .nse-load{position:absolute;inset:0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#192042;}
 #nsws-editor .nse-load.hidden{display:none;}
 #nsws-editor .nse-load h2{margin:0;font-size:34px;font-weight:normal;font-style:italic;}
+#nsws-editor .nse-load h2>img{height:1em;margin-right:.4em;vertical-align:-.12em;}
 #nsws-editor .nse-lbar{position:relative;width:min(440px,72vw);height:6px;overflow:hidden;background:rgba(255,255,255,.15);}
 #nsws-editor .nse-lbar>div{position:absolute;top:0;bottom:0;left:0;width:0;background:#7272c2;transition:width .2s;}
 #nsws-editor .nse-load.busy .nse-lbar>div{width:35%;transition:none;animation:nseLoad 1.1s linear infinite;}
@@ -705,7 +706,7 @@
             setAutosave(!autosaveOn());
         });
         auto.appendChild(autoBtn);
-        const beOff = button("Turn off Better Editor", () => toggleBE(), "images/editor.svg");
+        const beOff = button("Turn off Better Editor", () => toggleBE(), "images/better_editor.svg");
         beOff.classList.add("nse-beoff");
         // On a phone these sit in a menu; on a wider screen the wrapper isn't there (display: contents) and they are in the bar.
         const more = el("div", "nse-more");
@@ -798,8 +799,11 @@
         const loaderFill = el("div");
         loaderBar.appendChild(loaderFill);
         const loaderText = el("p");
-        const loaderTitle = el("h2", null, "Better Editor");
-        loader.append(loaderTitle, loaderBar, loaderText);
+        const loaderTitle = el("span", null, "Better Editor");
+        const loaderIcon = Object.assign(el("img"), { src: "images/better_editor.svg", alt: "" });
+        const loaderHead = el("h2");
+        loaderHead.append(loaderIcon, loaderTitle);
+        loader.append(loaderHead, loaderBar, loaderText);
         frameBox.appendChild(loader);
         // A Build Off's last seconds, big over the editor.
         const final = el("div", "nse-final hidden");
@@ -815,7 +819,7 @@
         frameBox.appendChild(wait);
         host.append(bar, cup, info, fallback, frameBox);
         document.body.appendChild(host);
-        ui = { beOff, host, back, cupBack, bar, more, info, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
+        ui = { beOff, loaderIcon, host, back, cupBack, bar, more, info, auto, seg, help, note: noteEl, fallback, fbBox, fbCopy, frameBox, autoBtn, autoText, loader, loaderTitle, loaderText, loaderFill, send, cup, cupTop, cupGap, cupTitle, cupPhase, cupClock, cupStatus, cupWho, cupSend, cupMore, cupEnd, cupStart, wait, waitText, waitStart, cupLeave, cupWatch, cupWatchName, cupPrev, cupNext, cupFollow, cupStop, final, finalNum, finalText };
         renderCup();
         renderPicker();
         renderMode();
@@ -2203,6 +2207,7 @@
         ui.host.classList.toggle("cupmode", !!c);
         ui.send.style.display = c ? "none" : "";
         ui.loaderTitle.textContent = c ? "Build Off" : "Better Editor";
+        ui.loaderIcon.style.display = c ? "none" : "";
         if (c && ui.seg.parentNode !== ui.cupTop) ui.cupTop.insertBefore(ui.seg, ui.cupGap);
         else if (!c && ui.seg.parentNode !== ui.more) ui.more.prepend(ui.seg);
         clearInterval(cupTimer);

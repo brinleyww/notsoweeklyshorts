@@ -65963,7 +65963,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             if (!bar) {
                                 bar = document.createElement("div");
                                 bar.className = "nsws-beload";
-                                bar.innerHTML = '<p class="title">Loading Better Editor blocks</p><div class="track"><div></div></div><p class="sub"></p>';
+                                bar.innerHTML = '<p class="title"><img src="images/better_editor.svg" alt="">Loading Better Editor blocks</p><div class="track"><div></div></div><p class="sub"></p>';
                                 box.classList.add("nsws-beloading");
                                 box.appendChild(bar);
                             }
@@ -65975,7 +65975,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     if (!document.getElementById("nsws-beload-style"))
                         document.head.appendChild(Object.assign(document.createElement("style"), {
                             id: "nsws-beload-style",
-                            textContent: ".loading-spinner-container.nsws-beloading>.loading-spinner-ui{display:none;}.nsws-beload{width:min(420px,80vw);color:var(--text-color);text-align:center;}.nsws-beload>p{margin:0;}.nsws-beload>.title{font-size:24px;}.nsws-beload>.sub{font-size:16px;opacity:.75;}.nsws-beload>.track{position:relative;height:8px;margin:12px 0 8px;overflow:hidden;background:var(--surface-tertiary-color);}.nsws-beload>.track>div{position:absolute;top:0;bottom:0;left:0;width:0;background:var(--text-color);transition:width .2s;}.nsws-beload>.track.busy>div{width:35%;transition:none;animation:nsws-beload-busy 1.1s linear infinite;}@keyframes nsws-beload-busy{from{left:-35%;}to{left:100%;}}"
+                            textContent: ".loading-spinner-container.nsws-beloading>.loading-spinner-ui{display:none;}.nsws-beload{width:min(420px,80vw);color:var(--text-color);text-align:center;}.nsws-beload>p{margin:0;}.nsws-beload>.title{font-size:24px;}.nsws-beload>.title>img{height:.95em;margin-right:.4em;vertical-align:-.1em;}.nsws-beload>.sub{font-size:16px;opacity:.75;}.nsws-beload>.track{position:relative;height:8px;margin:12px 0 8px;overflow:hidden;background:var(--surface-tertiary-color);}.nsws-beload>.track>div{position:absolute;top:0;bottom:0;left:0;width:0;background:var(--text-color);transition:width .2s;}.nsws-beload>.track.busy>div{width:35%;transition:none;animation:nsws-beload-busy 1.1s linear infinite;}@keyframes nsws-beload-busy{from{left:-35%;}to{left:100%;}}"
                         }));
                     return {
                         progress(g, t) {

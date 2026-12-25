@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.29",
+        "changes": [
+            "Better Editor's new logo marks its tracks, updates and loading screens"
+        ]
+    },
+    {
         "version": "v15.28",
         "changes": [
             "Water now freezes in floes that grow and join up, instead of blurry patches",
