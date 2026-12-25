@@ -12055,7 +12055,7 @@ try {
             }
             setPart(t, e, i, r, s, n, a, o, l) {
                 const h = ji(this, _o, "f").getPart(r);
-                if (a != Ja.Default && !h.colors.has(a))
+                if (a != Ja.Default && !(self.__nswsCp?.cpHas ? self.__nswsCp.cpHas(h.colors, a) : h.colors.has(a)))
                     throw new Error("Track part color does not exist");
                 const c = io(s, n)
                   , A = new R(t * Fo.partSize,e * Fo.partSize,i * Fo.partSize)

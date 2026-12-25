@@ -34079,7 +34079,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 setPart(e, t, n, i, r, a, o, d, u) {
                     const p = m.get(this, s, "f").getPart(i);
-                    if (o != TrackPartColorId.Default && !p.colors.has(o))
+                    if (o != TrackPartColorId.Default && !(self.__nswsCp?.cpHas ? self.__nswsCp.cpHas(p.colors, o) : p.colors.has(o)))
                         throw new Error("Track part color does not exist");
                     const f = TrackPartTransform.rotationAndAxisToQuaternion(r, a)
                       , g = new THREE.Vector3(e * M.partSize,t * M.partSize,n * M.partSize)

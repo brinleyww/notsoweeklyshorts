@@ -1,10 +1,12 @@
 // Checkpoint colours and checkpoint numbers while driving, for Not So Weekly Shorts' own game (races, replays and
 // editor Tests run here, not in Better Editor's frame).
-// Colours: Better Editor's editor saves a colour per checkpoint in the part's colour byte (ids from 48, BE1 codes only).
-// Every checkpoint part gets a colour slot per colour (cpSlots, from the part's constructor in main.bundle.js and the
-// simulation worker, which loads this file first), and the track's meshes take the hidden Winter or Desert slot of a
-// coloured checkpoint on those tracks (cpSlot). The colours are Better Editor's tm_runtime.js CP_COLORS: keep them
-// identical. Loaded before main.bundle.js, so the table is there when the stock parts are made.
+// Colours: Better Editor's editor saves a colour per checkpoint in the part's colour byte (BE1 codes only). 48 to 55 are
+// the banner colours on ground that follows the environment, 56 to 79 the same eight on a fixed ground: 56 + (g - 1) * 8 + k
+// for ground g (1 Summer, 2 Winter, 3 Desert) and banner k. Every checkpoint part gets a colour slot per banner (cpSlots,
+// from the part's constructor in main.bundle.js and the simulation worker, which loads this file first) and hidden ones on
+// Winter and Desert ground, and the track's meshes take the slot of the ground a checkpoint really has (cpSlot), so 56 to 79
+// need none of their own. The colours and ids are Better Editor's (tm_runtime.js, CP_COLORS to cpSlot): keep them identical.
+// Loaded before main.bundle.js, so the table is there when the stock parts are made.
 // Numbers: the editor's white number in every checkpoint, also in races and replays when the Checkpoint numbers setting
 // is on (main.bundle.js calls __nswsCpNums.show with the track scene after building it, and set when the setting changes).
 (function () {
@@ -22,7 +24,14 @@
         ["Pink", 0.85, 0.12, 0.45],
         ["White", 0.8, 0.8, 0.8],
     ].map(([name, r, g, b], k) => ({ id: CP_FIRST + k, name, hex: linHex(r, g, b) }));
-    const isCpColor = (c) => c >= CP_FIRST && c < CP_FIRST + CP_COLORS.length;
+    // One set of banners for each ground: the environment's, Summer, Winter, Desert.
+    const isCpColor = (c) => c >= CP_FIRST && c < CP_FIRST + 4 * CP_COLORS.length;
+    // The banner's own id (48 to 55), or 0 for the yellow one.
+    const cpBanner = (c) => (isCpColor(c) ? CP_FIRST + ((c - CP_FIRST) % CP_COLORS.length) : 0);
+    // The ground's colour id: 0 follows the environment.
+    const cpGround = (c) => (isCpColor(c) ? Math.floor((c - CP_FIRST) / CP_COLORS.length) : c);
+    // Does a part with these colour slots (a Map) have this colour?
+    const cpHas = (slots, c) => slots.has(cpBanner(c) || c);
     const CP_HIDDEN = 256;
     const hiddenId = (c, env) => CP_HIDDEN + (c - CP_FIRST) * 4 + env;
     // Colour ids of the environments' own colours: Summer 1, Winter 2, Desert 3.
@@ -38,8 +47,13 @@
         }
         return out;
     }
-    const cpSlot = (color, envColor) => (isCpColor(color) && (envColor == 2 || envColor == 3) ? hiddenId(color, envColor) : color);
-    self.__nswsCp = { CP_COLORS, isCpColor, cpSlots, cpSlot };
+    function cpSlot(color, envColor) {
+        if (!isCpColor(color)) return color;
+        const ground = cpGround(color) || envColor,
+            banner = cpBanner(color);
+        return ground == 2 || ground == 3 ? hiddenId(banner, ground) : banner;
+    }
+    self.__nswsCp = { CP_COLORS, isCpColor, cpBanner, cpGround, cpHas, cpSlots, cpSlot };
     if (typeof document == "undefined") return;
 
     // ---- Numbers while driving ----

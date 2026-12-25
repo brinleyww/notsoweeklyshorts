@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.26",
+        "changes": [
+            "Auto deco in the track editor is much better: it builds real landscapes, villages and castles around your road, and you can type what you want, like a Christmas village",
+            "Checkpoints can have their own ground color as well as their banner color. Tracks that use it load, race and replay here"
+        ]
+    },
+    {
         "version": "v15.25",
         "changes": [
             "Snow piles up on buttons and panels, in the menus and in races. Point at a button to knock it off, or click to shake it all off",
