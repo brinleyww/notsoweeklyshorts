@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.25",
+        "changes": [
+            "Snow piles up on buttons and panels, in the menus and in races. Point at a button to knock it off, or click to shake it all off",
+            "Snowflakes fall over the main menu"
+        ]
+    },
+    {
         "version": "v15.24",
         "changes": [
             "Water no longer has snow under it. It slowly freezes over instead, and the ice breaks when you go through it",

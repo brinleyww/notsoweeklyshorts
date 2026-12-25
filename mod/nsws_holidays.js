@@ -18,7 +18,7 @@
     const testIn = local ? parseFloat(new URLSearchParams(location.search).get("newyear")) : NaN;
     const MIDNIGHT = Number.isFinite(testIn) ? Date.now() + testIn * 1000 : Date.UTC(YEAR, 0, 1);
 
-    const DEFAULTS = { drive: true, snow: "auto", detail: "auto", flakes: true, hat: true, theme: true, music: true, count: true, song: true };
+    const DEFAULTS = { drive: true, snow: "auto", detail: "auto", flakes: true, ui: true, hat: true, theme: true, music: true, count: true, song: true };
     let state = { ...DEFAULTS };
     try {
         state = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
@@ -222,6 +222,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         const on = inSeason();
         setClass(document.documentElement, "nsws-holidays", on && state.theme);
         window.NswsSnow?.set({ mode: on && state.drive ? snowMode() : "off", flakes: on && state.drive && state.flakes, detail: state.detail });
+        window.NswsUiSnow?.set({ menu: on && state.ui, race: on && state.ui && state.drive, flakes: state.flakes });
     }
 
     function choice(title, note, options, value, set) {
@@ -266,6 +267,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         }
         body.appendChild(el("h2", null, "Menu"));
         body.appendChild(toggle("Holiday menu", "Colours, lights and the hat on the logo.", "theme"));
+        body.appendChild(toggle("Snow on buttons and panels", "Piles up in the menus and on the race display. Point at a button to knock it off.", "ui"));
         body.appendChild(toggle("Holiday bells", "Every button you point at plays the next note of a carol, instead of the usual menu song.", "music"));
         body.scrollTop = at;
     }
