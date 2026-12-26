@@ -348,6 +348,8 @@ How a bot drives (all on the organizer's page, `src/bots/worker`, built to `mod/
   ledges, short jumps), and runs A* through the checkpoints to the finish. That works on ordinary
   roads; tracks built on walls, loops or long jumps it can't find a way through, and the bots then sit
   the track out.
+  On tracks with Better Editor blocks its rays also get the triangles BE adds to the mountain (`editorTriangles`).
+  Parts and gates turned 45 degrees are orientations 1, 3, 5... of `ORIENT`; such a gate keeps its own axes in `Gate.turn`.
 - Rocket League tracks (week 11): keys are 16 bits, the game's RL keys (jump, boost, rolls, nose) above the five
   driving bits (`Keys.rocket`). References keep them and are replayed with their recording's physics version
   (`Reference.version`, also used when a bot starts over on a record's keys); the driver presses the reference's RL keys

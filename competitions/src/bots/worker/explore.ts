@@ -3,7 +3,8 @@
 // connect unless a wall or barrier stands between them, and A* (preferring the middle of the road)
 // runs from the start through one gate of each checkpoint group to the finish. Wall rides, loops and
 // jumps over gaps can't be found this way; the bots then sit the track out.
-import type { Gate } from './gates.ts';
+import { HALF_WIDTH } from './clearance.ts';
+import { inGate, type Gate } from './gates.ts';
 import type { PlacedPart, TrackRays } from './rays.ts';
 
 const CELL = 2;
@@ -13,10 +14,18 @@ const FLOOR_NY = 0.6;
 const CAR_ROOM = 1.1;
 const STEP = 0.8;
 const STEP_UP = 1.4;
+const LEDGE = 0.4;
+// Between flat floors, rays this low find low barriers too; on slopes they would hit the road itself.
+const LOW = 0.35;
+const FLAT_NY = 0.98;
+// Extra cost, in units of road, of a step with less room than the car is wide.
+const SQUEEZE = 20;
+const NEAR_GATE = 20;
 const MAX_DROP = 30;
 const JUMP_CELLS = 22;
 const MAX_NODES = 600_000;
 const MAX_EXPAND = 2_000_000;
+const SETTLE = 20_000;
 
 export interface PathPoint {
   x: number;
@@ -198,12 +207,27 @@ class Heap {
   }
 }
 
-function inGate(g: Grid, i: number, gate: Gate) {
-  const m = 1;
-  return g.x[i] >= gate.min[0] - m && g.x[i] <= gate.max[0] + m && g.z[i] >= gate.min[2] - m && g.z[i] <= gate.max[2] + m && g.y[i] >= gate.min[1] - 1.5 && g.y[i] <= gate.max[1];
+// Whether node j (in cell cx, cz) is the top of a barrier: across it, the floor on both sides is lower by more than
+// that floor's own slope explains. A ramp goes on rising, and a hill has slopes up to its top.
+function ridge(g: Grid, j: number, cx: number, cz: number) {
+  const below = (dx: number, dz: number) => {
+    const ax = cx - dx, az = cz - dz;
+    if (ax < 0 || az < 0 || ax >= g.nx || az >= g.nz) return false;
+    const c = az * g.nx + ax;
+    let low = false;
+    for (let q = g.first[c]; q < g.first[c + 1]; q++) {
+      const up = g.y[j] - g.y[q] + ((g.normal[q * 3] * dx + g.normal[q * 3 + 2] * dz) * CELL) / g.ny[q];
+      if (Math.abs(g.y[j] - g.y[q]) <= LEDGE) return false;
+      if (g.y[q] < g.y[j] && g.y[q] >= g.y[j] - STEP_UP && up > LEDGE) low = true;
+    }
+    return low;
+  };
+  for (let k = 0; k < 8; k++) if (below(DX[k], DZ[k]) && below(-DX[k], -DZ[k])) return true;
+  return false;
 }
 
-function search(rays: TrackRays, g: Grid, from: number, goal: (i: number) => boolean, hx: number, hy: number, hz: number): number[] | null {
+// The way to well inside one of the gates, or to the edge of one if that is all it finds in SETTLE more nodes.
+function search(rays: TrackRays, g: Grid, from: number, gates: Gate[], hx: number, hy: number, hz: number): number[] | null {
   const n = g.x.length;
   const cost = new Float32Array(n).fill(Infinity);
   const prev = new Int32Array(n).fill(-1);
@@ -211,15 +235,27 @@ function search(rays: TrackRays, g: Grid, from: number, goal: (i: number) => boo
   const out = new Float32Array(3);
   cost[from] = 0;
   heap.push(0, from);
-  let expanded = 0;
+  // Cells around the gates, where a route has to fit between their barriers.
+  const near = new Uint8Array(g.nx * g.nz);
+  for (const gt of gates) {
+    const x1 = Math.min(g.nx - 1, Math.floor((gt.max[0] + NEAR_GATE - g.x0) / CELL)), z1 = Math.min(g.nz - 1, Math.floor((gt.max[2] + NEAR_GATE - g.z0) / CELL));
+    const x0 = Math.max(0, Math.floor((gt.min[0] - NEAR_GATE - g.x0) / CELL));
+    for (let z = Math.max(0, Math.floor((gt.min[2] - NEAR_GATE - g.z0) / CELL)); z <= z1; z++) if (x1 >= x0) near.fill(1, z * g.nx + x0, z * g.nx + x1 + 1);
+  }
+  let expanded = 0, edge = -1, last = MAX_EXPAND;
+  const back = (i: number) => {
+    const path: number[] = [];
+    for (let p = i; p >= 0; p = prev[p]) path.push(p);
+    return path.reverse();
+  };
   while (heap.size) {
     const i = heap.pop();
-    if (goal(i)) {
-      const path: number[] = [];
-      for (let p = i; p >= 0; p = prev[p]) path.push(p);
-      return path.reverse();
+    if (gates.some((gt) => inGate(gt, g.x[i], g.y[i], g.z[i], true))) return back(i);
+    if (edge < 0 && gates.some((gt) => inGate(gt, g.x[i], g.y[i], g.z[i]))) {
+      edge = i;
+      last = Math.min(last, expanded + SETTLE);
     }
-    if (++expanded > MAX_EXPAND) return null;
+    if (++expanded > last) break;
     const c0 = Math.floor((g.z[i] - g.z0) / CELL) * g.nx + Math.floor((g.x[i] - g.x0) / CELL);
     const cx = c0 % g.nx, cz = Math.floor(c0 / g.nx);
     for (let k = 0; k < 8; k++) {
@@ -232,13 +268,18 @@ function search(rays: TrackRays, g: Grid, from: number, goal: (i: number) => boo
       if (j < 0) j = drop;
       if (j < 0) continue;
       const dx = g.x[j] - g.x[i], dy = g.y[j] - g.y[i], dz = g.z[j] - g.z[i];
+      if (dy > LEDGE && ridge(g, j, ax, az)) continue;
       const d = (dx * dx + dy * dy + dz * dz) ** 0.5;
       // Middle of the road costs less; a cell next to an edge costs a lot more; drops cost more again.
-      const c = cost[i] + d * (1 + 3 / (1 + g.clear[j])) + (drop >= 0 ? 10 - dy : 0);
+      let c = cost[i] + d * (1 + 3 / (1 + g.clear[j])) + (drop >= 0 ? 10 - dy : 0);
       if (c >= cost[j]) continue;
       // A wall or barrier between the two floors (for a drop, at the ledge's height).
       const t = rays.cast(g.x[i], g.y[i] + 0.6, g.z[i], dx, drop >= 0 ? 0 : dy, dz, 1, out);
       if (t < 1) continue;
+      if (drop < 0 && near[cell] && tight(rays, g, i, j, out)) {
+        c += SQUEEZE;
+        if (c >= cost[j]) continue;
+      }
       cost[j] = c;
       prev[j] = i;
       const ex = g.x[j] - hx, ey = g.y[j] - hy, ez = g.z[j] - hz;
@@ -267,7 +308,7 @@ function search(rays: TrackRays, g: Grid, from: number, goal: (i: number) => boo
       }
     }
   }
-  return null;
+  return edge < 0 ? null : back(edge);
 }
 
 export function nearestNode(g: Grid, x: number, y: number, z: number) {
@@ -318,7 +359,7 @@ export function explore(rays: TrackRays, parts: PlacedPart[], groups: Gate[][], 
   for (const group of [...groups, finish]) {
     if (!group.length) continue;
     const [hx, hy, hz] = aim(group, g.x[at], g.y[at], g.z[at]);
-    const leg = search(rays, g, at, (i) => group.some((gt) => inGate(g, i, gt)), hx, hy, hz);
+    const leg = search(rays, g, at, group, hx, hy, hz);
     if (!leg) {
       info.from = [g.x[at], g.y[at], g.z[at]];
       info.aim = [hx, hy, hz];
@@ -330,18 +371,34 @@ export function explore(rays: TrackRays, parts: PlacedPart[], groups: Gate[][], 
     // Carry on a few cells through the gate so the next leg doesn't turn inside it.
     at = leg[leg.length - 1];
   }
-  return smooth(g, nodes);
+  return smooth(rays, g, nodes);
+}
+
+// Whether a car's sides hit something on the way between two flat floors (thin barrier ends fall between grid cells).
+function tight(rays: TrackRays, g: Grid, i: number, j: number, out: Float32Array) {
+  if (g.ny[i] < FLAT_NY || g.ny[j] < FLAT_NY) return false;
+  const dx = g.x[j] - g.x[i], dy = g.y[j] - g.y[i], dz = g.z[j] - g.z[i], s = HALF_WIDTH / (dx * dx + dz * dz) ** 0.5;
+  return rays.cast(g.x[i] + dz * s, g.y[i] + LOW, g.z[i] - dx * s, dx, dy, dz, 1, out) < 1 || rays.cast(g.x[i] - dz * s, g.y[i] + LOW, g.z[i] + dx * s, dx, dy, dz, 1, out) < 1;
+}
+
+// Whether a car driving straight from a to b hits something.
+function blocked(rays: TrackRays, a: PathPoint, b: PathPoint, out: Float32Array) {
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = (dx * dx + dz * dz) ** 0.5;
+  if (d < 1e-3) return false;
+  for (const side of [-HALF_WIDTH, 0, HALF_WIDTH]) if (rays.cast(a.x + (dz / d) * side, a.y + 0.6, a.z - (dx / d) * side, dx, dy, dz, 1, out) <= 1) return true;
+  return false;
 }
 
 // Moving average over about 6 units, then points every unit.
-function smooth(g: Grid, nodes: number[]): PathPoint[] {
+function smooth(rays: TrackRays, g: Grid, nodes: number[]): PathPoint[] {
   const raw = nodes.map((i) => ({ x: g.x[i], y: g.y[i], z: g.z[i], nx: g.normal[i * 3], ny: g.normal[i * 3 + 1], nz: g.normal[i * 3 + 2] }));
   // Grid steps zig-zag; two moving averages over about 16 units each way leave the real bends.
-  const pass = (pts: PathPoint[], w: number) =>
+  const width = new Uint8Array(raw.length).fill(8);
+  const pass = (pts: PathPoint[]) =>
     pts.map((_, i) => {
       let x = 0, y = 0, z = 0, a = 0, b = 0, c = 0, n = 0;
       // Symmetric, so both ends stay where they are.
-      const r = Math.min(w, i, pts.length - 1 - i);
+      const r = Math.min(width[i], i, pts.length - 1 - i);
       for (let k = i - r; k <= i + r; k++) {
         const p = pts[k];
         x += p.x;
@@ -355,7 +412,16 @@ function smooth(g: Grid, nodes: number[]): PathPoint[] {
       const nl = (a * a + b * b + c * c) ** 0.5 || 1;
       return { x: x / n, y: y / n, z: z / n, nx: a / nl, ny: b / nl, nz: c / nl };
     });
-  const avg = pass(pass(raw, 8), 8);
+  let avg = pass(pass(raw));
+  // Where that cuts through a wall or a barrier's end, average over less.
+  const hit = new Float32Array(3);
+  for (let round = 0; round < 3; round++) {
+    const less = new Set<number>();
+    for (let i = 1; i < avg.length; i++) if (blocked(rays, avg[i - 1], avg[i], hit)) for (let k = Math.max(0, i - 8); k < Math.min(avg.length, i + 8); k++) less.add(k);
+    if (!less.size) break;
+    for (const k of less) width[k] >>= 1;
+    avg = pass(pass(raw));
+  }
   const out: PathPoint[] = [avg[0]];
   let carry = 0;
   for (let i = 1; i < avg.length; i++) {

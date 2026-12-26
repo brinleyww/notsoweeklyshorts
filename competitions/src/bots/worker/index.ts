@@ -16,7 +16,15 @@ type Scope = {
   onmessage: ((e: MessageEvent) => void) | null;
   postMessage(m: unknown, transfer?: Transferable[]): void;
   navigator?: { deviceMemory?: number };
+  // Better Editor's runtime (tm_runtime.js), once a track with its blocks or 45 degree parts has loaded.
+  TM?: {
+    prepareCar(...args: unknown[]): { vertices: Float32Array };
+    byId: Map<number, { p?: number | null }>;
+    data: { proxies: { id: number; detector: Detector | null }[] };
+  };
 };
+type Detector = { type: number; center: number[]; size: number[] };
+type InitPart = { id: number; vertices: Float32Array };
 const scope = self as unknown as Scope;
 const post = (m: FromWorker, transfer?: Transferable[]) => scope.postMessage(m, transfer);
 
@@ -40,6 +48,9 @@ const DRILL_AHEAD_MS = 8000;
 // (none within DRILL_AHEAD_MS), and for up to THINK_IDLE_MS while it has nothing else to plan.
 const THINK_MAX_MS = 3000;
 const THINK_IDLE_MS = 600;
+
+// More Better Editor triangles than this take too long to sort for rays.
+const MAX_EXPLORE_TRIANGLES = 1_000_000;
 
 interface TrackState {
   key: string;
@@ -70,7 +81,8 @@ const game = scope.onmessage;
 const internals = scope.__nswsSimInternals;
 let sim: Sim | null = null;
 let meshes: PartMeshes | null = null;
-const detectors = new Map<number, { type: number; center: number[]; size: number[] }>();
+let initParts: InitPart[] = [];
+const detectors = new Map<number, Detector>();
 let track: TrackState | null = null;
 const streams = new Map<string, Stream>();
 let startAt: number | null = null;
@@ -108,6 +120,7 @@ function handle(m: ToWorker) {
         try {
           if (parts) {
             meshes = new PartMeshes(parts);
+            initParts = parts;
             for (const p of parts as { id: number; detector?: { type: number; center: number[]; size: number[] } | null }[]) if (p.detector) detectors.set(p.id, p.detector);
           }
         } catch (error) {
@@ -197,6 +210,50 @@ function dropTrack() {
   streams.clear();
 }
 
+// The trigger boxes of the Better Editor gates on a track, added to the stock ones.
+function addGates(parts: PlacedPart[]) {
+  const TM = scope.TM;
+  if (!TM) return;
+  for (const { id } of parts) {
+    const proxy = detectors.has(id) ? null : TM.byId.get(id)?.p;
+    const box = proxy == null ? null : TM.data.proxies.find((q) => q.id === proxy)?.detector;
+    if (box) detectors.set(id, box);
+  }
+}
+
+// What Better Editor adds to the mountain for the physics, relative to its offset: the triangles of its own blocks, and
+// of stock parts turned by 45 degrees or on half tiles. They are only handed over while a car is made.
+function editorTriangles(s: Sim, load: TrackLoad): Float32Array | null {
+  const TM = scope.TM;
+  if (!TM) return null;
+  const prepareCar = TM.prepareCar;
+  let all: Float32Array | null = null;
+  TM.prepareCar = (...args) => {
+    const r = prepareCar.apply(TM, args);
+    all = r.vertices;
+    return r;
+  };
+  try {
+    s.deleteCar(s.newCar(load));
+  } finally {
+    TM.prepareCar = prepareCar;
+  }
+  const vertices = all as Float32Array | null;
+  return vertices && vertices.length > load.mountain.length ? vertices.subarray(load.mountain.length) : null;
+}
+
+// Part id for editorTriangles as one mesh; no stock part has it.
+const EDITOR_MESH = 255;
+
+// Rays for finding a route: the track's, with Better Editor's blocks as one more mesh.
+function exploreRays(s: Sim, load: TrackLoad, placed: PlacedPart[], offset: { x: number; y: number; z: number }): TrackRays | null {
+  const vertices = editorTriangles(s, load);
+  if (!vertices || vertices.length > MAX_EXPLORE_TRIANGLES * 9) return null;
+  const used = new Set(placed.map((p) => p.id));
+  const world = new PartMeshes([...initParts.filter((p) => used.has(p.id)), { id: EDITOR_MESH, vertices }]);
+  return new TrackRays(world, [...placed, { id: EDITOR_MESH, x: offset.x / 5, y: offset.y / 5, z: offset.z / 5, rot: 0, axis: 0 }], { vertices: load.mountain, offset });
+}
+
 function loadTrack(key: string, payload: { trackData: string; mountainVertices: Float32Array; mountainOffset: { x: number; y: number; z: number } }, inputs: RefInput[]) {
   if (!sim) {
     post({ b: 'track', key, ok: false, refs: [], parts: 0, ms: 0 });
@@ -214,6 +271,7 @@ function loadTrack(key: string, payload: { trackData: string; mountainVertices: 
   const placed: (PlacedPart & { cp: number | null })[] = [];
   load.track.forEachPart((x, y, z, id, rot, axis, _color, cp) => placed.push({ id, x, y, z, rot, axis, cp }));
   const parts = placed.length;
+  addGates(placed);
   const refs: Reference[] = [];
   const report: { id: string; valid: boolean; frames: number }[] = [];
   for (const r of inputs) {
@@ -232,7 +290,7 @@ function loadTrack(key: string, payload: { trackData: string; mountainVertices: 
   if (!refs.length && rays) {
     const { groups, finish } = gatesOf(placed, detectors);
     const start = load.start as { position: { x: number; y: number; z: number } };
-    const path = explore(rays, placed, groups, finish, start.position);
+    const path = explore(exploreRays(sim, load, placed, payload.mountainOffset) ?? rays, placed, groups, finish, start.position);
     const ref = path && Reference.fromPath('explore', path, [...groups, finish]);
     if (ref) refs.push(ref);
   }

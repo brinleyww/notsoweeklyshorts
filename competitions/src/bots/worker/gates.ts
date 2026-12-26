@@ -1,7 +1,7 @@
 // Checkpoint and finish detector boxes in world space, grouped the way the physics counts them:
 // nextCheckpointIndex k needs any part of the k-th smallest distinct checkpoint order (gaps in the orders
 // don't matter), and the finish counts once k equals the number of groups.
-import { ORIENT, orientIndex, quatBasis, type PlacedPart } from './rays.ts';
+import { ORIENT, orientIndex, quatBasis, validOrient, type PlacedPart } from './rays.ts';
 
 export interface Gate {
   // checkpointOrder; -1 for a finish.
@@ -10,8 +10,11 @@ export interface Gate {
   rank: number;
   // Index into the parts given.
   part: number;
+  // The box, or for a gate turned by 45 degrees (turn) the bounds around it.
   min: [number, number, number];
   max: [number, number, number];
+  // The turned box: its axes in the world (row-major, world = R * local) and half sizes along them.
+  turn: { r: Float64Array; half: [number, number, number] } | null;
   // The thin axis of the box (crossing direction; either sign counts).
   normal: [number, number, number];
 }
@@ -25,7 +28,7 @@ export function gatesOf(
   const cps: Gate[] = [], finish: Gate[] = [];
   for (let j = 0; j < parts.length; j++) {
     const p = parts[j], d = detectors.get(p.id), o = orientIndex(p.rot, p.axis);
-    if (!d || !(o >= 0 && o < 24) || (d.type !== CHECKPOINT && d.type !== FINISH)) continue;
+    if (!d || !validOrient(o) || (d.type !== CHECKPOINT && d.type !== FINISH)) continue;
     if (d.type === CHECKPOINT && p.cp == null) continue;
     const r = o * 9, at = [p.x * 5, p.y * 5, p.z * 5];
     const min: [number, number, number] = [0, 0, 0], max: [number, number, number] = [0, 0, 0];
@@ -41,6 +44,7 @@ export function gatesOf(
     }
     const gate: Gate = {
       order: d.type === FINISH ? -1 : p.cp!, rank: 0, part: j, min, max,
+      turn: o & 1 ? { r: ORIENT.subarray(r, r + 9), half: [d.size[0] / 2, d.size[1] / 2, d.size[2] / 2] } : null,
       normal: [ORIENT[r + 2] + 0, ORIENT[r + 5] + 0, ORIENT[r + 8] + 0],
     };
     (d.type === FINISH ? finish : cps).push(gate);
@@ -55,6 +59,26 @@ export function gatesOf(
   for (const g of finish) g.rank = orders.length;
   return { groups, finish };
 }
+
+// Whether a car at (x, y, z) on a route is in the gate: a unit of slack to the sides, 1.5 below. well: at least
+// WELL_IN from the edges of a wide side, as a car that only clips one easily goes past instead.
+const WELL_IN = 2;
+export function inGate(g: Gate, x: number, y: number, z: number, well = false): boolean {
+  if (!(y >= g.min[1] - 1.5 && y <= g.max[1])) return false;
+  const dx = x - (g.min[0] + g.max[0]) / 2, dy = y - (g.min[1] + g.max[1]) / 2, dz = z - (g.min[2] + g.max[2]) / 2;
+  if (!g.turn) return beside(dx, (g.max[0] - g.min[0]) / 2, well) && beside(dz, (g.max[2] - g.min[2]) / 2, well);
+  const { r, half } = g.turn;
+  for (let k = 0; k < 3; k++) {
+    // The upright axis was tested above.
+    if (r[3 + k] > 0.99 || r[3 + k] < -0.99) continue;
+    if (!beside(r[k] * dx + r[3 + k] * dy + r[6 + k] * dz, half[k], well)) return false;
+  }
+  return true;
+}
+const beside = (d: number, half: number, well: boolean) => {
+  const room = well && half > WELL_IN * 2 ? half - WELL_IN : half + 1;
+  return d >= -room && d <= room;
+};
 
 // The car's collision hull as a box in the car-state frame (+z front): the Init hull's bounds with the mass
 // offset and a 0.02 margin. On the 71 community-track WRs it starts touching the gate within one frame of

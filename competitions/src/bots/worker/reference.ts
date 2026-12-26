@@ -1,5 +1,6 @@
 // A reference run (world record, board run, cup run) replayed once through the physics, kept frame by
 // frame: where it was, how fast, which way it pointed, what it pressed. Bots follow these.
+import { inGate, type Gate } from './gates.ts';
 import { axes, newRaw, readRaw, type Sim, type TrackLoad } from './sim.ts';
 
 const CELL = 12;
@@ -145,7 +146,7 @@ export class Reference {
   }
 
   // A run along a path no car has driven (explore.ts): a cautious speed profile, sampled every ms.
-  static fromPath(id: string, pts: { x: number; y: number; z: number; nx: number; ny: number; nz: number }[], gates: { min: number[]; max: number[] }[][]): Reference | null {
+  static fromPath(id: string, pts: { x: number; y: number; z: number; nx: number; ny: number; nz: number }[], gates: Gate[][]): Reference | null {
     const m = pts.length;
     if (m < 10) return null;
     const ds = new Float64Array(m), kappa = new Float64Array(m), vmax = new Float64Array(m), v = new Float64Array(m);
@@ -205,7 +206,7 @@ export class Reference {
       ref.keys[f] = v[seg + 1] < v[seg] - 0.02 && v[seg + 1] < vmax[seg] - 0.5 ? 4 : 1;
       ref.wheels[f] = 4;
       const group = cp < gates.length ? gates[cp] : null;
-      if (group && group.some((gt) => x >= gt.min[0] - 1 && x <= gt.max[0] + 1 && z >= gt.min[2] - 1 && z <= gt.max[2] + 1 && y >= gt.min[1] - 1.5 && y <= gt.max[1])) cp++;
+      if (group && group.some((gt) => inGate(gt, x, y, z))) cp++;
       ref.cp[f] = cp;
       ref.arc[f] = arc;
       while (ref.cpAt.length <= cp) ref.cpAt.push(f);

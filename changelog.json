@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.32",
+        "changes": [
+            "Cuppa bots can race Better Editor tracks nobody has driven yet, and find checkpoints and finishes turned 45 degrees",
+            "Cuppa bots no longer plan a route over a barrier or past the edge of a checkpoint"
+        ]
+    },
+    {
         "version": "v15.31",
         "changes": [
             "Blocks placed on half tiles are now drawn where the editor shows them, not half a tile off"

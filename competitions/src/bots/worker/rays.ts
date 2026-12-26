@@ -21,15 +21,24 @@ export function quatBasis(x: number, y: number, z: number, w: number, out: Float
   out[6] = 2 * (x * z - y * w); out[7] = 2 * (y * z + x * w); out[8] = 1 - 2 * (x * x + y * y);
 }
 
-// The 24 part orientations as exact signed permutation matrices (9 each, row-major, world = R * local),
-// indexed by orientIndex.
-export const ORIENT = new Float64Array(24 * 9);
+// The 48 part orientations as matrices (9 each, row-major, world = R * local), indexed by orientIndex. Even
+// ones are the game's quarter turns, exact signed permutations; the odd one after each is that turned by 45
+// degrees more about the part's own up, the other way on odd axes (Better Editor's rotation 0.5, 1.5, 2.5, 3.5).
+const ORIENTS = 48;
+export const ORIENT = new Float64Array(ORIENTS * 9);
 for (let o = 0; o < 24; o++) {
-  const q = EO[o];
-  quatBasis(q[0], q[1], q[2], q[3], ORIENT.subarray(o * 9, o * 9 + 9));
-  for (let k = o * 9; k < o * 9 + 9; k++) ORIENT[k] = Math.round(ORIENT[k]) + 0;
+  const q = EO[o], r = o * 18;
+  quatBasis(q[0], q[1], q[2], q[3], ORIENT.subarray(r, r + 9));
+  for (let k = r; k < r + 9; k++) ORIENT[k] = Math.round(ORIENT[k]) + 0;
+  const s = o & 4 ? -H : H;
+  for (let k = r; k < r + 9; k += 3) {
+    ORIENT[k + 9] = ORIENT[k] * H - ORIENT[k + 2] * s;
+    ORIENT[k + 10] = ORIENT[k + 1];
+    ORIENT[k + 11] = ORIENT[k] * s + ORIENT[k + 2] * H;
+  }
 }
-export const orientIndex = (rot: number, axis: number) => axis * 4 + rot;
+export const orientIndex = (rot: number, axis: number) => axis * 8 + rot * 2;
+export const validOrient = (o: number) => o >= 0 && o < ORIENTS && o % 1 === 0;
 
 const NONE = 0, MESH = 1, BOX = 2;
 const BINS = 16;
@@ -322,8 +331,8 @@ export class PartMeshes {
   // Per part id: NONE, MESH or BOX.
   readonly kind = new Uint8Array(256);
   readonly root = new Int32Array(256).fill(-1);
-  // Each type's local bounds turned by each orientation, relative to the part's position: 6 per (id * 24 + orientation).
-  readonly turned = new Float64Array(256 * 24 * 6);
+  // Each type's local bounds turned by each orientation, relative to the part's position: 6 per (id * ORIENTS + orientation).
+  readonly turned = new Float64Array(256 * ORIENTS * 6);
   readonly box: Float32Array;
   readonly link: Int32Array;
   readonly tri: Float32Array;
@@ -347,8 +356,8 @@ export class PartMeshes {
           if (v[i + a] > hi[a]) hi[a] = v[i + a];
         }
       }
-      for (let o = 0; o < 24; o++) {
-        const r = o * 9, t = (id * 24 + o) * 6;
+      for (let o = 0; o < ORIENTS; o++) {
+        const r = o * 9, t = (id * ORIENTS + o) * 6;
         for (let d = 0; d < 3; d++) {
           let mn = 0, mx = 0;
           for (let k = 0; k < 3; k++) {
@@ -360,13 +369,10 @@ export class PartMeshes {
           this.turned[t + 3 + d] = mx;
         }
       }
-      if (closedBox(v, lo, hi)) {
-        this.kind[id] = BOX;
-        continue;
-      }
       const { lo: tl, hi: th } = triangleBounds(v, n);
       const bvh = buildBvh(n, tl, th, 4);
-      this.kind[id] = MESH;
+      // A box turned by 45 degrees is cast as its triangles.
+      this.kind[id] = closedBox(v, lo, hi) ? BOX : MESH;
       this.root[id] = nodes;
       built.push({ v, bvh });
       nodes += bvh.nodes;
@@ -434,7 +440,7 @@ export class TrackRays {
     let n = 0;
     for (let j = 0; j < parts.length; j++) {
       const p = parts[j], o = orientIndex(p.rot, p.axis);
-      if (p.id >= 0 && p.id < 256 && kind[p.id] !== NONE && o >= 0 && o < 24) keep[n++] = j;
+      if (p.id >= 0 && p.id < 256 && kind[p.id] !== NONE && validOrient(o)) keep[n++] = j;
     }
     this.#n = n;
     this.#type = new Uint8Array(n);
@@ -445,7 +451,7 @@ export class TrackRays {
     if (n > 0) {
       const lo = new Float64Array(n * 3), hi = new Float64Array(n * 3);
       for (let i = 0; i < n; i++) {
-        const p = parts[keep[i]], t = (p.id * 24 + orientIndex(p.rot, p.axis)) * 6;
+        const p = parts[keep[i]], t = (p.id * ORIENTS + orientIndex(p.rot, p.axis)) * 6;
         const px = p.x * 5, py = p.y * 5, pz = p.z * 5;
         lo[i * 3] = px + turned[t]; lo[i * 3 + 1] = py + turned[t + 1]; lo[i * 3 + 2] = pz + turned[t + 2];
         hi[i * 3] = px + turned[t + 3]; hi[i * 3 + 1] = py + turned[t + 4]; hi[i * 3 + 2] = pz + turned[t + 5];
@@ -556,8 +562,8 @@ export class TrackRays {
         }
         for (let k = first, end = first + count; k < end; k++) {
           const ty = itype[k], o = iori[k], px = ipos[k * 3], py = ipos[k * 3 + 1], pz = ipos[k * 3 + 2];
-          if (kind[ty] === BOX) {
-            const t = (ty * 24 + o) * 6;
+          if (kind[ty] === BOX && (o & 1) === 0) {
+            const t = (ty * ORIENTS + o) * 6;
             let n = (turned[t] + px - ox) * ix, f = (turned[t + 3] + px - ox) * ix, na = 0, fa = 0;
             if (n > f) { const s = n; n = f; f = s; }
             let p = (turned[t + 1] + py - oy) * iy, q = (turned[t + 4] + py - oy) * iy;
