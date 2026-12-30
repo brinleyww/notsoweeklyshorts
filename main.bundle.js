@@ -32517,16 +32517,18 @@ window.__nswsAutoGhostNote = function(trackId) {
                 t.boundingSphere = e.boundingSphere,
                 t
             }
-            // Disposing a shared geometry must not delete the buffers the original still uses.
+            // Disposing a shared geometry must not delete the buffers the original still uses (the ranks are its own).
             function releaseSharedGeometry(e) {
+                const t = e.attributes.zfRanks;
                 e.index = null,
-                e.attributes = {},
+                e.attributes = null != t ? {zfRanks: t} : {},
                 e.dispose()
             }
             // Plain Blocks are drawn as merged faces instead of instances: a face against another Block is dropped and
             // coplanar faces of one colour become rectangles. That is the same surface with about half the triangles on
             // big deco tracks. The merge runs in a worker (~100 ms on a 40k-Block track); until it is back the Blocks
-            // stay instanced. Blocks off the tile grid (turned by an eighth, or on a half step) always stay instanced (`rest`).
+            // stay instanced. Blocks off the tile grid (turned by an eighth, or on a half step) and
+            // Blocks with a rank (mod/nsws_zfight.js) always stay instanced (`rest`).
             function blockMergeInput(blocks, type) {
                 const src = [...type.colors.values()].find(e => null != e)?.geometry;
                 if (null == src || "color,normal,position" != Object.keys(src.attributes).sort().join())
@@ -32553,7 +32555,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         o.every(e => Math.abs(e - Math.round(e)) < 1e-3) ? o = o.map(Math.round) : o = null,
                         boxes.set(k, o)
                     }
-                    null == o || null == rgb[b[1]] || !(Number.isInteger(e.x) && Number.isInteger(e.y) && Number.isInteger(e.z)) ? rest.push(b) : placed.push(e.x + o[0], e.y + o[1], e.z + o[2], e.x + o[3], e.y + o[4], e.z + o[5], b[1])
+                    null == o || null == rgb[b[1]] || null != e.zfRanks || !(Number.isInteger(e.x) && Number.isInteger(e.y) && Number.isInteger(e.z)) ? rest.push(b) : placed.push(e.x + o[0], e.y + o[1], e.z + o[2], e.x + o[3], e.y + o[4], e.z + o[5], b[1])
                 }
                 return {
                     placed: Int32Array.from(placed),
@@ -33005,7 +33007,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                           , key = mesh.material.uuid + "|" + names.map(e => e + g.attributes[e].itemSize).join() + "|" + chunk[0].i;
                         parts.add(part);
                         let b = buckets.get(key);
-                        null == b && buckets.set(key, b = {material: mesh.material, names, sizes: names.map(e => g.attributes[e].itemSize), arr: names.map(e => new Float32Array(3072 * g.attributes[e].itemSize)), len: names.map(() => 0), idx: new Uint32Array(6144), ilen: 0, count: 0});
+                        null == b && buckets.set(key, b = {material: mesh.material, names, sizes: names.map(e => g.attributes[e].itemSize), arr: names.map(e => new Float32Array(3072 * g.attributes[e].itemSize)), len: names.map(() => 0), idx: new Uint32Array(6144), ilen: 0, count: 0, from: []});
+                        b.from.push([it.i, b.count]);
                         const m = part.matrix.elements
                           , S = solidRectPlanes(g)
                           , own = clipped.get(it.i)
@@ -33114,7 +33117,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     }
                 return {
                     involved: parts,
-                    buckets: [...buckets.values()].filter(e => e.ilen > 0).map(e => ({material: e.material, attrs: e.names.map((t, n) => [t, e.arr[n].slice(0, e.len[n]), e.sizes[n]]), index: e.count > 65535 ? e.idx.slice(0, e.ilen) : Uint16Array.from(e.idx.subarray(0, e.ilen)), count: e.ilen / 3}))
+                    buckets: [...buckets.values()].filter(e => e.ilen > 0).map(e => ({material: e.material, attrs: e.names.map((t, n) => [t, e.arr[n].slice(0, e.len[n]), e.sizes[n]]), index: e.count > 65535 ? e.idx.slice(0, e.ilen) : Uint16Array.from(e.idx.subarray(0, e.ilen)), count: e.ilen / 3, from: e.from}))
                 }
             }
             // A big track's merge (week 13 map 5: seconds on a phone) runs in a worker: done on the page, it froze the race
@@ -33125,16 +33128,22 @@ window.__nswsAutoGhostNote = function(trackId) {
             const coplanarJobs = new Map;
             function coplanarMergeNow(ordered, span) {
                 try {
-                    return coplanarMergeOf(ordered, span)
+                    return coplanarParts(coplanarMergeOf(ordered, span), ordered)
                 } catch (e) {
                     return console.error(e), null
                 }
+            }
+            // from: [part, its first vertex] for each part in a merged mesh, by index out of coplanarMergeOf.
+            function coplanarParts(r, ordered) {
+                for (const b of r?.buckets ?? [])
+                    b.from = b.from.map(([i,v]) => [ordered[i][0], v]);
+                return r
             }
             // Calls done(result) later and returns undefined, or returns the result at once when no worker runs.
             function runCoplanarMerge(ordered, span, done) {
                 if (void 0 === coplanarWorker)
                     try {
-                        const e = [selectTrackPart, splitTrackParts, solidRectPlanes, coplanarMergeOf].join("\n") + "\nconst solidPlanes = new WeakMap;\n" + "onmessage = e => { const d = e.data; let out = null; try { const at = (a, n) => ({ array: a, itemSize: n, count: a.length / n, getX: i => a[i * n], getY: i => a[i * n + 1], getZ: i => a[i * n + 2] }); const geoms = d.geoms.map(g => { if (null == g) { const f = {}; return solidPlanes.set(f, { planes: [], triPlane: null }), f } const attributes = {}; for (const [n, a, k] of g.attrs) attributes[n] = at(a, k); return { attributes, index: null == g.index ? null : at(g.index, 1) } }); const mats = []; const meshes = d.meshes.map(([g, m]) => ({ geometry: geoms[g], material: mats[m] ?? (mats[m] = { uuid: 'm' + m, i: m }) })); const ordered = []; for (let i = 0; i < d.partMesh.length; i++) ordered.push([{ i, x: d.pos[3 * i], y: d.pos[3 * i + 1], z: d.pos[3 * i + 2], matrix: { elements: d.matrices.subarray(16 * i, 16 * i + 16) } }, meshes[d.partMesh[i]]]); const r = coplanarMergeOf(ordered, d.span); out = null == r ? null : { involved: [...r.involved].map(p => p.i), buckets: r.buckets.map(b => ({ material: b.material.i, attrs: b.attrs, index: b.index, count: b.count })) } } catch (err) { out = { error: String(err && err.stack || err) } } postMessage({ id: d.id, out }, null == out || null == out.buckets ? [] : out.buckets.flatMap(b => [b.index.buffer, ...b.attrs.map(a => a[1].buffer)])) }";
+                        const e = [selectTrackPart, splitTrackParts, solidRectPlanes, coplanarMergeOf].join("\n") + "\nconst solidPlanes = new WeakMap;\n" + "onmessage = e => { const d = e.data; let out = null; try { const at = (a, n) => ({ array: a, itemSize: n, count: a.length / n, getX: i => a[i * n], getY: i => a[i * n + 1], getZ: i => a[i * n + 2] }); const geoms = d.geoms.map(g => { if (null == g) { const f = {}; return solidPlanes.set(f, { planes: [], triPlane: null }), f } const attributes = {}; for (const [n, a, k] of g.attrs) attributes[n] = at(a, k); return { attributes, index: null == g.index ? null : at(g.index, 1) } }); const mats = []; const meshes = d.meshes.map(([g, m]) => ({ geometry: geoms[g], material: mats[m] ?? (mats[m] = { uuid: 'm' + m, i: m }) })); const ordered = []; for (let i = 0; i < d.partMesh.length; i++) ordered.push([{ i, x: d.pos[3 * i], y: d.pos[3 * i + 1], z: d.pos[3 * i + 2], matrix: { elements: d.matrices.subarray(16 * i, 16 * i + 16) } }, meshes[d.partMesh[i]]]); const r = coplanarMergeOf(ordered, d.span); out = null == r ? null : { involved: [...r.involved].map(p => p.i), buckets: r.buckets.map(b => ({ material: b.material.i, attrs: b.attrs, index: b.index, count: b.count, from: b.from })) } } catch (err) { out = { error: String(err && err.stack || err) } } postMessage({ id: d.id, out }, null == out || null == out.buckets ? [] : out.buckets.flatMap(b => [b.index.buffer, ...b.attrs.map(a => a[1].buffer)])) }";
                         coplanarWorker = new Worker(URL.createObjectURL(new Blob([e],{
                             type: "text/javascript"
                         }))),
@@ -33146,7 +33155,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             null != o?.error && console.error("Coplanar merge:", o.error),
                             t.done(null == o?.buckets ? null : {
                                 involved: new Set(o.involved.map(i => t.ordered[i][0])),
-                                buckets: o.buckets.map(b => ({material: t.mats[b.material], attrs: b.attrs, index: b.index, count: b.count}))
+                                buckets: o.buckets.map(b => ({material: t.mats[b.material], attrs: b.attrs, index: b.index, count: b.count, from: b.from.map(([i, v]) => [t.ordered[i][0], v])}))
                             })
                         },
                         coplanarWorker.onerror = () => {
@@ -33219,11 +33228,51 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 let result = null;
                 try {
-                    result = coplanarMergeOf(ordered, span)
+                    result = coplanarParts(coplanarMergeOf(ordered, span), ordered)
                 } catch (e) {
                     console.error(e)
                 }
                 return coplanarMerges.set(track, {key, result}), result
+            }
+            // The parts' ranks (mod/nsws_zfight.js), worked out once per track in a worker and again once edits pause. The track
+            // is drawn with the ranks it has until then; trackRenderStates' rankSwap rebuilds it if any came out different.
+            const partRanks = new WeakMap
+              , partRanked = new WeakSet
+              , RANK_EDIT_WAIT_MS = 600;
+            function rankParts(track, parts, meshOf, color) {
+                if (null == self.NswsZfight || partRanks.get(track)?.key === color)
+                    return;
+                const job = {key: color}
+                  , list = parts.slice()
+                  , start = () => {
+                    partRanks.get(track) === job && self.NswsZfight.rank(list, meshOf, r => {
+                        if (partRanks.get(track) !== job)
+                            return;
+                        partRanked.add(track);
+                        let changed = !1
+                          , block = !1;
+                        for (let i = 0; i < list.length; i++) {
+                            const p = list[i]
+                              , a = null != r && (r[3 * i] || r[3 * i + 1] || r[3 * i + 2]) ? [r[3 * i], r[3 * i + 1], r[3 * i + 2]] : void 0;
+                            a?.join() !== p.zfRanks?.join() && (p.zfRanks = a,
+                            changed = !0,
+                            p.type.configuration.id == Part.Block && (block = !0))
+                        }
+                        if (!changed)
+                            return;
+                        block && blockMerges.delete(track),
+                        partBakes.delete(track);
+                        const sealed = sealedCulls.get(track);
+                        null != sealed && (sealed.chunks = null),
+                        trackRenderStates.get(track)?.rankSwap?.()
+                    })
+                }
+                ;
+                partRanks.set(track, job),
+                partRanked.has(track) ? setTimeout(start, RANK_EDIT_WAIT_MS) : start()
+            }
+            function setRanks(geometry, ranks) {
+                null != ranks && geometry.setAttribute("zfRanks", new THREE.BufferAttribute(ranks,4))
             }
             // Small part meshes are drawn from a few baked meshes instead of one instanced draw per part type and colour:
             // a track with a lot of different scenery was 150+ draws a frame, and a type with under 24k triangles was one
@@ -33300,6 +33349,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     const pos = new Float32Array(3 * verts)
                       , nor = new Float32Array(3 * verts)
                       , col = new Float32Array(3 * verts)
+                      , ranks = items.some(e => null != e.p.zfRanks) ? new Uint16Array(4 * verts) : null
                       , index = verts > 65535 ? new Uint32Array(indices) : new Uint16Array(indices);
                     let v = 0
                       , o = 0;
@@ -33319,7 +33369,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                             nor[k + 1] = m[1] * a + m[5] * b + m[9] * c,
                             nor[k + 2] = m[2] * a + m[6] * b + m[10] * c
                         }
-                        col.set(g.attributes.color.array, 3 * v);
+                        col.set(g.attributes.color.array, 3 * v),
+                        null != p.zfRanks && self.NswsZfight.fill(ranks, v, n, p.zfRanks);
                         const mask = masks?.get(p);
                         if (mask instanceof Uint8Array)
                             for (let i = 0; i < I.length; i += 3)
@@ -33333,7 +33384,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         }
                         v += n
                     }
-                    chunks.push({ material, pos, nor, col, index: o < index.length ? index.slice(0, o) : index })
+                    chunks.push({ material, pos, nor, col, ranks, index: o < index.length ? index.slice(0, o) : index })
                 }
                 return { chunks, rest }
             }
@@ -33855,6 +33906,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                         const pos = new Float32Array(3 * verts)
                           , nor = new Float32Array(3 * verts)
                           , col = new Float32Array(3 * verts)
+                          , ranks = list.some(e => null != e.p.zfRanks) ? new Uint16Array(4 * verts) : null
                           , index = new Uint32Array(3 * tris);
                         let v = 0
                           , o = 0;
@@ -33864,7 +33916,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                               , N = g.attributes.normal.array
                               , C = g.attributes.color.array
                               , I = g.index.array
-                              , at = new Int32Array(g.attributes.position.count).fill(-1);
+                              , at = new Int32Array(g.attributes.position.count).fill(-1)
+                              , first = v;
                             for (let t = 0, T = I.length / 3; t < T; t++) {
                                 if (mask[t >> 3] & 1 << (7 & t))
                                     continue;
@@ -33886,8 +33939,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                                     index[o++] = k
                                 }
                             }
+                            null != p.zfRanks && self.NswsZfight.fill(ranks, first, v - first, p.zfRanks)
                         }
-                        0 != o && chunks.push({material, pos: pos.slice(0, 3 * v), nor: nor.slice(0, 3 * v), col: col.slice(0, 3 * v), index: v > 65535 ? index : Uint16Array.from(index)})
+                        0 != o && chunks.push({material, pos: pos.slice(0, 3 * v), nor: nor.slice(0, 3 * v), col: col.slice(0, 3 * v), ranks: ranks?.slice(0, 4 * v), index: v > 65535 ? index : Uint16Array.from(index)})
                     }
                 }
                 return chunks
@@ -33929,6 +33983,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     coplanarSwap: null,
                     sealedSwap: null,
                     sealedTimer: null,
+                    rankSwap: null,
                     bakeTimer: null,
                     flatMaterial: null,
                     cull: null,
@@ -34045,7 +34100,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     m.set(this, o, e.clone(), "f")
                 }
                 clear() {
-                    blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this),
+                    blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this), partRanks.delete(this),
                     m.get(this, l, "f").length = 0,
                     m.get(this, c, "f").clear(),
                     m.get(this, h, "f").clear(),
@@ -34093,7 +34148,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                       , g = new THREE.Vector3(e * M.partSize,t * M.partSize,n * M.partSize)
                       , v = (new THREE.Matrix4).compose(g, f, new THREE.Vector3(1,1,1))
                       , y = new T(e,t,n,r,a,o,p,v,d,u);
-                    if (blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this),
+                    if (blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this), partRanks.delete(this),
                     m.get(this, l, "f").push(y),
                     t + lowestTileY(p.configuration.tiles, r, a) < 0)
                         throw new Error("Track part below ground");
@@ -34290,9 +34345,16 @@ window.__nswsAutoGhostNote = function(trackId) {
                     }
                       , addInstanced = (n, e, out) => {
                         for (const i of A ? splitTrackParts(e, maxPartsPerMesh(n.geometry), span) : [e]) {
-                            const a = A ? shareGeometry(n.geometry) : n.geometry
+                            const ranked = i.some(e => null != e.zfRanks)
+                              , a = A || ranked ? shareGeometry(n.geometry) : n.geometry
                               , t = new THREE.InstancedMesh(a,n.material,i.length);
-                            A && v.geometries.push(a);
+                            (A || ranked) && v.geometries.push(a);
+                            if (ranked) {
+                                const r = new Uint16Array(4 * i.length);
+                                for (let e = 0; e < i.length; ++e)
+                                    null != i[e].zfRanks && r.set(i[e].zfRanks, 4 * e);
+                                a.setAttribute("zfRanks", new THREE.InstancedBufferAttribute(r,4))
+                            }
                             for (let e = 0; e < i.length; ++e)
                                 t.setMatrixAt(e, i[e].matrix);
                             // Better Editor penalty grass tufts (TM.tufts): their own meshes, children of this one.
@@ -34457,6 +34519,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             a.setAttribute("position", new THREE.BufferAttribute(e.pos,3)),
                             a.setAttribute("normal", new THREE.BufferAttribute(e.nor,3)),
                             a.setAttribute("color", new THREE.BufferAttribute(e.col,3)),
+                            setRanks(a, e.ranks),
                             a.setIndex(new THREE.BufferAttribute(e.index,1)),
                             a.name = "baked",
                             a.computeBoundingBox(),
@@ -34471,6 +34534,12 @@ window.__nswsAutoGhostNote = function(trackId) {
                             const a = new THREE.BufferGeometry;
                             for (const [t,n,i] of e.attrs)
                                 a.setAttribute(t, new THREE.BufferAttribute(n,i));
+                            if (e.from.some(([p]) => null != p.zfRanks)) {
+                                const n = a.attributes.position.count
+                                  , r = new Uint16Array(4 * n);
+                                e.from.forEach(([p,v], i) => null != p.zfRanks && self.NswsZfight.fill(r, v, (e.from[i + 1]?.[1] ?? n) - v, p.zfRanks)),
+                                setRanks(a, r)
+                            }
                             a.setIndex(new THREE.BufferAttribute(e.index,1)),
                             a.name = "coplanar",
                             a.computeBoundingBox(),
@@ -34489,6 +34558,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             a.setAttribute("position", new THREE.BufferAttribute(e.pos,3)),
                             a.setAttribute("normal", new THREE.BufferAttribute(e.nor,3)),
                             a.setAttribute("color", new THREE.BufferAttribute(e.col,3)),
+                            setRanks(a, e.ranks),
                             a.setIndex(new THREE.BufferAttribute(e.index,1)),
                             a.name = "sealed",
                             a.computeBoundingBox(),
@@ -34525,6 +34595,23 @@ window.__nswsAutoGhostNote = function(trackId) {
                         v.culledAfterWarmUp = !0)
                     }
                     );
+                    v.rankSwap = () => {
+                        v.rankSwap = null;
+                        if (list.length > 0) {
+                            v.bakeNow = !0;
+                            try {
+                                this.generateMeshes()
+                            } finally {
+                                v.bakeNow = !1
+                            }
+                        }
+                    }
+                    ,
+                    rankParts(this, m.get(this, l, "f"), e => {
+                        const t = e.color == TrackPartColorId.Default ? n : e.color;
+                        return fullMesh(e.type, self.__nswsCp ? self.__nswsCp.cpSlot(t, n) : t)
+                    }
+                    , n),
                     A && null != d.trackCullers && (v.cull ?? (v.cull = e => cullTrackByDistance(v, d, e)),
                     v.warm = !1,
                     v.culledAfterWarmUp = A,
@@ -34689,6 +34776,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e.blockSwap = null,
                 e.coplanarSwap = null,
                 e.sealedSwap = null,
+                e.rankSwap = null,
                 clearTimeout(e.sealedTimer),
                 e.sealedTimer = null,
                 clearTimeout(e.bakeTimer),
@@ -34703,7 +34791,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e < 0 || e >= m.get(this, l, "f").length)
                     throw new Error("Track part index out of bounds");
                 const t = m.get(this, l, "f")[e];
-                blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this),
+                blockMerges.delete(this), coplanarMerges.delete(this), partBakes.delete(this), sealedCulls.delete(this), partRanks.delete(this),
                 m.get(this, l, "f").splice(e, 1);
                 t.type.configuration.tiles.rotated(t.rotation, t.rotationAxis).forEach(( (e, n, i) => {
                     const r = (t.x + e).toString() + "|" + (t.y + n).toString() + "|" + (t.z + i).toString()
@@ -61841,6 +61929,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const s = new THREE.MeshLambertMaterial({
                     vertexColors: !0
                 });
+                // Parts whose faces share a plane don't flicker (mod/nsws_zfight.js).
+                self.NswsZfight?.patch(s),
                 // Night lights (mod/nsws_nightlights.js): lamps and lit windows glow and light the blocks after dark.
                 self.NightLights?.patch(s),
                 // Holiday snow (mod/nsws_snow.js) settles on the blocks.

@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.33",
+        "changes": [
+            "Overlapping blocks no longer flicker while driving, same as in the editor"
+        ]
+    },
+    {
         "version": "v15.32",
         "changes": [
             "Cuppa bots can race Better Editor tracks nobody has driven yet, and find checkpoints and finishes turned 45 degrees",
