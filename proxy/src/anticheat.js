@@ -417,7 +417,8 @@ export class AntiCheat extends DurableObject {
             return { rejected: true, payload: null };
         }
         const revert = this.sql.exec("SELECT hidden_frames, frames FROM reverts WHERE track = ? AND user_id = ?", track, userId ?? "").toArray()[0] ?? null;
-        return { rejected: false, payload: this.payload(track), revert };
+        const banned = this.sql.exec("SELECT 1 FROM track_bans WHERE track = ? AND user_id = ?", track, userId ?? "").toArray().length > 0;
+        return { rejected: false, payload: this.payload(track), revert, banned };
     }
 
     async reject(r) {

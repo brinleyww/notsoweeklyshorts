@@ -18,7 +18,7 @@
     const testIn = local ? parseFloat(new URLSearchParams(location.search).get("newyear")) : NaN;
     const MIDNIGHT = Number.isFinite(testIn) ? Date.now() + testIn * 1000 : Date.UTC(YEAR, 0, 1);
 
-    const DEFAULTS = { drive: true, snow: "auto", detail: "auto", flakes: true, ui: true, hat: true, theme: true, music: true, count: true, song: true };
+    const DEFAULTS = { all: true, drive: true, snow: "auto", detail: "auto", flakes: true, ui: true, hat: true, theme: true, music: true, count: true, song: true };
     let state = { ...DEFAULTS };
     try {
         state = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) || "{}") };
@@ -61,6 +61,8 @@
     }
 
     const inSeason = () => now() >= FROM && now() < UNTIL;
+    // `all` is the main menu's switch: off leaves nothing of the holidays, whatever the panel says.
+    const dressed = () => state.all && inSeason();
     const left = () => MIDNIGHT - now();
 
     // ---------- small helpers ----------
@@ -88,7 +90,7 @@
 .nsws-hol-hat{position:absolute;pointer-events:none;display:none;}
 .nsws-hol-lights{position:absolute;left:0;top:0;width:100%;height:46px;overflow:hidden;pointer-events:none;display:none;}
 .nsws-holidays .nsws-hol-hat,.nsws-holidays .nsws-hol-lights{display:block;}
-body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-selection-ui:not(.hidden)) :is(.nsws-hol-hat,.nsws-hol-lights,.nsws-hol-card){display:none;}
+body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-selection-ui:not(.hidden)) :is(.nsws-hol-hat,.nsws-hol-lights,.nsws-hol-card,.nsws-hol-switch){display:none;}
 .logo.hidden~.nsws-hol-hat{display:none;}
 .nsws-hol-lights>svg{position:absolute;left:0;top:0;height:46px;}
 .nsws-hol-lights g{animation:nsws-hol-blink 2.4s ease-in-out infinite;}
@@ -97,7 +99,11 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 .nsws-hol-lights g:nth-of-type(4){animation-delay:-1.8s;}
 @keyframes nsws-hol-blink{0%,100%{opacity:1;}50%{opacity:.38;}}
 @media (prefers-reduced-motion:reduce){.nsws-hol-lights g{animation:none;}}
-.button.nsws-hol-card{position:absolute;left:calc(20px + var(--safe-area-horizontal,0px));top:54px;margin:0;padding:8px 26px 9px 16px;text-align:left;pointer-events:auto;box-shadow:inset 0 -3px ${GOLD};}
+.button.nsws-hol-card{position:absolute;left:calc(20px + var(--safe-area-horizontal,0px));top:108px;margin:0;padding:8px 26px 9px 16px;text-align:left;pointer-events:auto;box-shadow:inset 0 -3px ${GOLD};}
+.button.nsws-hol-switch{position:absolute;left:calc(20px + var(--safe-area-horizontal,0px));top:54px;margin:0;padding:8px 22px 9px 16px;font-size:21px;white-space:nowrap;pointer-events:auto;box-shadow:inset 0 -3px ${RED};}
+.button.nsws-hol-switch.off{box-shadow:inset 0 -3px rgba(255,255,255,.35);}
+@media (max-width:760px) and (orientation:portrait){.button.nsws-hol-switch{left:50%;top:350px;font-size:38px;padding:14px 34px 16px 28px;margin-left:-215px;}}
+.nsws-hol-switch>img{height:1em;margin-right:9px;vertical-align:-.12em;}
 .nsws-hol-card>small{display:block;font-size:15px;opacity:.75;}
 .nsws-hol-card>span{display:block;font-size:26px;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap;}
 #nsws-hol-count{position:fixed;left:50%;top:8px;z-index:9990;transform:translateX(-50%);display:none;flex-direction:column;align-items:center;pointer-events:none;color:#fff;text-align:center;font-style:italic;text-shadow:0 2px 0 #112052,0 0 6px rgba(0,0,0,.7);}
@@ -142,7 +148,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     // ---------- the menu ----------
 
-    let menu = null, lights = null, hat = null, card = null;
+    let menu = null, lights = null, hat = null, card = null, master = null;
     const buttons = new Set();
 
     const HAT_SVG = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 92"><path fill="#a81f2a" d="M22 70C28 34 50 10 78 10c18 0 30 12 32 34l-14 2c-2-8-6-12-12-12 6 10 10 22 12 36z"/><path fill="${RED}" d="M22 70C28 34 50 10 78 10c8 0 15 2 20 7-14-2-24 6-20 18 6 10 10 21 12 35z"/><circle cx="105" cy="52" r="11" fill="#fff"/><rect x="12" y="64" width="92" height="20" rx="10" fill="#fff"/><path fill="#d3deee" d="M14 78h88a10 10 0 0 1-8 6H22a10 10 0 0 1-8-6z"/></svg>`);
@@ -193,8 +199,18 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
             window.__nswsUIClick?.();
             open();
         });
+        master = el("button", "button nsws-hol-switch");
+        const flake = el("img");
+        flake.src = "images/snowflake.svg";
+        flake.alt = "";
+        master.append(flake, el("span"));
+        master.addEventListener("click", () => {
+            window.__nswsUIClick?.();
+            setAll(!state.all);
+        });
+        paintMaster();
         menu.append(lights, hat);
-        menu.appendChild(card);
+        menu.append(master, card);
         // The game takes the logo out of the menu and puts it back.
         const sized = new ResizeObserver(placeHat);
         const watchLogo = () => {
@@ -216,10 +232,25 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     const snowMode = () => (state.snow === "off" ? "off" : "3d");
     // The one switch for everything the holidays add while driving.
     const inRace = () => !!document.querySelector(".game-ui"),
-        quiet = () => !state.drive && inRace();
+        quiet = () => !state.all || (!state.drive && inRace());
+
+    function paintMaster() {
+        if (!master) return;
+        setText(master.lastChild, "Holiday effects: " + (state.all ? "On" : "Off"));
+        setClass(master, "off", !state.all);
+        master.style.display = inSeason() ? "" : "none";
+    }
+    function setAll(on) {
+        state.all = on;
+        save();
+        apply();
+        slow();
+        render();
+    }
 
     function apply() {
-        const on = inSeason();
+        const on = dressed();
+        paintMaster();
         setClass(document.documentElement, "nsws-holidays", on && state.theme);
         window.NswsSnow?.set({ mode: on && state.drive ? snowMode() : "off", flakes: on && state.drive && state.flakes, detail: state.detail });
         window.NswsUiSnow?.set({ menu: on && state.ui, race: on && state.ui && state.drive, flakes: state.flakes });
@@ -248,6 +279,8 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         if (!view) return;
         const { body } = view, at = body.scrollTop;
         body.textContent = "";
+        body.appendChild(choice("All holiday effects", "The button on the main menu does the same.", [[false, "Off"], [true, "On"]], state.all, (v) => (state.all = v)));
+        if (!state.all) return;
         body.appendChild(el("h2", null, "New Year"));
         const row = el("div", "line"), when = el("div", null, left() > 0 ? YEAR + " starts in" : "Happy New Year!");
         when.appendChild(el("small", null, "Midnight UTC, the same moment for everyone. For you: " + new Date(MIDNIGHT - offset).toLocaleString(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" })));
@@ -444,10 +477,10 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
                 if (phase === "over") return;
                 const t = wanted();
                 if (phase === "idle") {
-                    if (t > -25 && t < SONG_MARK + 60 && state.song && on) setup();
+                    if (t > -25 && t < SONG_MARK + 60 && state.song && state.all && on) setup();
                     return;
                 }
-                if (!state.song) return stop("off");
+                if (!state.song || !state.all) return stop("off");
                 if (phase === "ready" && t >= -lag) {
                     phase = "playing";
                     playAt = performance.now();
@@ -516,7 +549,8 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         dressMenu();
         const ms = left();
         if (card) {
-            setClass(card, "hidden", !inSeason() || ms > CARD_MS);
+            // the Holiday Campaign's bar counts down to the same moment
+            setClass(card, "hidden", !dressed() || ms > CARD_MS || (ms > 0 && !!document.querySelector(".nsws-mb-campaign")));
             setText(card.firstChild, ms > 0 ? YEAR + " starts in" : "Happy New Year!");
             setText(card.lastChild, ms > 0 ? clockText(ms) : String(YEAR));
         }
@@ -614,7 +648,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     // From the car's own update, for the car the player drives.
     function car(owner, body, manager) {
-        const T = window.__nswsTHREE, want = state.drive && state.hat && inSeason();
+        const T = window.__nswsTHREE, want = state.drive && state.hat && dressed();
         let h = owner.__holHat;
         if (h && (!want || h.parent !== body)) {
             h.removeFromParent();
@@ -641,7 +675,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     const NOTE_KEY = "nsws_holidays_note";
     const NOTE = [
         "Thank you for playing Not So Weekly Shorts this year, and to everyone who raced, built tracks and sent in ideas.",
-        "The holiday campaign is being delayed a bit. Sorry about that!",
+        "The Holiday Campaign opens the moment 2027 starts, at midnight UTC: 8 tracks, for 30 days.",
         "Until then, enjoy the snow. Have a great holiday and a happy new year!",
         "brinleyww",
     ];
@@ -653,7 +687,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     }
     let idleSince = 0;
     function offerNote() {
-        if (noteSeen || window.__nswsMenuPromptShown || !inSeason()) return;
+        if (noteSeen || window.__nswsMenuPromptShown || !inSeason() || left() < 5 * 60e3) return;
         const buttonsBox = document.querySelector(".menu-ui > .main-buttons-container");
         const idle = document.visibilityState === "visible" && buttonsBox?.offsetParent && !buttonsBox.classList.contains("hidden") && !view &&
             !document.querySelector("dialog[open], #nsws-update-bg, #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
@@ -691,6 +725,8 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     document.head.appendChild(style);
     window.__nswsHolidays = {
         active: inSeason,
+        effects: () => state.all,
+        now,
         open,
         mountButton(b) {
             const img = el("img");
@@ -701,10 +737,12 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         },
         car,
         level: song.level,
+        // The player turned the New Year song off or closed it: nothing else plays in its place.
+        songRefused: () => !state.song || !state.all || song.state().why === "closed",
         // Every frame of the game's music update, with whether the menu's theme would play. True: it stays quiet, and the
         // buttons play a carol instead (mod/nsws_holiday_music.js).
         bells(audio, menuOn, volume) {
-            const ring = menuOn && state.music && inSeason() && !!window.__nswsHolidayMusic;
+            const ring = menuOn && state.music && dressed() && !!window.__nswsHolidayMusic;
             window.__nswsHolidayMusic?.set(ring ? audio : null, volume);
             return ring;
         },

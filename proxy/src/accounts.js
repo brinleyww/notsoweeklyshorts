@@ -5,6 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { censor, findSlurs } from "./chatfilter.js";
 import { HALLOWEEN, halloweenLive } from "./halloween.js";
+import { CAMPAIGN, CAMPAIGN_RECENT_KEPT, campaignLive, campaignTrack, emptyTown } from "./campaign.js";
 
 const MAX_NICK = 100;
 const MAX_CLIP_NAME = 100;
@@ -90,7 +91,7 @@ const TOP_TTL_MS = 60_000;
 // points, and "grant" only the owner hands out. "favorite" belongs to whoever built a week's most voted track
 // (see fanFavorites). "haunted" belongs to anyone with a bingo on the Halloween
 // card, "pumpkin" to both sides of a referral made during the event. "discord" to anyone whose linked
-// Discord account has been seen in the NSWS server.
+// Discord account has been seen in the NSWS server. "campaign" ones are earned in the Holiday Campaign (campaignTags).
 export const TAGS = {
     king: { kind: "king" },
     bingo: { kind: "bingo", bingos: 1 },
@@ -132,6 +133,9 @@ export const TAGS = {
     haunted: { kind: "haunted" },
     pumpkin: { kind: "pumpkin" },
     horseman: { kind: "grant" },
+    jolly: { kind: "campaign", side: "cm" },
+    midnight: { kind: "campaign", side: "ny" },
+    lamplighter: { kind: "campaign" },
     discord: { kind: "discord" },
 };
 
@@ -176,6 +180,15 @@ function presetData(value) {
 function presetSlot(value) {
     return Number.isInteger(value) && value >= 0 && value < PRESET_SLOTS ? value : null;
 }
+
+// campaign_players.sides: a side of the town with every track finished. The bit stays, so a tag is kept for good.
+const CAMPAIGN_SIDES = { cm: 1, ny: 2 };
+const CAMPAIGN_TAGS = Object.keys(TAGS).filter((id) => TAGS[id].kind === "campaign");
+// campaign_windows keeps this many windows a row. The object leaves memory after seconds without a call, so the whole list
+// is read again and again: at a row a window that would be a million rows on a busy day.
+const WINDOW_BLOCK = 100;
+// Censored here, once a window: all 2,027 names at once would be too much for one Worker request.
+const windowRow = (userId, nick, track) => [userId, nick, censor(nick) || "Anonymous", track];
 
 const GRIND_BATCH = /^[0-9a-f]{16}$/;
 const GRIND_DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -385,11 +398,21 @@ export class Accounts extends DurableObject {
         this.sql.exec("CREATE TABLE IF NOT EXISTS vote_played (user_id TEXT NOT NULL, week INTEGER NOT NULL, PRIMARY KEY (user_id, week)) WITHOUT ROWID");
         // Each week track's author line from the owner's page, which says who built it.
         this.sql.exec("CREATE TABLE IF NOT EXISTS track_authors (track TEXT PRIMARY KEY, author TEXT NOT NULL) WITHOUT ROWID");
+        // Holiday Campaign. One row a player (runs: { track id: [best frames, windows lit] }, windows: their numbers) and one
+        // for the whole town, so neither an upload nor a read ever counts rows.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS campaign_players (
+            user_id TEXT PRIMARY KEY, runs TEXT NOT NULL, lights INTEGER NOT NULL, sides INTEGER NOT NULL,
+            windows TEXT NOT NULL) WITHOUT ROWID`);
+        this.sql.exec("CREATE TABLE IF NOT EXISTS campaign_town (id INTEGER PRIMARY KEY CHECK (id = 0), data TEXT NOT NULL)");
+        // Whose window each number is, in order: [[userId, the name it was lit under, track (its place in CAMPAIGN.tracks)], ...].
+        this.sql.exec("CREATE TABLE IF NOT EXISTS campaign_windows (block INTEGER PRIMARY KEY, data TEXT NOT NULL)");
         this.fans = null;
         this.tally = null;
         this.top = null;
         this.wrs = null;
         this.king = null;
+        this.town = null;
+        this.windows = null;
     }
 
     // add: counts the page hasn't sent yet, under a batch id; a batch resent after a lost reply counts once.
@@ -845,6 +868,7 @@ export class Accounts extends DurableObject {
         for (const r of this.sql.exec("SELECT tag FROM tag_grants WHERE user_id = ?", userId)) if (isGrant(r.tag)) owned.add(r.tag);
         if (this.discordOf(userId)?.inGuild) owned.add("discord");
         if (this.fanFavorites().has(userId)) owned.add("favorite");
+        for (const id of this.campaignTags(this.campaignPlayer(userId))) owned.add(id);
         return owned;
     }
 
@@ -948,6 +972,7 @@ export class Accounts extends DurableObject {
         for (const r of this.sql.exec("SELECT user_id, tag FROM tag_grants")) if (isGrant(r.tag)) owners[r.tag].add(r.user_id);
         for (const id of this.fanFavorites()) owners.favorite.add(id);
         for (const r of this.sql.exec("SELECT user_id FROM discord_links WHERE in_guild = 1")) owners.discord.add(r.user_id);
+        for (const r of this.sql.exec("SELECT user_id, lights, sides FROM campaign_players")) for (const id of this.campaignTags(r)) owners[id].add(r.user_id);
         const counts = Object.fromEntries(Object.entries(owners).map(([id, set]) => [id, set.size]));
         this.sql.exec("INSERT OR REPLACE INTO tag_counts (id, at, data) VALUES (0, ?, ?)", Date.now(), JSON.stringify(counts));
         return counts;
@@ -1309,6 +1334,132 @@ export class Accounts extends DurableObject {
     beatHorseman(userId) {
         if (!HEX64.test(userId ?? "") || !halloweenLive()) return;
         this.sql.exec("INSERT OR IGNORE INTO tag_grants (user_id, tag, at) VALUES (?, 'horseman', ?)", userId, Date.now());
+    }
+
+    // The town's counters, with the userId behind each of its newest windows: for the Worker only, never for the page.
+    campaignTown() {
+        return this.town ??= JSON.parse(this.sql.exec("SELECT data FROM campaign_town WHERE id = 0").toArray()[0]?.data ?? "null") ?? emptyTown();
+    }
+
+    campaignPlayer(userId) {
+        const row = this.sql.exec("SELECT runs, lights, sides, windows FROM campaign_players WHERE user_id = ?", userId).toArray()[0];
+        return row ? { runs: JSON.parse(row.runs), lights: row.lights, sides: row.sides, windows: JSON.parse(row.windows) }
+            : { runs: {}, lights: 0, sides: 0, windows: [] };
+    }
+
+    // Windows from + 1 and up as [userId, name, name to show, track], for the Worker only. The whole list is read once and
+    // then kept; an object that has just restarted answers a Worker that only misses the newest from those rows alone.
+    campaignWindows(from) {
+        const read = (after) => {
+            const block = Math.floor(after / WINDOW_BLOCK);
+            return this.sql.exec("SELECT data FROM campaign_windows WHERE block >= ? ORDER BY block", block).toArray()
+                .flatMap((r) => JSON.parse(r.data)).slice(after - block * WINDOW_BLOCK).map((w) => windowRow(...w));
+        };
+        if (!this.windows && from > 0) return read(from);
+        this.windows ??= read(0);
+        return this.windows.slice(from);
+    }
+
+    // jolly / midnight: every track of that side finished. lamplighter: anyone with a window in a town that reached the goal.
+    campaignTags({ lights, sides }) {
+        if (!lights) return [];
+        return CAMPAIGN_TAGS.filter((id) => (TAGS[id].side ? sides & CAMPAIGN_SIDES[TAGS[id].side] : this.campaignTown().lit >= CAMPAIGN.goal));
+    }
+
+    // Lights one window for a player on each of these tracks, which the caller has checked they are owed.
+    lightWindows(userId, player, tracks, nickname, run, now) {
+        const town = structuredClone(this.campaignTown());
+        const nick = text(nickname, MAX_NICK);
+        const lit = [];
+        for (const track of tracks) {
+            const mine = player.runs[track];
+            if (player.lights === 0) town.players++;
+            if (mine[1] === 0) town.finishers[track] = (town.finishers[track] ?? 0) + 1;
+            mine[1]++;
+            player.lights++;
+            town.lit++;
+            // The town has no window past the goal.
+            if (town.lit <= CAMPAIGN.goal) {
+                player.windows.push(town.lit);
+                lit.push([town.lit, CAMPAIGN.tracks.findIndex((t) => t.id === track)]);
+            }
+            CAMPAIGN.steps.forEach((step, i) => {
+                if (town.lit >= step) town.reached[i] ??= now;
+            });
+            town.recent.unshift({ user: userId, nick, track, at: now, run: Number.isSafeInteger(run) ? run : null });
+        }
+        town.recent.length = Math.min(town.recent.length, CAMPAIGN_RECENT_KEPT);
+        for (const [side, bit] of Object.entries(CAMPAIGN_SIDES)) {
+            if (CAMPAIGN.tracks.every((t) => t.side !== side || player.runs[t.id]?.[1] > 0)) player.sides |= bit;
+        }
+        this.ctx.storage.transactionSync(() => {
+            this.saveCampaignPlayer(userId, player);
+            this.sql.exec("INSERT INTO campaign_town (id, data) VALUES (0, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data", JSON.stringify(town));
+            for (const [n, index] of lit) {
+                this.sql.exec(`INSERT INTO campaign_windows (block, data) VALUES (?, json_array(json(?)))
+                    ON CONFLICT(block) DO UPDATE SET data = json_insert(data, '$[#]', json_extract(excluded.data, '$[0]'))`,
+                    Math.floor((n - 1) / WINDOW_BLOCK), JSON.stringify([userId, nick, index]));
+            }
+        });
+        this.town = town;
+        this.windows?.push(...lit.map(([, index]) => windowRow(userId, nick, index)));
+    }
+
+    saveCampaignPlayer(userId, player) {
+        this.sql.exec(`INSERT INTO campaign_players (user_id, runs, lights, sides, windows) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET runs = excluded.runs, lights = excluded.lights, sides = excluded.sides, windows = excluded.windows`,
+            userId, JSON.stringify(player.runs), player.lights, player.sides, JSON.stringify(player.windows));
+    }
+
+    // Only the Worker calls this, for a run on a campaign track the anti-cheat passed. A window is lit by the first finish
+    // and by each improvement after it, up to CAMPAIGN.perTrack; the same or a slower time again lights nothing.
+    // achieved: when a run that waited out a server outage was really set, so one set in the last hours still counts.
+    // owner: may drive before the start (day 1's medals come from those runs). Such a run lights nothing yet: see campaignMe.
+    // Null when the run doesn't count for the campaign.
+    campaignRun({ userId, nickname, track, frames, run = null, achieved = null, owner = false }) {
+        if (!HEX64.test(userId ?? "") || !campaignTrack(track) || !Number.isSafeInteger(frames) || frames < 1) return null;
+        const now = Date.now();
+        const early = now < CAMPAIGN.from;
+        if (early ? !owner : !campaignLive(now) && !(achieved != null && campaignLive(achieved))) return null;
+        const player = this.campaignPlayer(userId);
+        const tags = this.campaignTags(player);
+        const mine = player.runs[track];
+        const better = !mine || frames < mine[0];
+        if (early) {
+            if (better) {
+                player.runs[track] = [frames, mine?.[1] ?? 0];
+                this.saveCampaignPlayer(userId, player);
+            }
+            return null;
+        }
+        const lights = (better || mine[1] === 0) && (mine?.[1] ?? 0) < CAMPAIGN.perTrack ? 1 : 0;
+        if (lights) {
+            player.runs[track] = [Math.min(frames, mine?.[0] ?? frames), mine?.[1] ?? 0];
+            this.lightWindows(userId, player, [track], nickname, run, now);
+        }
+        const town = this.campaignTown();
+        return {
+            reply: {
+                lights, lit: town.lit, mine: player.runs[track][1], firstFinish: !!lights && player.runs[track][1] === 1,
+                window: lights && town.lit <= CAMPAIGN.goal ? town.lit : null,
+                tags: this.campaignTags(player).filter((id) => !tags.includes(id)),
+            },
+            town,
+        };
+    }
+
+    // A player's own part of the campaign. The owner's runs from before the start light their windows here, the first time
+    // the owner looks once it has begun, so the town is dark for everybody at midnight.
+    campaignMe(userId) {
+        const player = this.campaignPlayer(userId);
+        const owed = campaignLive() ? CAMPAIGN.tracks.map((t) => t.id).filter((id) => player.runs[id]?.[1] === 0) : [];
+        if (owed.length) this.lightWindows(userId, player, owed, this.nicknameOf(userId) || "Anonymous", null, Date.now());
+        const tracks = CAMPAIGN.tracks.map((t) => {
+            const lights = player.runs[t.id]?.[1] ?? 0;
+            return { finished: lights > 0, lights };
+        });
+        const done = (side) => CAMPAIGN.tracks.filter((t, i) => t.side === side && tracks[i].finished).length;
+        return { tracks, lights: player.lights, cm: done("cm"), ny: done("ny"), tags: this.campaignTags(player), windows: player.windows };
     }
 
     addBonus(userId, amount) {

@@ -60,6 +60,9 @@
         { id: "horseman", label: "HORSEMAN SLAYER", group: "halloween", need: "Beat the Headless Horseman's time on Haunted - Fall to Hell, Halloween 2026." },
         { id: "haunted", label: "HAUNTED", group: "halloween", haunted: true, need: "Get a bingo on the Halloween card, Halloween 2026." },
         { id: "pumpkin", label: "PUMPKIN", group: "halloween", pumpkin: true, need: "Refer a friend or join with a code during the Halloween event, 2026. Both of you get it once the new player uploads a run." },
+        { id: "jolly", label: "JOLLY", group: "holiday", need: "Finish all 4 Christmas tracks of the Holiday Campaign, January 2027." },
+        { id: "midnight", label: "MIDNIGHT", group: "holiday", need: "Finish all 4 New Year tracks of the Holiday Campaign, January 2027." },
+        { id: "lamplighter", label: "LAMPLIGHTER", group: "holiday", need: "Light at least one window in the Holiday Campaign's town, and have the players light all 2,027." },
     ];
     const BY_ID = new Map(TAGS.map((t) => [t.id, t]));
     const GROUPS = [
@@ -72,6 +75,7 @@
         ["earned", "Referral rewards", "Free once you get there."],
         ["discord", "Discord roles", "Only the owner gives these out, to match the roles in the Discord server."],
         ["halloween", "Halloween", "Halloween 2026 only. You keep them for good, but they can't be earned after the event."],
+        ["holiday", "Holiday Campaign", "January 2027 only. You keep them for good, but they can't be earned after the event."],
     ];
 
     const CSS = `
@@ -114,6 +118,10 @@
 .nsws-tag.t-pumpkin{background:#e8700c;color:#2a1000;box-shadow:inset 0 -2px #4f8a25;}
 .nsws-tag.t-haunted{background:#2b1a4d;color:#b7ff7a;text-shadow:0 0 6px rgba(160,255,90,.7);}
 .nsws-tag.t-horseman{background:#0d0a12;color:#ff8a1e;box-shadow:inset 0 0 0 1px #ff8a1e;text-shadow:0 0 5px rgba(255,138,30,.8);}
+.nsws-tag.t-jolly{background:#b3222e;box-shadow:inset 0 -2px #e9eefb;}
+.nsws-tag.t-midnight{background:#0b1430;box-shadow:inset 0 -2px #8fb4ff;}
+.nsws-tag.t-lamplighter{background:#22305f;color:#ffd98a;}
+.nsws-tag.t-lamplighter::before{content:"";flex-shrink:0;width:.72em;height:.82em;background:linear-gradient(#22305f,#22305f) center/.1em 100% no-repeat,linear-gradient(#22305f,#22305f) center/100% .1em no-repeat,currentColor;}
 .nsws-tag>.ball{display:inline-flex;align-items:center;justify-content:center;min-width:1.3em;height:1.3em;margin:-.1em .05em -.1em -.25em;padding:0 .2em;box-sizing:border-box;border-radius:.65em;background:#fff;color:#14141e;font-size:.72em;font-style:normal;font-variant-numeric:tabular-nums;box-shadow:inset 0 0 0 .14em rgba(0,0,0,.18);}
 .nsws-tag.t-bingo{background:#d23a4c;}
 .nsws-tag.t-dauber{background:linear-gradient(100deg,#7a2fd6,#d13bbd);}
@@ -384,6 +392,7 @@
         { kind: "bingo", has: (t) => t.bingos > 0 },
         { kind: "hours", has: (t) => t.hours > 0 },
         { kind: "halloween", has: (t) => t.group === "halloween" },
+        { kind: "holiday", has: (t) => t.group === "holiday" },
         { kind: "discord", has: (t) => t.group === "server" },
     ];
 
@@ -441,6 +450,7 @@
             const what = kind.kind === "hours" ? "You've played " + hoursText(next.hours) + " hours of NSWS: the " + top.hours + "H " + top.label + " role is yours"
                 : kind.kind === "bingo" ? "You've made " + bingosText(next.bingo?.total ?? top.bingos) + ": the " + top.label + " role is yours"
                 : kind.kind === "halloween" ? "Halloween: the " + top.label + " role is yours"
+                : kind.kind === "holiday" ? "Holiday Campaign: the " + top.label + " role is yours"
                 : kind.kind === "discord" ? "You're in the NSWS Discord server: the DISCORD role is yours"
                 : "You marked a whole bingo card: the BLACKOUT role is yours";
             lines.push(what + ". Wear it from Garage → Roles.");
@@ -615,6 +625,7 @@
         if (tag.group === "fan") return "10+ votes";
         if (tag.group === "server") return state?.discord ? "Join the server" : "Connect Discord";
         if (tag.group === "halloween") return "Halloween 2026";
+        if (tag.group === "holiday") return "January 2027";
         return "Use a code";
     }
 

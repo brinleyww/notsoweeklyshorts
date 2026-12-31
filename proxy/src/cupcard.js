@@ -9,6 +9,7 @@
 import { FONT, FONT_UNITS } from "./cupfont.js";
 import { encodePng } from "./chatmedia.js";
 import { HALLOWEEN } from "./halloween.js";
+import { CAMPAIGN } from "./campaign.js";
 
 export const CARD_W = 1200;
 export const CARD_H = 630;
@@ -265,10 +266,10 @@ function poolLabel(pool) {
     const parts = [];
     if (pool?.shorts) {
         const all = pool.weeks ?? [];
-        const event = all.includes(HALLOWEEN.week);
-        const weeks = all.filter((w) => w !== HALLOWEEN.week).sort((a, b) => a - b);
-        if (weeks.length || !event) parts.push(weeks.length ? `Not So Weekly Shorts week${weeks.length > 1 ? "s" : ""} ${weeks.join(", ")}` : "Not So Weekly Shorts");
-        if (event) parts.push("Halloween");
+        const events = [[HALLOWEEN.week, "Halloween"], [CAMPAIGN.week, "Holiday Campaign"]].filter(([w]) => all.includes(w));
+        const weeks = all.filter((w) => !events.some(([e]) => e === w)).sort((a, b) => a - b);
+        if (weeks.length || !events.length) parts.push(weeks.length ? `Not So Weekly Shorts week${weeks.length > 1 ? "s" : ""} ${weeks.join(", ")}` : "Not So Weekly Shorts");
+        for (const [, name] of events) parts.push(name);
     }
     if (pool?.main?.length) parts.push(pool.main.join(", ") + " main tracks");
     if (pool?.community?.length) parts.push("Community " + pool.community.join(", "));

@@ -103,6 +103,9 @@ bronze]}`, or `null` when there are none yet.
   others to the hundredth, rounded up (so the run a cutoff came from still
   earns it).
 
+The Holiday Campaign (week 1225) is on the same rules, with its own start as the release and its own end
+("Holiday Campaign" below).
+
 Four times on the board of a week in progress (the times at those ranks) are
 public through this, once a day. Nothing says whose they are.
 
@@ -830,7 +833,8 @@ belong to the account, not the device. `mod/nsws_tags.js` draws them; `TAGS` in
   `MAPPO BUILDER`, `YOUTUBER`, `AUTHOR TIME`, `OG`, `FAN FAVORITE`) only the owner gives, on Race
   Control's Tags tab, by nickname; that tab can also add or take bonus points.
   Nothing syncs with Discord itself. The `DISCORD` tag is different: it comes by itself to players
-  who connect Discord and are in the NSWS server (below, "Discord").
+  who connect Discord and are in the NSWS server (below, "Discord"). Event tags are earned during an
+  event and kept: "Halloween event" and "Holiday Campaign".
 - **Wearing one.** Garage → Tags lists every tag with what it needs and previews
   it on a nameplate and a chat line. One tag at a time; buying puts it on.
 - **The chat.** The chat only knows a player by the hash of their visitor id.
@@ -1369,7 +1373,7 @@ community tracks) and All; the choice is remembered.
 - **NSWS boards:** the page reads every NSWS board itself through the normal `/v6/leaderboard` request
   (first 500 runs, with `nswsProfile=1`), so hidden times, bans and the anti-cheat apply as everywhere
   else. The boards are kept in the page (3 minutes for the live week, 20 for ended ones), and the
-  Worker marks these replies `private, max-age` (2 minutes live, 15 ended) so the browser keeps them
+  Worker marks these replies `private, max-age` (2 minutes live, 15 ended; the Holiday Campaign's count as live) so the browser keeps them
   across reloads too. The first profile of a visit costs one Worker request per track (about 60; boards
   the snapshot covers call no Durable Object); later ones, and the same profile after a reload, cost
   nothing. A player is matched by nickname; on ended weeks, where entries carry userIds, every run of
@@ -1553,3 +1557,67 @@ any real week and is never renumbered, since runs are stored under ids derived f
   Tags stay. Nothing has to ship to end it. Boards still accept uploads after the end, but no page offers the tracks.
 - Changing a track's parts starts it on an empty board. The Halloween card's layout is pinned to `BINGO_SEED` in
   `mod/nsws_halloween.js` (the first tracks it was dealt with), so swapping a track keeps marks on their squares.
+
+## Holiday Campaign (January 2027)
+
+A 30 day event with 8 Better Editor tracks, pseudo week 1225, and a town of windows every player lights together. All of it
+is in `proxy/src/campaign.js`: `CAMPAIGN = {week, from, until, goal, steps, perTrack, tracks: [{id, side}]}` (side `cm`
+Christmas or `ny` New Year). The dates (2027-01-01 to 2027-01-31, 00:00 UTC) are there once; keep `mod/nsws_campaign.js` in
+step. Like Halloween's, the week number is never renumbered once runs exist.
+
+Release order, all before `from`: the Worker, then the site, then the owner opens the site (it syncs the tracks) and races all 8.
+
+**Boards.** Never secret once it has started, whatever `CURRENT_WEEK` is, and never the current week: no `week-start` key, no
+crown, no best-track vote, no bingo card. Before `from` an upload is refused (409 `{error: "closed", opens}`, never sent to
+Kodub), except the owner's, and everybody but the owner (his `userToken` or `nswsOwner`) reads an empty board (`{total: 0,
+entries: [], userEntry: null, medals: null}`, `no-store`; the user entry route answers `null`), so his times stay secret until
+midnight. After `until` uploads still go on the boards but light nothing. If the owner's page hasn't synced a track yet, its
+runs are checked as the Better Editor runs they are (`CAMPAIGN_PAYLOAD`) instead of waiting.
+
+**Medals.** As from week 14 on (see "Medal times"), with `from` as the release: the owner's run on the first day, then
+retaken daily from everybody, last times kept after `until`. They need the owner's run on every track before the start.
+
+**Windows.** `handleSubmit` calls `Accounts.campaignRun` once Kodub has taken a run the anti-cheat passed. The first finish on
+a track and the next two improvements light one window each (`perTrack`). The same or a slower time again lights nothing, so
+sending a run twice is safe. Runs that light nothing: refused ones, those of banned accounts, names or addresses, of players
+banned from the track, and runs of a player whose best there is hidden. A call that fails is tried again after the reply.
+Taking a run down later doesn't put its window out. Everything after Kodub's answer, for every week, is also held by
+`waitUntil` (`sendRun`), so closing the tab doesn't lose the window.
+
+- A run set before the end during a noted upload outage (`upload-outages`, "Bad days") and sent after it still counts.
+- The owner's runs from before the start light nothing then. The first `campaign/me` after the start (his opening the
+  campaign) lights one window for each, so the town is dark at midnight and he needn't beat his own Author Times.
+- Windows are numbered 1 up to `goal` in the order they are lit, and each belongs to the player and track that lit it, for
+  good, under the name the player had then. Lights past `goal` count for the player but have no window.
+
+**Storage** (Accounts): `campaign_players`, one row a player (`runs`: `{track id: [best frames, windows]}`, `lights`, `sides`:
+bit 1 all of cm finished, bit 2 all of ny; `windows`, the player's window numbers), `campaign_town`, one row with every counter
+(`lit`, `players`, `reached`, `finishers` by track id, the newest 24 windows), and `campaign_windows` (`block`, `data`), the
+windows in order, 100 a row, each `[userId, nick, track 0 to 7]`. Nothing counts rows: a run that lights a window is about 3 read
+and 3 written, one that doesn't is 1 read, and a read of the town is 1 or none. The list of windows is kept in memory, but
+the object leaves memory seconds after its last call, so it is read again often: 21 rows for the whole town.
+
+**Routes**, all only from the site:
+
+- `GET /nsws/campaign`: `{now, from, until, goal, steps, lit, players, reached: [ms or null, one a step], tracks: [{id,
+  finishers}], recent: [{name, track (id), at}]}`. `lit` may pass `goal`. `recent` is the last 8 windows, without players who
+  are banned or whose run is hidden (within 5 minutes or so). Each Worker instance keeps the counters for a minute (10 minutes
+  after the end) and asks for none before the start. `now` is always fresh and the reply is `no-store`, so a page can set its
+  countdown by it. 503 when the counters can't be had.
+- `GET /nsws/campaign/windows?from=N` (0 to `goal`, else 400): `{from, names: [[name, track 0 to 7], ...]}` for windows N + 1 and
+  up, so a page only asks for the ones it lacks. A player who is banned, or banned from that track, is "Anonymous". Each Worker
+  instance keeps the names and asks Accounts only for new ones, when the count it knows (the minute above) has gone up. The list can
+  be shorter than `lit` for a moment. 503 when there are none to give.
+- `POST /nsws/campaign/me` `{userToken}` (text/plain JSON, as the other account routes): `{tracks: [{finished, lights}], lights,
+  cm, ny, tags, windows: [n, ...]}`, tracks in campaign order, windows ascending.
+- An upload's reply gains `campaign: {lights (0 or 1), lit, mine (this player's windows on the track), firstFinish, window (its
+  number, or null), tags (ids this upload earned)}` when the run counted. No `campaign` means it didn't.
+
+**Tags** (`kind: "campaign"`, no grants, so Race Control doesn't list or give them): `jolly` all four cm tracks, `midnight` all
+four ny ones, `lamplighter` a window in a town that has reached `goal`, whichever came first. They are kept for good, also if
+a track is swapped out later.
+
+Each open page that polls costs Worker requests (100k a day free), so the page should only ask while the town is on screen.
+The page asks every 2 minutes for its first 10 minutes, then every 6, and not at all while its tab is hidden: about 245 a day for
+one left open all day, so about 400 pages open around the clock would use up the 100k alone. A read of the names comes on top whenever a window was lit in between.
+A Better Editor time can't be replayed here ("Abuse limits"), so made-up runs from made-up accounts could light windows.

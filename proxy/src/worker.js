@@ -10,6 +10,7 @@ import { readGuardReport, guardClient, tripKey, readTripCodes, withTrip, pastFil
 import { ChatRoom } from "./chat.js";
 import { Accounts, nameKey } from "./accounts.js";
 import { HALLOWEEN } from "./halloween.js";
+import { CAMPAIGN, CAMPAIGN_PAYLOAD, CAMPAIGN_RECENT_SHOWN, campaignTrack, emptyTown } from "./campaign.js";
 import { LobbyRoom, LobbyDirectory, LOBBY_CODE } from "./lobby.js";
 import { SocketBridge } from "./bridge.js";
 import { censor, findSlurs } from "./chatfilter.js";
@@ -88,6 +89,11 @@ const OWNER_ROUTE = /^\/nsws\/(live|stats|anticheat|announce|tagadmin|ipban|feed
 // A track the list doesn't have yet (a new week) is looked up again after this long.
 const TRACK_WEEKS_RETRY_MS = 60_000;
 const VOTE_RESULTS_TTL_MS = 30_000;
+// The page asks every 2 minutes. Shorter, and with players spread over many instances nearly every read is an object call.
+const CAMPAIGN_TTL_MS = 60_000;
+const CAMPAIGN_ENDED_TTL_MS = 10 * 60_000;
+const CAMPAIGN_RETRY_MS = [2000, 10_000];
+const CAMPAIGN_NAMES_WAIT_MS = 15_000;
 const WR_SEEN_MAX = 2000;
 // KV (FALLBACK): [{from, to}] spells in which this Worker refused uploads for the daily limits. A run the
 // page kept and sent later counts as set when it says only if that moment is inside one of them, give or
@@ -387,7 +393,7 @@ function renameRefused(ban, nickname) {
 const BANNED_POSTS = new Set(["/v6/leaderboard", "/v6/user", "/nsws/beat", "/nsws/macro", "/nsws/crates/sync",
     ...["names/check", "names/claim", "clips/list", "clips/get", "clips/add", "clips/view", "clips/rename", "clips/delete",
         "refer/me", "tags/equip", "bingo/mark", "bingo/reset", "grind/sync", "presets/list", "presets/save", "presets/rename",
-        "presets/delete", "presets/get", "presets/accept"].map((p) => TRAFFIC_PREFIX + p),
+        "presets/delete", "presets/get", "presets/accept", "campaign/me"].map((p) => TRAFFIC_PREFIX + p),
     ...["board/submit", "played", "favourite", "stats", "campaign/get", "club/get", "club/mine",
         "library/list", "library/codes", "library/put", "library/delete"].map((p) => "/nsws/tracks/" + p), ...DISCORD_POSTS]);
 
@@ -421,6 +427,16 @@ async function hiddenTrackId(salt, week, trackId) {
     return hex(await crypto.subtle.sign("HMAC", saltKey.key, encoder.encode(`nsws-week-${week}:${trackId}`)));
 }
 
+// The limited events' pseudo weeks: above any real one, but never secret, no crown and no best-track vote.
+function isEventWeek(week) {
+    return week === HALLOWEEN.week || week === CAMPAIGN.week;
+}
+
+// The campaign's boards before it starts: only the owner has driven its tracks, and his times stay secret until then.
+function campaignClosed(track, owner) {
+    return track.week === CAMPAIGN.week && !owner && Date.now() < CAMPAIGN.from;
+}
+
 async function trackContext(cfg, trackId, weekParam) {
     if (!HEX64.test(trackId ?? "")) throw new BadRequest();
     // The page adds nswsWeek for Not So Weekly Shorts tracks only.
@@ -428,7 +444,7 @@ async function trackContext(cfg, trackId, weekParam) {
     return {
         trackId,
         week,
-        secret: week != null && cfg.currentWeek != null && week >= cfg.currentWeek && week !== HALLOWEEN.week,
+        secret: week != null && cfg.currentWeek != null && week >= cfg.currentWeek && !isEventWeek(week),
         hiddenId: week != null && cfg.trackSalt && cfg.hiddenFromWeek != null && week >= cfg.hiddenFromWeek
             ? await hiddenTrackId(cfg.trackSalt, week, trackId)
             : null,
@@ -710,10 +726,13 @@ function withoutOutliers(ranked) {
 async function medalTimes(env, ctx, cfg, track, view, ranked) {
     const authorRun = ranked.find((e) => cfg.ownerUserIds.includes(e.userId));
     const byAuthor = authorRun ? { frames: MEDAL_AUTHOR_MULTIPLIERS.map((m) => Math.floor(authorRun.frames * m)), author: true } : null;
-    if (!env.FALLBACK || cfg.currentWeek == null || track.week > cfg.currentWeek) return byAuthor;
+    // The Holiday Campaign is never CURRENT_WEEK, so its own dates say when it was released and when it ended.
+    const campaign = track.week === CAMPAIGN.week;
+    if (campaign && !campaignTrack(track.trackId)) return null;
+    if (!env.FALLBACK || (!campaign && (cfg.currentWeek == null || track.week > cfg.currentWeek))) return byAuthor;
     let day = null;
-    if (track.week === cfg.currentWeek) {
-        const start = await weekStart(env, ctx, track.week);
+    if (campaign ? Date.now() < CAMPAIGN.until : track.week === cfg.currentWeek) {
+        const start = campaign ? CAMPAIGN.from : await weekStart(env, ctx, track.week);
         if (start == null) return byAuthor;
         day = Math.floor((Date.now() - start) / MEDAL_DAY_MS);
         if (day < 1) return byAuthor;
@@ -859,7 +878,7 @@ const wrSeen = new Map();
 
 function noteWr(env, ctx, track, entry) {
     const stub = accounts(env);
-    if (!stub || doLimited() || track.week === HALLOWEEN.week) return;
+    if (!stub || doLimited() || isEventWeek(track.week)) return;
     const holder = HEX64.test(entry?.userId ?? "") ? entry : null;
     const key = holder ? holder.userId + "|" + holder.frames + "|" + holder.nickname : "";
     if (wrSeen.get(track.trackId) === key) return;
@@ -1187,6 +1206,7 @@ async function handleLeaderboard(request, url, env, cfg, origin, ctx) {
     const read = readOptions(params);
     const hash = await callerHash(params, track);
     const owner = cfg.owner || await isOwner(params.get("userToken"), cfg);
+    if (campaignClosed(track, owner)) return json({ total: 0, entries: [], userEntry: null, medals: null }, origin);
 
     const stored = await orderTies(env, track, await loadView(cfg, request, track, read));
     if (track.week != null) observeNames(env, ctx, await unseenRuns(env, track, stored.entries));
@@ -1232,7 +1252,8 @@ async function handleLeaderboard(request, url, env, cfg, origin, ctx) {
     }
     const response = json(body, origin);
     // The profile window reads every board; its copy may stay in this caller's browser (the reply can hold their own entry).
-    if (params.get("nswsProfile") === "1") response.headers.set("Cache-Control", "private, max-age=" + (track.secret ? PROFILE_BOARD_LIVE_S : PROFILE_BOARD_ENDED_S));
+    const live = track.secret || (track.week === CAMPAIGN.week && Date.now() < CAMPAIGN.until);
+    if (params.get("nswsProfile") === "1") response.headers.set("Cache-Control", "private, max-age=" + (live ? PROFILE_BOARD_LIVE_S : PROFILE_BOARD_ENDED_S));
     return response;
 }
 
@@ -1240,7 +1261,7 @@ async function handleUserEntry(request, url, env, cfg, origin) {
     const params = url.searchParams;
     const track = await trackContext(cfg, params.get("trackId"), params.get("nswsWeek"));
     const hash = await callerHash(params, track);
-    if (!hash) return json(null, origin);
+    if (!hash || campaignClosed(track, cfg.owner || await isOwner(params.get("userToken"), cfg))) return json(null, origin);
     const read = readOptions(params);
     const stored = await orderTies(env, track, await loadView(cfg, request, track, read));
     const reverts = track.week != null ? (await verdictSnapshot(env))?.tracks?.[track.trackId]?.reverts : null;
@@ -1461,6 +1482,8 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
     const ownerUpload = cfg.owner || await isOwner(token, cfg);
     const uploadBan = ownerUpload ? null : await uploadBanOf(hash, env, cfg);
     if (uploadBan) return bannedUpload(uploadBan, origin);
+    const campaign = track.week === CAMPAIGN.week;
+    if (campaignClosed(track, ownerUpload)) return json({ error: "closed", opens: CAMPAIGN.from }, origin, 409);
     const read = readOptions(form);
     let body = track.hiddenId ? replaceFormValue(raw, "trackId", track.hiddenId) : raw;
     const uploadNick = form.get("nickname");
@@ -1489,8 +1512,9 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         const macro = { upload: await macroReason(recording), page: MACRO_REASONS.has(pageMacro) ? pageMacro : null };
         const onSite = siteCheck(env, request, token, url.searchParams.get("nswsS"), frames, url.searchParams.get("nswsAchievedAt"));
         let state = "pending";
-        if (prep.payload) {
-            const result = await runChecker(env).check(prep.payload, recording, frames);
+        const payload = prep.payload ?? (campaign && campaignTrack(trackId) ? CAMPAIGN_PAYLOAD : null);
+        if (payload) {
+            const result = await runChecker(env).check(payload, recording, frames);
             if (!result.valid) {
                 await anti.reject({ key, track: trackId, week: track.week, userId: hash, nickname, frames, reason: result.reason, recording });
                 return antiCheatRejected(origin);
@@ -1505,7 +1529,7 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         }
         await anti.expect({ track: trackId, userId: hash, frames, state });
         const trip = { page: readTripCodes(url.searchParams.get("nswsTrip")), site: await onSite };
-        check = { recording, nickname, state, carStyle, effort, macro, trip };
+        check = { recording, nickname, state, carStyle, effort, macro, trip, banned: prep.banned };
     }
 
     let before = await loadView(cfg, request, track, read).catch(() => null);
@@ -1513,6 +1537,14 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         cfg.blocked = await blockedRuns(env, cfg, track, before).catch(() => null);
         before = applyReverts(before, cfg.reverts);
     }
+    // Once Kodub has the run, a player closing the tab mustn't cut off what follows: the page won't send it again.
+    const sent = sendRun(request, url, env, cfg, origin, ctx, { form, body, track, trackId, hash, frames, anti, check, before, campaign, ownerUpload });
+    ctx.waitUntil(sent.catch(() => {}));
+    return sent;
+}
+
+async function sendRun(request, url, env, cfg, origin, ctx, run) {
+    const { form, body, track, trackId, hash, frames, anti, check, before, campaign, ownerUpload } = run;
     const response = await postUpstream(request, cfg, url.pathname, body);
     forgetBoards(track.trackId, track.hiddenId);
     const text = await response.text();
@@ -1534,12 +1566,14 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         const wheel = Number.isSafeInteger(uploadId) && uploadId > 0 ? await wheelOf(form.get("recording") ?? "") : null;
         if (wheel) ctx.waitUntil(antiCheat(env)?.noteWheel(uploadId, trackId, wheel.ok, wheel.stick).catch(() => {}));
     }
+    let achieved = null;
     if (check && response.ok) {
         const uploadId = typeof result === "number" ? result : result?.uploadId;
+        achieved = await achievedAt(env, url.searchParams.get("nswsAchievedAt"));
         await anti.confirm({
             track: trackId, week: track.week, uploadId, userId: hash, nickname: check.nickname, frames,
             state: check.state, recording: check.state === "pending" ? check.recording : null,
-            achieved: await achievedAt(env, url.searchParams.get("nswsAchievedAt")),
+            achieved,
             keep: check.recording, carStyle: check.carStyle, ...check.effort, played: await played,
             flags: withTrip(withMacro(await inputFlags(check.recording, frames, check.effort).catch(() => null), check.macro), check.trip),
             macro: !!(check.macro.upload || check.macro.page || check.trip.page || check.trip.site),
@@ -1547,6 +1581,15 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         if (track.week === HALLOWEEN.week && trackId === HALLOWEEN.horsemanTrack && check.state === "valid"
             && HALLOWEEN.horsemanFrames != null && frames <= HALLOWEEN.horsemanFrames) {
             ctx.waitUntil(accounts(env)?.beatHorseman(hash).catch(() => {}));
+        }
+    }
+    // A run nobody else will see lights no window: hidden, banned, or only waiting to be checked.
+    let windows = null;
+    if (campaign && response.ok && campaignTrack(trackId) && (ownerUpload || (check?.state === "valid" && !check.banned))) {
+        const id = typeof result === "number" ? result : result?.uploadId ?? null;
+        const nickname = (form.get("nickname") ?? "").slice(0, 64);
+        if (!isBanned({ id, userId: hash, nickname }, cfg)) {
+            windows = await campaignUpload(env, ctx, { userId: hash, nickname, track: trackId, frames, run: id, achieved, owner: ownerUpload });
         }
     }
     if (!response.ok || !result || typeof result !== "object" || !Number.isSafeInteger(result.newPosition)) {
@@ -1571,7 +1614,111 @@ async function handleSubmit(request, url, env, cfg, origin, ctx) {
         result.newPosition = withoutBannedAbove(before, result.newPosition, cfg);
         result.previousPosition = withoutBannedAbove(before, result.previousPosition, cfg);
     }
+    if (windows) result.campaign = windows;
     return json(result, origin);
+}
+
+// { at, town }: the Holiday Campaign's counters as this instance last had them.
+let campaignSeen = null;
+// Whose windows this instance knows, in order, the count it last had an answer at, and when it may ask again.
+const windowsSeen = { list: [], lit: 0, retry: 0 };
+
+// The run is already on the board and the page won't send it again, so a refused call (the object restarting) is
+// tried again after the reply. The same run twice lights one window all the same.
+async function campaignUpload(env, ctx, run) {
+    const light = async () => {
+        const lit = await accounts(env)?.campaignRun(run);
+        if (lit) campaignSeen = { at: Date.now(), town: lit.town };
+        return lit?.reply ?? null;
+    };
+    try {
+        return await light();
+    } catch (err) {
+        noteDoError(err);
+        console.error("campaign window not saved:", err && err.message);
+        ctx.waitUntil((async () => {
+            for (const wait of CAMPAIGN_RETRY_MS) {
+                await new Promise((resolve) => setTimeout(resolve, wait));
+                try {
+                    return await light();
+                } catch {}
+            }
+        })());
+        return null;
+    }
+}
+
+async function campaignTown(env) {
+    const now = Date.now();
+    if (now < CAMPAIGN.from) return emptyTown();
+    const ttl = now < CAMPAIGN.until ? CAMPAIGN_TTL_MS : CAMPAIGN_ENDED_TTL_MS;
+    if (campaignSeen && (now - campaignSeen.at < ttl || doLimited())) return campaignSeen.town;
+    if (doLimited() || !accounts(env)) return null;
+    // Requests that come in meanwhile get the old counts instead of asking too.
+    const old = campaignSeen;
+    if (old) campaignSeen = { at: now, town: old.town };
+    try {
+        const town = await accounts(env).campaignTown();
+        // An upload may have brought newer counts meanwhile.
+        if (!campaignSeen || town.lit >= campaignSeen.town.lit) campaignSeen = { at: Date.now(), town };
+        return campaignSeen.town;
+    } catch (err) {
+        noteDoError(err);
+        console.error("campaign unavailable:", err && err.message);
+        return old?.town ?? null;
+    }
+}
+
+// GET /nsws/campaign: the town for everybody. now is the clock the page counts down with, so nothing may keep the reply.
+async function handleCampaign(env, cfg, origin) {
+    const town = await campaignTown(env);
+    if (!town) return doLimited() ? busy(origin) : json({ error: "unavailable" }, origin, 503);
+    const boards = town.recent.length ? (await verdictSnapshot(env))?.tracks : null;
+    const shown = town.recent.filter((w) => !isBanned({ id: w.run, userId: w.user, nickname: w.nick }, cfg)
+        && !boards?.[w.track]?.blocked?.includes(w.run) && !boards?.[w.track]?.bans?.includes(w.user));
+    return json({
+        now: Date.now(), from: CAMPAIGN.from, until: CAMPAIGN.until, goal: CAMPAIGN.goal, steps: CAMPAIGN.steps,
+        lit: town.lit, players: town.players, reached: town.reached,
+        tracks: CAMPAIGN.tracks.map((t) => ({ id: t.id, finishers: town.finishers[t.id] ?? 0 })),
+        recent: shown.slice(0, CAMPAIGN_RECENT_SHOWN).map((w) => ({ name: censor(w.nick) || "Anonymous", track: w.track, at: w.at })),
+    }, origin);
+}
+
+// Windows never change hands, so only the new ones are asked for, once each time the count has gone up.
+async function campaignWindows(env, lit) {
+    const seen = windowsSeen;
+    const from = seen.list.length;
+    if (Math.min(lit, CAMPAIGN.goal) <= from || lit <= seen.lit || Date.now() < seen.retry || doLimited() || !accounts(env)) return seen.list;
+    // Requests that come in meanwhile get the names there are, unless there are none yet. Only for a while: the request
+    // asking may be cut off before it has them.
+    if (from) seen.retry = Date.now() + CAMPAIGN_NAMES_WAIT_MS;
+    try {
+        const rows = await accounts(env).campaignWindows(from);
+        rows.forEach(([userId, nickname, name, track], i) => (seen.list[from + i] = { userId, nickname, track, shown: [name, track] }));
+        seen.lit = Math.max(seen.lit, lit);
+        seen.retry = 0;
+    } catch (err) {
+        noteDoError(err);
+        console.error("campaign windows unavailable:", err && err.message);
+        seen.retry = Date.now() + CAMPAIGN_NAMES_WAIT_MS;
+    }
+    return seen.list;
+}
+
+// GET /nsws/campaign/windows?from=N: whose windows N + 1 and up are.
+async function handleCampaignWindows(url, env, cfg, origin) {
+    const value = url.searchParams.get("from") ?? "";
+    const from = Number(value);
+    if (!/^[0-9]{1,4}$/.test(value) || from > CAMPAIGN.goal) return plain(400, "Bad request", origin);
+    const town = await campaignTown(env);
+    const list = town && await campaignWindows(env, town.lit);
+    if (!list || (town.lit && !list.length)) return doLimited() ? busy(origin) : json({ error: "unavailable" }, origin, 503);
+    const boards = (await verdictSnapshot(env))?.tracks;
+    const bans = CAMPAIGN.tracks.map((t) => new Set(boards?.[t.id]?.bans));
+    return json({
+        from,
+        names: list.slice(from).map((w) => (isBanned(w, cfg) || bans[w.track]?.has(w.userId) ? ["Anonymous", w.track] : w.shown)),
+    }, origin);
 }
 
 async function passThrough(request, url, cfg, origin, ctx) {
@@ -1687,7 +1834,7 @@ async function handleUserUpdate(request, url, env, cfg, origin) {
 const ACCOUNT_PATHS = new Set(["names/check", "names/claim", "clips/list", "clips/get", "clips/add", "clips/view",
     "clips/rename", "clips/delete", "clips/share", "share/get", "refer/me", "refer/redeem", "tags/buy", "tags/equip", "bingo/mark", "bingo/reset", "grind/sync",
     "presets/list", "presets/save", "presets/rename", "presets/delete", "presets/share", "presets/get", "presets/accept",
-    "blocks/list", "blocks/set"]);
+    "blocks/list", "blocks/set", "campaign/me"]);
 const HEX32 = /^[0-9a-f]{32}$/;
 
 // The chat only learns about a tag change here, so its players' next messages show the new tag.
@@ -1774,6 +1921,7 @@ async function handleAccounts(request, url, env, fromSite, origin, ipBan) {
         case "presets/delete": result = await stub.deletePreset(userId, body.kind, body.slot); break;
         case "presets/share": result = await stub.sharePreset(userId, body.kind, body.slot); break;
         case "presets/accept": result = await stub.acceptPreset(userId, body.code, body.slot); break;
+        case "campaign/me": result = await stub.campaignMe(userId); break;
         case "blocks/list": result = { blocks: await stub.listBlocks(userId) }; break;
         case "blocks/set": result = await stub.setBlock(userId, { ref: body.ref, uid: body.uid, nick: body.nick, kind: body.kind ?? null }); break;
         case "tags/buy":
@@ -1841,7 +1989,7 @@ async function handleVote(request, url, env, cfg, origin, ctx) {
     } catch {}
     const week = body?.week;
     if (!HEX64.test(body?.userToken ?? "") || !HEX64.test(body.track ?? "") || !Number.isSafeInteger(week)) return plain(400, "Bad request", origin);
-    if (week < 1 || week === HALLOWEEN.week || (cfg.currentWeek != null && week > cfg.currentWeek)) return json({ error: "closed" }, origin, 409);
+    if (week < 1 || isEventWeek(week) || (cfg.currentWeek != null && week > cfg.currentWeek)) return json({ error: "closed" }, origin, 409);
     if (writeFlood(request, "vote/cast", 60)) return plain(429, "Too many requests", origin);
     const userId = await sha256Hex(body.userToken);
     if (cfg.ipBan || await accountBanOf(userId, env)) return json({ error: "banned" }, origin, 403);
@@ -3276,7 +3424,13 @@ export default {
                     return json({ members: [] }, requestOrigin || "*", 503);
                 }
             }
-            if (/^\/nsws\/(names|clips|share|refer|tags|bingo|grind|presets|blocks)\//.test(url.pathname)) {
+            if (url.pathname === TRAFFIC_PREFIX + "campaign" || url.pathname === TRAFFIC_PREFIX + "campaign/windows") {
+                if (!fromSite) return forbidden();
+                if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: corsHeaders(requestOrigin) });
+                if (request.method !== "GET") return plain(405, "Method not allowed", requestOrigin);
+                return url.pathname.endsWith("/windows") ? handleCampaignWindows(url, env, cfg, requestOrigin) : handleCampaign(env, cfg, requestOrigin);
+            }
+            if (/^\/nsws\/(names|clips|share|refer|tags|bingo|grind|presets|blocks|campaign)\//.test(url.pathname)) {
                 if (fromSite && doLimited() && request.method !== "OPTIONS") return busy(requestOrigin);
                 try {
                     return await handleAccounts(request, url, env, fromSite, requestOrigin, cfg.ipBan ?? null);

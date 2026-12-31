@@ -2190,6 +2190,8 @@ select.nt-select{padding-right:10px;cursor:pointer;}
         let online = false;
         let stats = null;
         let resent = false;
+        // Runs on a track that is in a week count on that week's board, whatever its blocks.
+        const ownBoard = () => t.kind === "be" && !weekTrack(t.trackId);
         // The game reads records and boards under the id of the mode the track is registered in, so this page's mode is.
         const syncMode = () => t.trackId && registerModes([{ trackId: t.trackId, mode: t.mode }]);
         // A Better Editor track gets its id once the blocks have loaded, so this can run again later.
@@ -2457,7 +2459,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
                 list.appendChild(el("p", "nt-text dim nt-bmsg", board && t.kind === "be" && !beReady() ? "The leaderboard shows once Better Editor has loaded." : "The leaderboard isn't available on this copy of the site."));
                 return;
             }
-            if (t.kind === "be" && (older.length || physicsView)) {
+            if (ownBoard() && (older.length || physicsView)) {
                 const vers = el("div", "nt-line nt-bvers");
                 const chip = (label, v) => {
                     const b = el("button", "nt-gbtn" + (physicsView === v ? " on" : ""), label);
@@ -2475,7 +2477,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
                 list.appendChild(vers);
             }
             if (physicsView) list.appendChild(el("p", "nt-text dim nt-bmsg", "Times set before a Better Editor physics change (physics v" + physicsView + "). They don't count any more. Watch replays a run on the physics it was driven on."));
-            else if (t.kind === "be") list.appendChild(el("p", "nt-text dim nt-bmsg", "Better Editor board, kept by NSWS: the anti-cheat can't replay runs on these blocks yet."));
+            else if (ownBoard()) list.appendChild(el("p", "nt-text dim nt-bmsg", "Better Editor board, kept by NSWS: the anti-cheat can't replay runs on these blocks yet."));
             if (boardError) {
                 list.append(el("p", "nt-text bad nt-bmsg", boardError), button("Try again", () => loadBoard(false), { icon: "refresh" }));
                 return;
@@ -2502,7 +2504,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
             try {
                 const landing = !more && pendingUploads.get(t.trackId);
                 if (landing) await Promise.race([landing, new Promise((res) => setTimeout(res, 8000))]);
-                const res = t.kind === "be" ? await bePage(more ? entries.length : 0) : await board.page(t.trackId, more ? entries.length : 0, BOARD_PAGE);
+                const res = ownBoard() ? await bePage(more ? entries.length : 0) : await board.page(t.trackId, more ? entries.length : 0, BOARD_PAGE);
                 entries = more ? entries.concat(res.entries) : res.entries;
                 total = res.total;
                 if (!physicsView) userEntry = res.userEntry;

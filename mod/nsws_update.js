@@ -11,7 +11,7 @@
 
     const POLL_MS = 60000;
     const RUNS_API = "https://api.github.com/repos/" + site.repo + "/actions/runs?event=dynamic&branch=main&per_page=20";
-    const BUSY = ".game-ui, #nsws-tutorial, #nsws-tour, .editor-ui, .device-preset-ui, dialog[open], .clip-box-bg, #nrc-overlay, #nmc-overlay";
+    const BUSY = ".game-ui, #nsws-tutorial, #nsws-tour, .editor-ui, .device-preset-ui, dialog[open], .clip-box-bg, #nrc-overlay, #nmc-overlay, #nsws-camp";
 
     // The title screen names the build this page was served from, which can trail the repo's newest commit.
     window.__nswsLoadedVersion = versionName(loadedDeployTime());
@@ -254,9 +254,9 @@
         return (pending?.deployedAt || "") + "|" + (pendingBE?.id || "");
     }
 
-    // The editor covers #ui, so over it both the toast and the popup go on the page itself.
+    // The editor and the holiday town cover #ui, so over it both the toast and the popup go on the page itself.
     function mount(node) {
-        const over = !!document.querySelector(EDITOR_OPEN);
+        const over = !!document.querySelector(EDITOR_OPEN + ", #nsws-camp");
         node.classList.toggle("over", over);
         ((!over && document.getElementById("ui")) || document.body).appendChild(node);
         return over;

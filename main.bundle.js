@@ -11867,7 +11867,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     trackMode = "kodub";
                 else if ("community" == e)
                     trackMode = "nsws";
-                return "kodub" == e ? "community" : e
+                return "kodub" == e || "hidden" == e ? "community" : e
             };
             // Set before the list is shown, so applyTrackMode opens the right tabs (the /otct link).
             window.__nswsTrackMode = mode => {
@@ -12208,7 +12208,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     },
                     window.__bw_trackCategory = trackId => {
                         0 == i.get(this, B, "f").length && this.refresh();
-                        return i.get(this, B, "f").find(e => e.trackId === trackId)?.category ?? null;
+                        const category = i.get(this, B, "f").find(e => e.trackId === trackId)?.category ?? null;
+                        return "hidden" == category ? "community" : category;
                     },
                     i.set(this, _, document.createElement("div"), "f"),
                     i.get(this, _, "f").className = h ? "track-selection-ui with-background hidden" : "track-selection-ui hidden",
@@ -12447,6 +12448,20 @@ window.__nswsAutoGhostNote = function(trackId) {
                             i.get(this, v, "m", q).call(this, "community", t, n, r, a, e, s)
                         }
                         ));
+                    i.get(this, S, "f").forEachHiddenTrack(( (e, t, n, r, a, s) => {
+                        i.get(this, B, "f").push({
+                            category: "hidden",
+                            group: t,
+                            trackMetadata: n,
+                            trackEnvironment: r,
+                            trackData: a,
+                            trackId: e,
+                            thumbnail: s,
+                            buttonContainer: document.createElement("div"),
+                            search: searchIndex("", "", [])
+                        })
+                    }
+                    ));
                     if (i.get(this, S, "f").isCustomTracksEmpty()) {
                         const e = document.createElement("div");
                         e.className = "empty";
@@ -43521,8 +43536,11 @@ window.__nswsAutoGhostNote = function(trackId) {
                 const master = !this.isAppActive || P.ip() || P.g_() ? 0 : Math.min(Math.max(C.get(this, v, "f").getSettingFloat(R.A.MasterVolume), 0), 1) || 0;
                 // The New Year song (mod/nsws_holidays.js) has the stage to itself.
                 const newYear = !!window.__nswsHolidays?.level(on, vol * master);
-                window.__nswsMusic.frame(this, on && !newYear, vol, master) && (t = !1);
-                newYear && (t = !1);
+                const dropping = !!window.__nswsCampaign?.dropping();
+                const own = window.__nswsMusic.frame(this, on && !newYear && !dropping, vol, master);
+                (own || newYear) && (t = !1);
+                // The Holiday Campaign's song, under its drop and its town (mod/nsws_campaign.js).
+                window.__nswsCampaign?.audio(this, on && !newYear && (!own || dropping && !window.__nswsMusic.paused()), vol) && (t = !1);
                 // Holiday bells: buttons play a carol note by note, so the theme stays quiet.
                 window.__nswsHolidays?.bells(this, on && t, vol) && (t = !1);
             }
@@ -59235,9 +59253,15 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, vc, "m", Xc).call(this),
                 C.get(this, Rc, "f").hide();
                 const g = () => {
-                    C.get(this, Rc, "f").show(),
                     C.get(this, Pc, "f")?.dispose(),
-                    C.set(this, Pc, null, "f")
+                    C.set(this, Pc, null, "f");
+                    if (window.__nswsCampaign?.owns(p)) {
+                        C.get(this, vc, "m", Qc).call(this),
+                        C.get(this, vc, "m", Yc).call(this),
+                        window.__nswsCampaign.open(p);
+                        return
+                    }
+                    C.get(this, Rc, "f").show()
                 }
                   , m = c => {
                     C.get(this, Pc, "f")?.dispose(),
@@ -59435,9 +59459,13 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 // Tutorial and Give feedback over Standings + Play, then: tall Clips | Settings over Garage | big Standings | big Play | Competitions over Custom Tracks | tall Editor.
                 const fit = document.createElement("style");
                 fit.id = "nsws-menu-fit";
-                fit.textContent = ".menu-ui > .main-buttons-container{container-type:size;min-height:0;padding-top:18px;margin-bottom:max(140px,var(--nsws-discord-h,100px) + 76px)}.menu-ui > .main-buttons-container:not(.hidden){display:grid;grid-template-columns:repeat(8,auto);gap:16px;place-content:center;align-items:center;grid-template-areas:'. . tutorial tutorial feedback feedback . .' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load editor'}.menu-ui .main-buttons-container > .nsws-mb-feedback{--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.4));grid-area:feedback;margin:0;height:calc(var(--s) * .4);padding:0 calc(var(--s) * .12);display:flex;align-items:center;justify-content:center;gap:calc(var(--s) * .08);font-size:calc(var(--s) * .15)}.menu-ui .main-buttons-container > .nsws-mb-feedback > img{margin:0;width:calc(var(--s) * .2);height:calc(var(--s) * .2)}.menu-ui .nsws-mb-feedback.button-spawn{animation:button-spawn .5s ease-out forwards;opacity:0}.menu-ui .main-buttons-container > .button-image{--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.4));margin:0;width:var(--s);height:var(--s);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--s) * .06)}.menu-ui .main-buttons-container > .button-image > img{margin:0;width:calc(var(--s) * .44);height:calc(var(--s) * .44)}.menu-ui .main-buttons-container > .button-image > p{padding:0 4px;font-size:calc(var(--s) * .125);line-height:1.15}.menu-ui .main-buttons-container > .nsws-mb-big{width:calc(var(--s) * 2 + 16px);height:calc(var(--s) * 2 + 16px)}.menu-ui .main-buttons-container > .nsws-mb-big > img{width:calc(var(--s) * .9);height:calc(var(--s) * .9)}.menu-ui .main-buttons-container > .nsws-mb-big > p{font-size:calc(var(--s) * .21)}.menu-ui .main-buttons-container > .nsws-mb-tutorial{grid-area:tutorial}.menu-ui .main-buttons-container > .nsws-mb-clips,.menu-ui .main-buttons-container > .nsws-mb-editor{height:calc(var(--s) * 2 + 16px)}.nsws-mb-clips{grid-area:clips}.nsws-mb-settings{grid-area:settings}.nsws-mb-garage{grid-area:customize}.nsws-mb-standings{grid-area:standings}.nsws-mb-play{grid-area:play}.nsws-mb-comps{grid-area:comps}.nsws-mb-load{grid-area:load}.nsws-mb-editor{grid-area:editor}";
+                fit.textContent = ".menu-ui > .main-buttons-container{container-type:size;min-height:0;padding-top:18px;margin-bottom:max(140px,var(--nsws-discord-h,100px) + 76px)}.menu-ui > .main-buttons-container:not(.hidden){display:grid;grid-template-columns:repeat(8,auto);gap:16px;place-content:center;align-items:center;grid-template-areas:'. . tutorial tutorial feedback feedback . .' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load editor'}.menu-ui .main-buttons-container > .nsws-mb-feedback{--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.4));grid-area:feedback;margin:0;height:calc(var(--s) * .4);padding:0 calc(var(--s) * .12);display:flex;align-items:center;justify-content:center;gap:calc(var(--s) * .08);font-size:calc(var(--s) * .15)}.menu-ui .main-buttons-container > .nsws-mb-feedback > img{margin:0;width:calc(var(--s) * .2);height:calc(var(--s) * .2)}.menu-ui .nsws-mb-feedback.button-spawn{animation:button-spawn .5s ease-out forwards;opacity:0}.menu-ui .main-buttons-container > .button-image{--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.4));margin:0;width:var(--s);height:var(--s);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--s) * .06)}.menu-ui .main-buttons-container > .button-image > img{margin:0;width:calc(var(--s) * .44);height:calc(var(--s) * .44)}.menu-ui .main-buttons-container > .button-image > p{padding:0 4px;font-size:calc(var(--s) * .125);line-height:1.15}.menu-ui .main-buttons-container > .nsws-mb-big{width:calc(var(--s) * 2 + 16px);height:calc(var(--s) * 2 + 16px)}.menu-ui .main-buttons-container > .nsws-mb-big > img{width:calc(var(--s) * .9);height:calc(var(--s) * .9)}.menu-ui .main-buttons-container > .nsws-mb-big > p{font-size:calc(var(--s) * .21)}.menu-ui .main-buttons-container > .nsws-mb-tutorial{grid-area:tutorial}.menu-ui .main-buttons-container > .nsws-mb-clips,.menu-ui .main-buttons-container > .nsws-mb-editor{height:calc(var(--s) * 2 + 16px)}.nsws-mb-clips{grid-area:clips}.nsws-mb-settings{grid-area:settings}.nsws-mb-garage{grid-area:customize}.nsws-mb-standings{grid-area:standings}.nsws-mb-play{grid-area:play}.nsws-mb-comps{grid-area:comps}.nsws-mb-load{grid-area:load}.nsws-mb-editor{grid-area:editor}" +
+                    ".menu-ui > .main-buttons-container:has(> .nsws-mb-campaign){grid-template-areas:'tutorial tutorial campaign campaign campaign campaign feedback feedback' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load editor'}.menu-ui .main-buttons-container:has(> .nsws-mb-campaign) > :is(.button-image,.nsws-mb-feedback,.nsws-mb-campaign){--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.8))}.menu-ui .main-buttons-container:has(> .nsws-mb-campaign) > .nsws-mb-feedback{align-self:end}.menu-ui .main-buttons-container > .nsws-mb-campaign{grid-area:campaign;margin:0;height:calc(var(--s) * .8)}";
                 document.head.appendChild(fit);
             }
+            const campaignBar = window.__nswsCampaign?.menuBar(( () => n.playUIClick()));
+            null != campaignBar && (C.get(this, Nc, "f").appendChild(campaignBar),
+            C.get(this, Dc, "f").push(campaignBar));
             // Custom Tracks is a menu of its own (mod/nsws_tracks.js): the main menu's buttons and logo hide while it is open.
             window.__nswsMainMenu = {
                 hide: () => {
@@ -59948,6 +59976,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         const maps = await stFrozenMaps(week, tracks) ?? stBoardMaps(await Promise.all(tracks.map(t =>
                             stFetchBoard(window.__nswsApiBase + "v6/leaderboard?version=0.6.2&trackId=" + t.id + "&skip=0&amount=500&onlyVerified=false" + window.__nswsTrackQuery(t.id)))));
                         return stWeekCache[week] = { sorted: stTotals(maps), maps };
+                    };
+                    // Standings as they are now, for an event's tracks (mod/nsws_campaign.js).
+                    window.__nswsStandingsLive = async week => {
+                        const maps = stBoardMaps(await Promise.all(stTracksForWeek(week).map(t =>
+                            stFetchBoard(window.__nswsApiBase + "v6/leaderboard?version=0.6.2&trackId=" + t.id + "&skip=0&amount=500&onlyVerified=false" + window.__nswsTrackQuery(t.id)))));
+                        return { sorted: stTotals(maps), maps };
                     };
                     // Runs set during a server outage before the week locked, but uploaded after it. Saved files with
                     // runs ([nickname, frames, id]) can take them; equal times order as on the boards (id, or tie + at).
@@ -60782,7 +60816,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, rh, "f").clearMountains()
             }
             update(e) {
-                if (this.syncBackground())
+                if (this.syncBackground() || window.__nswsCampaign?.covers())
                     return C.get(this, uh, "f").update(e),
                     void C.get(this, hh, "f").update(e, C.get(this, uh, "f").isMusicEnabled, C.get(this, ch, "f"));
                 C.get(this, ph, "f")?.update(e),
@@ -61504,11 +61538,23 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             masks: ["e63acc39cb92438d", "a72d939c6c7f4f06", "91e349be745e2949", "edffdaba0c64910e"],
             file: "tracks/community/halloween.track",
             tracks: [{ id: "c6f92a36ad919acc18e680d1ac3c244fab63e6882f90807af315dd8a24930ee5", name: "1 - Haunted - Fall to Hell", short: "Hell", author: "Cookedbyapringle", env: "Desert", thumb: "tracks/community/thumbnails/halloween_1.png", noMedals: true }]
+        },
+        {
+            week: 1225,
+            label: "Holiday Campaign",
+            // Its tracks have a screen of their own (mod/nsws_campaign.js), so the Play menu and cup pools leave them out.
+            hidden: !0,
+            event: { from: Date.UTC(2027, 0, 1), until: Date.UTC(2027, 0, 31) },
+            chunks: ["da5669a78015a0da", "b8da8589d5b604f5", "def4bd7e8d16534d", "803db23756477084"],
+            masks: ["12aad698600d7f7b", "167dad294ae68f86", "61a370a9553a2af8", "7c59d3b2c6721148"],
+            file: "tracks/community/holiday.track",
+            be: { physics: 36, commit: "4ad8e61b65d33c83a65535fa0255d9c4ccc52954", bin: !0 },
+            tracks: [{ id: "adea8e183fc1173ee244b4a9b664d1e7575507e6a1721544986ae89e60d32a53", name: "CM - Sky Ramp", short: "Ramp", author: "Not So Weekly Short Community", env: "Winter", thumb: "tracks/community/thumbnails/holiday_1.png", modified: 1798666716000 }, { id: "62cb39d5085ca9b1204b507725124302d6a3f743741a43c5807f3dcb840d6729", name: "NY - Pipe Cannon", short: "Pipe", author: "Not So Weekly Short Community", env: "Winter", thumb: "tracks/community/thumbnails/holiday_2.png", modified: 1798570560000 }, { id: "ee452971c973106a7b0a89681b03e5adeb0050f68c7fc49d5634554a96c32df7", name: "CM - So Jolly", short: "Jolly", author: "Cookedbyapringle", env: "Summer", thumb: "tracks/community/thumbnails/holiday_3.png", modified: 1798570587000 }, { id: "2d26b51776b659ccd9db03e654a1c48c18b2566316b8ea65096e2306e16eeaf8", name: "NY - Polarity", short: "Polar", author: "Not So Weekly Short Community", env: "Winter", thumb: "tracks/community/thumbnails/holiday_4.png", modified: 1798666676000 }, { id: "6d9d55d419e527217d763f86a2ebf4728e1eb1bceff5b7c234d5d034c692a50f", name: "CM - Icycle", short: "Icycle", author: "hazelnaut.sweden", env: "Summer", thumb: "tracks/community/thumbnails/holiday_5.png", modified: 1798666573000 }, { id: "0b2b25e1183bf8940a324ccd7831dd0ab406a5a51c1df27035a29fe029497548", name: "NY - Claudey", short: "Claud", author: "hazelnaut.sweden", env: "Winter", thumb: "tracks/community/thumbnails/holiday_6.png", modified: 1798570510000 }, { id: "50746b9fd567df8a24a826f7ee4f90244ceb7df8433e3fc43a5d36df032c231e", name: "CM - Track 5 from Ali express", short: "Ali", author: "Gelle", env: "Summer", thumb: "tracks/community/thumbnails/holiday_7.png", modified: 1798678588000 }, { id: "0bcfedac8fb7b485ad0dc38fda231f5339820658fe3eb3e6956592858ca7cc6b", name: "NY - Pyro!", short: "Pyro", author: "hazelnaut.sweden", env: "Summer", thumb: "tracks/community/thumbnails/holiday_8.png", modified: 1798666954000 }]
         }
         ];
         window.__nswsWeeks = __nswsWeeks;
         // Week 12 to 15's thumbnails are pictures, not pixel maps: never pixel-sharp scaling, on any screen.
-        document.head.appendChild(Object.assign(document.createElement("style"), { textContent: 'img[src*="thumbnails/week12_"], img[src*="thumbnails/week13_"], img[src*="thumbnails/week14_"], img[src*="thumbnails/week15_"] { image-rendering: auto !important; }' }));
+        document.head.appendChild(Object.assign(document.createElement("style"), { textContent: 'img[src*="thumbnails/week12_"], img[src*="thumbnails/week13_"], img[src*="thumbnails/week14_"], img[src*="thumbnails/week15_"], img[src*="thumbnails/holiday_"] { image-rendering: auto !important; }' }));
 
         const __nswsWeekKey = (chunks, masks) => {
             const _x = (h1, h2) => {
@@ -61655,9 +61701,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
                 p.tracks.forEach((t) => {
                     window.__nswsTrackWeekMap[t.id] = w.week;
-                    if (w.event && !__nswsEventLive(w)) return;
+                    if (w.event && !w.hidden && !__nswsEventLive(w)) return;
                     entries.push({
                         id: t.id,
+                        hidden: !!w.hidden,
                         group: groupLabel,
                         trackMetadata: { name: t.name, author: t.author, lastModified: t.modified ? new Date(t.modified) : null },
                         environment: TrackEnvironment[t.env],
@@ -61671,6 +61718,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         return entries;
     } )().map((e => ({
                     id: e.id,
+                    hidden: e.hidden,
                     group: e.group,
                     trackMetadata: e.trackMetadata,
                     environment: e.environment,
@@ -61811,7 +61859,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             }
             forEachCommunityTrack(e) {
                 for (const t of C.get(this, Xh, "f"))
-                    e(t.id, t.group, t.trackMetadata, t.environment, t.trackData, t.thumbnail)
+                    t.hidden || e(t.id, t.group, t.trackMetadata, t.environment, t.trackData, t.thumbnail)
+            }
+            // The Holiday Campaign's tracks (mod/nsws_campaign.js): they have a screen of their own instead of the Play menu.
+            forEachHiddenTrack(e) {
+                for (const t of C.get(this, Xh, "f"))
+                    t.hidden && e(t.id, t.group, t.trackMetadata, t.environment, t.trackData, t.thumbnail)
             }
             forEachKodubCommunityTrack(e) {
                 for (const t of this.kodubCommunity)
@@ -61864,6 +61917,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     trackData: () => Promise.resolve(i.trackData),
                     trackCategory: "custom"
                 } : null
+            }
+            getListedTrack(e) {
+                return C.get(this, Xh, "f").find((t => t.id == e)) ?? null
             }
             isOfficialTrack(e) {
                 return C.get(this, Jh, "f").some((t => t.id == e))
@@ -64168,6 +64224,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                                             } else {
                                                 if ("object" != typeof e)
                                                     return void c(new Error("Response is not an object"));
+                                                e.campaign && window.__nswsCampaign?.uploaded(r, e.campaign);
                                                 if (!("uploadId"in e))
                                                     return void c(new Error('Field "uploadId" does not exist'));
                                                 if ("number" != typeof e.uploadId && null !== e.uploadId)
@@ -66670,6 +66727,26 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 return !0
             }
             ;
+            // Races a listed track at once, on its leaderboard, against your own best.
+            window.__nswsRaceListed = async (trackId, ready) => {
+                const t = y.getListedTrack(trackId);
+                if (null == t)
+                    return !1;
+                const data = await t.trackData();
+                if (!data?.hasStartingPoint?.() || ready && !ready())
+                    return !1;
+                const rec = S.getRecord(w.profileSlot, trackId)
+                  , me = w.getCurrentUserProfile();
+                W(t.trackMetadata, data, "community", null == rec?.recording || null == me ? [] : [{
+                    recording: rec.recording,
+                    carStyle: me.carStyle,
+                    nickname: me.nickname,
+                    time: rec.time,
+                    isSelf: !0
+                }], null);
+                return !0
+            }
+            ;
             // A tutorial race: nothing is saved, uploaded or counted.
             window.__nswsPractice = (meta, data, onExit, ghosts) => !!data?.hasStartingPoint?.() && (W(meta, data, "practice", ghosts ?? [], null, onExit),
             !0);
@@ -67099,6 +67176,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             } catch (e) {
                                 console.error(e)
                             }
+                        } else if (null == c && window.__nswsCampaign?.owns(n.getId())) {
+                            M(!1, null),
+                            window.__nswsCampaign.open(n.getId())
                         } else
                             M(null == c, null)
                     }

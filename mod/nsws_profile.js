@@ -160,6 +160,7 @@
         const seen = new Set();
         const out = [];
         for (const w of window.__nswsWeeks || []) {
+            if (w.hidden && Date.now() < w.event?.from) continue;
             const parts = w.parts || [{ label: w.label, tracks: w.tracks || [] }];
             for (const p of parts) {
                 for (const t of p.tracks || []) {
@@ -174,10 +175,12 @@
 
     const isLive = (track) => !!window.__nswsIsCurrentWeek?.(track.id);
 
+    const inProgress = (track) => isLive(track) || !!window.__nswsCampaign?.live() && window.__nswsCampaign.owns(track.id);
+
     // Refresh reads only the week in progress again: ended boards barely change.
     async function loadBoard(track, fresh) {
         const hit = boards.get(track.id);
-        const live = isLive(track);
+        const live = inProgress(track);
         if (!(fresh && live) && hit && Date.now() - hit.at < (live ? LIVE_TTL_MS : ENDED_TTL_MS)) return hit.data;
         const url = API + "v6/leaderboard?version=0.6.2&trackId=" + track.id + "&skip=0&amount=" + PAGE + "&onlyVerified=false&nswsProfile=1" + window.__nswsTrackQuery(track.id);
         const r = await fetch(url, fresh && live ? { cache: "reload" } : {});

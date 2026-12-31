@@ -1,5 +1,18 @@
 [
     {
+        "version": "v15.34",
+        "changes": [
+            "Holiday Campaign: 8 Christmas and New Year tracks in a dark town, from January 1 to January 30 (UTC). It opens the moment 2027 starts",
+            "Each track is a landmark that lights up when you finish it",
+            "2,027 windows to light together: your first finish and your next two better times on a track each light one. The town changes as more light up",
+            "Every window keeps the name of the player who lit it. Point at one to see whose it is, or press Find my windows",
+            "A fireworks show over the town every full hour, at the same time for everyone",
+            "Postcard: a picture of the town with your name and windows to copy or save",
+            "Three new roles you can only earn during the campaign: JOLLY, MIDNIGHT and LAMPLIGHTER",
+            "Holiday effects button on the main menu: turns the snow, lights, music and theme on or off in one click"
+        ]
+    },
+    {
         "version": "v15.33",
         "changes": [
             "Overlapping blocks no longer flicker while driving, same as in the editor"

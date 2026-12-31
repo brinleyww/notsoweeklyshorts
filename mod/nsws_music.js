@@ -1041,5 +1041,5 @@
         else state.cur = GAME;
     });
 
-    window.__nswsMusic = { open, mountButton, frame, keys: () => KEYS.map(keyOf) };
+    window.__nswsMusic = { open, mountButton, frame, paused: () => paused, keys: () => KEYS.map(keyOf) };
 })();
