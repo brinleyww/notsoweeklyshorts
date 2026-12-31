@@ -606,6 +606,27 @@ void main() {
   if (a < 0.02) discard;
   gl_FragColor = vec4(vC, a * 0.9);
 }`;
+    // Seen from behind only, and drawn a little closer than it is: the body around a light must not cut into its glow.
+    const GLOW_VERT = `
+varying vec2 vU; varying float vF;
+void main() {
+  mat4 m = modelViewMatrix;
+  #ifdef USE_INSTANCING
+  m = m * instanceMatrix;
+  #endif
+  vec4 p = m * vec4(position, 1.0);
+  vF = exp(0.0042 * p.z) * smoothstep(0.1, 0.65, dot(normalize(mat3(m) * vec3(0.0, 0.0, -1.0)), normalize(-p.xyz)));
+  vU = uv;
+  gl_Position = projectionMatrix * p;
+  vec4 q = projectionMatrix * vec4(p.xy, p.z + 0.3, 1.0);
+  gl_Position.z = q.z / q.w * gl_Position.w;
+}`;
+    const GLOW_FRAG = `
+uniform sampler2D uMap; uniform float uPower; varying vec2 vU; varying float vF;
+void main() {
+  float a = texture2D(uMap, vU).r * uPower * vF;
+  gl_FragColor = vec4(vec3(1.0, 0.1, 0.05) * a, a * 0.8);
+}`;
     const POOL_VERT = `attribute vec3 tint; attribute vec2 uv2; uniform float uNight; varying vec3 vC; varying vec2 vU;
 void main() { vec4 p = modelViewMatrix * vec4(position, 1.0); vU = uv2; vC = tint * uNight * exp(-0.0042 * -p.z); gl_Position = projectionMatrix * p; }`;
     const POOL_FRAG = `varying vec3 vC; varying vec2 vU; void main() { float d = max(0.0, 1.0 - length(vU)); gl_FragColor = vec4(vC * d * d, 1.0); }`;
@@ -1148,6 +1169,19 @@ void main() {
                     keep(m);
                     m.castShadow = m.receiveShadow = true;
                     m.frustumCulled = false;
+                    m.applyMatrix4(frame);
+                    group.add(m);
+                    it.crowds.push(m);
+                    return m;
+                },
+                // the brake lights of those cars
+                glows(n, of) {
+                    const glow = of && lampGlow(of);
+                    if (!glow) return null;
+                    const m = new T.InstancedMesh(glow.geometry, keep(glowMaterial(glow, { value: 0.45 })), n);
+                    keep(m);
+                    m.frustumCulled = false;
+                    m.renderOrder = 3;
                     m.applyMatrix4(frame);
                     group.add(m);
                     it.crowds.push(m);
@@ -1877,21 +1911,22 @@ void main() {
                     });
                 }, { glow: 0.97 });
             });
-            const rnd = dice(41), n = tall ? 34 : 54, cars = it.crowd(n, it.other), m = new T.Matrix4(), col = new T.Color(), q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI + turn), v = new T.Vector3(), one = new T.Vector3(1.1, 1.1, 1.1), per = tall ? 6 : 10;
+            const rnd = dice(41), n = tall ? 34 : 54, cars = it.crowd(n, it.other), glows = it.glows(n, it.other), m = new T.Matrix4(), col = new T.Color(), q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI + turn), v = new T.Vector3(), one = new T.Vector3(1.1, 1.1, 1.1), per = tall ? 6 : 10;
             const colors = [[0.9, 0.24, 0.26], [0.95, 0.76, 0.22], [0.28, 0.5, 0.95], [0.25, 0.72, 0.4], [0.94, 0.95, 0.98], [0.62, 0.36, 0.86], [0.95, 0.5, 0.18]], c = Math.cos(turn), d = Math.sin(turn);
             for (let i = 0; i < n; i++) {
                 const a = ((i % per) - (per - 1) / 2) * 2.9 + (Math.floor(i / per) % 2) * 1.1, b = 5 + Math.floor(i / per) * 4.6, px = x + a * c + b * d, pz = z - a * d + b * c;
                 if (px > -HALF - 2.4) {
                     m.makeScale(0, 0, 0);
                     cars.setMatrixAt(i, m);
+                    glows?.setMatrixAt(i, m);
                     cars.setColorAt(i, col.setRGB(1, 1, 1));
                     continue;
                 }
                 m.compose(v.set(px, it.stand(px, pz, Math.PI + turn, 1.1, q), pz), q, one);
                 cars.setMatrixAt(i, m);
                 cars.setColorAt(i, col.setRGB(...colors[Math.floor(rnd() * 7)]));
-                const t = it.other?.tail;
-                for (const e of [-1, 1]) it.lamp(...v.set(e * (t?.x ?? 0.45), t?.y ?? 0.8, (t?.z ?? -1.7) - 0.06).applyMatrix4(m).toArray(), [1, 0.12, 0.08], t ? 0.55 : 0.75, 0);
+                if (glows) glows.setMatrixAt(i, m);
+                else for (const e of [-1, 1]) it.lamp(...v.set(e * 0.45, 0.8, -1.76).applyMatrix4(m).toArray(), [1, 0.12, 0.08], 0.75, 0);
             }
             it.pool(x + 6 * d, 0.14, z + 6 * c, w * 0.75, [0.34, 0.36, 0.42]);
             it.seeBox(x, z, w + 1, legs + h + 0.8, turn);
@@ -1925,6 +1960,7 @@ void main() {
 
     // ---------- the player's own car ----------
 
+    const WHEEL = 0.33;
     let Renderer = null;
     const WHITE_CAR = "AAAAAP_______xMTE2ZmZg"; // the default car with white paint, for everybody else's
     // The game draws every car for its lists in a small scene of its own. Asked for one, it lets us look at that scene through
@@ -2031,24 +2067,118 @@ void main() {
             return w.mesh.position.y - Math.max(b.max.y, b.max.z);
         }), 1e9);
         for (const o of car.children) o.position.y -= low < 5 ? low : 0;
-        const box = new T.Box3().setFromObject(car), tail = { x: 0, y: 0, z: 0 }, v = [new T.Vector3(), new T.Vector3(), new T.Vector3()], n = new T.Vector3();
-        let area = 0;
-        // where its brake lights are, for the glow: the middle of what faces back
+        const box = new T.Box3().setFromObject(car), v = [new T.Vector3(), new T.Vector3(), new T.Vector3()], n = new T.Vector3(), lights = [];
+        // the faces of its brake lights that look back, for their glow
         car.traverse((o) => {
             const g = o.geometry, all = [].concat(o.material ?? []);
             for (const q of g?.groups ?? []) if (all[q.materialIndex]?.name === "BrakeLight") for (let i = q.start; i + 2 < q.start + q.count; i += 3) {
                 v.forEach((p, k) => p.fromBufferAttribute(g.attributes.position, g.index ? g.index.getX(i + k) : i + k).applyMatrix4(o.matrixWorld));
-                const [a, b, c] = v, x = (Math.abs(a.x) + Math.abs(b.x) + Math.abs(c.x)) / 3, y = (a.y + b.y + c.y) / 3, z = Math.min(a.z, b.z, c.z);
-                const k = z < 0 ? Math.max(0, -n.copy(b).sub(a).cross(c.clone().sub(a)).z) : 0;
-                area += k;
-                tail.x += x * k;
-                tail.y += y * k;
-                if (k) tail.z = Math.min(tail.z, z);
+                const [a, b, c] = v;
+                if (Math.min(a.z, b.z, c.z) < 0 && n.copy(b).sub(a).cross(c.clone().sub(a)).normalize().z < -0.2) lights.push(v.map((p) => p.toArray()));
             }
         });
         const c = car.userData.color ?? [0.7, 0.7, 0.7], top = Math.max(...c, 0.05);
-        return { group: car, wheels, brakes, image, box, tail: area ? { x: Math.max(0.2, tail.x / area), y: tail.y / area, z: tail.z } : null, made, shapes: new Map(), color: c.map((v) => clamp((v / top) ** 0.7 * 0.92, 0.08, 0.95)), dispose: () => made.forEach((x) => x.dispose()) };
+        return { group: car, wheels, brakes, image, box, lights, made, shapes: new Map(), color: c.map((v) => clamp((v / top) ** 0.7 * 0.92, 0.08, 0.95)), dispose: () => made.forEach((x) => x.dispose()) };
     }
+    // Its brake lights, blurred: a card right behind them, one for each depth they are at. Every body has them in another shape.
+    function lampGlow(car) {
+        if (car.glow !== undefined || !car.lights?.length) return car.glow ?? null;
+        const PX = 40, PAD = 0.5, layers = [];
+        for (const f of [...car.lights].sort((a, b) => Math.min(...a.map((p) => p[2])) - Math.min(...b.map((p) => p[2])))) {
+            const z = Math.min(...f.map((p) => p[2]));
+            let l = layers.at(-1);
+            if (!l || z - l.z > 0.3) layers.push((l = { z, deep: z, faces: [], x0: 9, x1: -9, y0: 9, y1: -9 }));
+            l.faces.push(f);
+            l.deep = Math.max(l.deep, ...f.map((p) => p[2]));
+            for (const [x, y] of f) (l.x0 = Math.min(l.x0, x)), (l.x1 = Math.max(l.x1, x)), (l.y0 = Math.min(l.y0, y)), (l.y1 = Math.max(l.y1, y));
+        }
+        let W = 0, H = 0;
+        for (const l of layers) {
+            l.w = Math.ceil((l.x1 - l.x0 + PAD * 2) * PX);
+            l.h = Math.ceil((l.y1 - l.y0 + PAD * 2) * PX);
+            l.top = H;
+            W = Math.max(W, l.w);
+            H += l.h;
+        }
+        const data = new Uint8Array(W * H * 4), pos = [], uv = [], body = [], three = [], deep = Math.max(...layers.map((l) => l.deep)), v = new T.Vector3(), inv = car.group.matrixWorld.clone().invert(), m = new T.Matrix4();
+        car.group.traverse((o) => {
+            const p = o.geometry?.attributes.position, x = o.geometry?.index;
+            if (!p) return;
+            m.multiplyMatrices(inv, o.matrixWorld);
+            for (let i = 0, n = (x ?? p).count; i + 2 < n; i += 3) {
+                let back = false;
+                for (let k = 0; k < 3; k++) {
+                    v.fromBufferAttribute(p, x ? x.getX(i + k) : i + k).applyMatrix4(m);
+                    three[k * 3] = v.x;
+                    three[k * 3 + 1] = v.y;
+                    three[k * 3 + 2] = v.z;
+                    back ||= v.z < deep;
+                }
+                if (back) body.push(...three);
+            }
+        });
+        for (const l of layers) {
+            const { w, h, top } = l, shape = new Float32Array(w * h), front = new Float32Array(w * h).fill(9), at = (p) => [(p[0] - l.x0 + PAD) * PX, (p[1] - l.y0 + PAD) * PX, p[2]];
+            // only what isn't behind other parts of the car
+            for (let i = 0; i < body.length; i += 9) if (Math.min(body[i + 2], body[i + 5], body[i + 8]) < l.deep) fill(w, h, at(body.slice(i, i + 3)), at(body.slice(i + 3, i + 6)), at(body.slice(i + 6, i + 9)), (k, z) => z < front[k] && (front[k] = z));
+            for (const f of l.faces) fill(w, h, ...f.map(at), (k, z) => z < front[k] + 0.04 && (shape[k] = 1));
+            if (!shape.some((v) => v)) continue;
+            l.near = blur(shape, w, h, 2);
+            l.wide = blur(shape, w, h, 5);
+        }
+        const most = (k) => layers.reduce((a, l) => l[k]?.reduce((a, v) => Math.max(a, v), a) ?? a, 0.01), top1 = most("near"), top2 = most("wide");
+        for (const { x0, y0, z: back, w, h, top, near, wide } of layers) {
+            if (!near) continue;
+            for (let i = 0; i < w * h; i++) {
+                const X = i % w, Y = (i - X) / w, edge = smooth(0, 7, Math.min(X, w - 1 - X, Y, h - 1 - Y));
+                data[((top + Y) * W + X) * 4] = 255 * edge * Math.min(1, (0.45 * near[i]) / top1 + (0.55 * wide[i]) / top2);
+            }
+            const a = [x0 - PAD, y0 - PAD], b = [a[0] + w / PX, a[1] + h / PX], z = back - 0.03;
+            for (const [i, k] of [[0, 0], [0, 1], [1, 1], [0, 0], [1, 1], [1, 0]]) {
+                pos.push(i ? b[0] : a[0], k ? b[1] : a[1], z);
+                uv.push((i ? w - 0.5 : 0.5) / W, (top + (k ? h - 0.5 : 0.5)) / H);
+            }
+        }
+        if (!pos.length) return (car.glow = null);
+        const map = new T.DataTexture(data, W, H), geometry = new T.BufferGeometry();
+        map.minFilter = map.magFilter = T.LinearFilter;
+        map.needsUpdate = true;
+        geometry.setAttribute("position", new T.BufferAttribute(new Float32Array(pos), 3));
+        geometry.setAttribute("uv", new T.BufferAttribute(new Float32Array(uv), 2));
+        car.made.push(map, geometry);
+        return (car.glow = { map, geometry });
+    }
+    // Every point of the grid in a triangle (corners in grid units and depth), at least the one its middle is in.
+    function fill(w, h, a, b, c, dot) {
+        const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0]))), x1 = Math.min(w - 1, Math.floor(Math.max(a[0], b[0], c[0]))), y0 = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1]))), y1 = Math.min(h - 1, Math.floor(Math.max(a[1], b[1], c[1])));
+        if (x0 > x1 || y0 > y1) return;
+        const d = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        let any = false;
+        if (d) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+            const px = x + 0.5 - a[0], py = y + 0.5 - a[1], u = (px * (c[1] - a[1]) - (c[0] - a[0]) * py) / d, v = ((b[0] - a[0]) * py - px * (b[1] - a[1])) / d;
+            if (u >= 0 && v >= 0 && u + v <= 1) dot(y * w + x, a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2])), (any = true);
+        }
+        const mx = Math.floor((a[0] + b[0] + c[0]) / 3), my = Math.floor((a[1] + b[1] + c[1]) / 3);
+        if (!any && mx >= 0 && my >= 0 && mx < w && my < h) dot(my * w + mx, (a[2] + b[2] + c[2]) / 3);
+    }
+    // Three box blurs, close to a gaussian.
+    function blur(from, w, h, r) {
+        let a = from;
+        for (let pass = 0; pass < 3; pass++) for (const [n, m, step, line] of [[w, h, 1, w], [h, w, w, 1]]) {
+            const b = new Float32Array(a.length);
+            for (let j = 0; j < m; j++) {
+                let sum = 0;
+                for (let i = -r; i < n; i++) {
+                    if (i + r < n) sum += a[j * line + (i + r) * step];
+                    if (i - r - 1 >= 0) sum -= a[j * line + (i - r - 1) * step];
+                    if (i >= 0) b[j * line + i * step] = sum / (2 * r + 1);
+                }
+            }
+            a = b;
+        }
+        return a;
+    }
+    const glowMaterial = (glow, uPower) => new T.ShaderMaterial({ vertexShader: GLOW_VERT, fragmentShader: GLOW_FRAG, uniforms: { uMap: { value: glow.map }, uPower }, transparent: true, premultipliedAlpha: true, depthWrite: false, side: T.DoubleSide });
     // Another of the same car, sharing its shape and paint.
     function twin(car) {
         const group = car.group.clone();
@@ -2180,7 +2310,8 @@ void main() {
         mesh.castShadow = true;
         mesh.scale.setScalar(1.05);
         group.add(mesh);
-        return { group, wheels: [], brakes: [], image: "", box: new T.Box3().setFromObject(group), tail: null, color, dispose: () => (g.dispose(), m.dispose()) };
+        const box = new T.Box3().setFromObject(group), made = [g, m], z = box.min.z - 0.02, lights = [-0.45, 0.45].flatMap((x) => [[[x - 0.12, 0.56, z], [x + 0.12, 0.56, z], [x + 0.12, 0.66, z]], [[x - 0.12, 0.56, z], [x + 0.12, 0.66, z], [x - 0.12, 0.66, z]]]);
+        return { group, wheels: [], brakes: [], image: "", box, lights, made, color, dispose: () => made.forEach((x) => x.dispose()) };
     }
 
     // ---------- the drive ----------
@@ -2271,12 +2402,15 @@ void main() {
         lean.add(car.group);
         seat.add(lean);
         scene.add(seat);
-        // the car's own lamps, and their light on the road
-        const carLampU = { uTime: { value: 0 }, uScale: { value: 700 }, uNight: { value: 0 } }, rear = car.tail, wide = rear?.x ?? 0.45, back = [rear?.y ?? 0.62, rear ? rear.z - 0.06 : -2], nose = Math.min(2.4, car.box.max.z + 0.04);
-        const open = car.box.max.z > 2.25 && car.box.max.y < 1.1; // only a low wing there, nothing to hold a lamp
-        const spots = [[-wide, ...back, [1, 0.1, 0.06], 1], [wide, ...back, [1, 0.1, 0.06], 1], [-0.34, 0.42, nose, [1, 0.94, 0.8], 1.5], [0.34, 0.42, nose, [1, 0.94, 0.8], 1.5]];
-        const carLamps = points(4, [["position", 3, (i) => spots[i].slice(0, 3)], ["tint", 3, (i) => spots[i][3]], ["kind", 3, (i) => [spots[i][4], 0, i < 2 ? 0 : 1]]], POINT_VERT, POINT_FRAG, carLampU, { blending: T.AdditiveBlending });
-        seat.add(carLamps);
+        // the glow of the brake lights, and the light on the road in front
+        const carLampU = { uTime: { value: 0 }, uScale: { value: 700 }, uNight: { value: 0 } };
+        const brakePower = { value: 0 }, glow = lampGlow(car);
+        if (glow) {
+            const m = new T.Mesh(glow.geometry, keep(glowMaterial(glow, brakePower)));
+            m.frustumCulled = false;
+            m.renderOrder = 3;
+            lean.add(m);
+        }
         const beamGeo = keep(new T.BufferGeometry());
         beamGeo.setAttribute("position", new T.BufferAttribute(new Float32Array([-6, 0.1, 1, 6, 0.1, 1, 6, 0.1, 25, -6, 0.1, 1, 6, 0.1, 25, -6, 0.1, 25]), 3));
         beamGeo.setAttribute("tint", new T.BufferAttribute(new Float32Array(18).fill(0.5), 3));
@@ -2301,7 +2435,7 @@ void main() {
         // ---- state ----
 
         let world = null, at = 0, drive = null, arrived = 0, time = 0, W = 0, H = 0, cssW = 0, cssH = 0, inset = { right: 0, bottom: 0 }, intro = null;
-        let raf = 0, last = 0, dead = false, lost = false, spin = 0, pitch = 0, roll = 0, speed = 0, was = 0, next = 0, blink = 0;
+        let raf = 0, last = 0, dead = false, lost = false, spin = 0, gas = false, pitch = 0, roll = 0, speed = 0, was = 0, next = 0, blink = 0;
         const poses = new Map(), perf = { n: 0, sum: 0, slow: 0, fps: 0 }, lv = [], lv2 = new T.Vector3(), eye = new T.Vector3(), look = new T.Vector3();
 
         function resize() {
@@ -2405,20 +2539,16 @@ void main() {
             roll = mix(roll, clamp(-bend * v * 0.09, -0.09, 0.09), Math.min(1, dt * 7));
             lean.rotation.set(pitch, 0, roll);
             lean.position.y = Math.abs(v) > 1 ? Math.sin(time * 41) * 0.008 : Math.sin(time * 23) * 0.003;
-            spin += (v * dt) / 0.42;
+            spin += (v * dt) / WHEEL;
             const steer = clamp(bend * 14, -0.4, 0.4);
             for (const w of car.wheels) {
                 const q = w.turn ??= new T.Quaternion(), e = w.e ??= new T.Euler(0, 0, 0, "YXZ");
                 w.mesh.quaternion.copy(q.setFromEuler(e.set(spin % 6.2832, w.front ? steer : 0, 0))).multiply(w.q);
             }
-            const braking = !drive || a < -8 && v > 0;
+            const braking = !drive || (drive.b < drive.a ? a > 8 : a < -8);
+            gas = !braking;
             for (const m of car.brakes) m.emissive?.setRGB(braking ? 0.9 : 0.12, 0, 0);
-            const kind = carLamps.geometry.attributes.kind;
-            for (const i of [0, 1]) {
-                kind.setX(i, braking ? 1.3 : 0.55);
-                kind.setX(i + 2, open ? 0 : 1.5 * smooth(0.25, 0.7, lv[16] ?? 0));
-            }
-            kind.needsUpdate = true;
+            brakePower.value = mix(brakePower.value, braking ? 0.8 : 0.22, dt > 0.001 ? Math.min(1, dt * 18) : 1);
             // dust behind the wheels
             const fast = Math.abs(v), m = world.road.month(s);
             if (quality > 0 && fast > 14 && dt > 0) for (let i = 0; i < 2; i++) {
@@ -2600,13 +2730,17 @@ void main() {
             aim(dt);
             shade();
             draw();
-            on.speed?.(Math.abs(speed), moving);
+            on.speed?.(Math.abs(speed), moving, gas);
             if (moving && !drive) on.arrive(to);
         }
         const onLost = (e) => {
             e.preventDefault();
             lost = true;
-        }, onBack = () => (lost = false), onHide = () => (last = 0);
+            on.speed?.(0, false);
+        }, onBack = () => (lost = false), onHide = () => {
+            last = 0;
+            if (document.hidden) on.speed?.(0, false);
+        };
         canvas.addEventListener("webglcontextlost", onLost);
         canvas.addEventListener("webglcontextrestored", onBack);
         document.addEventListener("visibilitychange", onHide);
@@ -2724,7 +2858,7 @@ void main() {
 
     // ---------- sounds ----------
 
-    // Small synthesized sounds at the player's effect volume: the engine and the wind of a drive, a tick while a number counts.
+    // At the player's effect volume: the game's own engine and tyres for a drive, a tick while a number counts.
     const sound = (() => {
         let engine = null, tickAt = 0;
         const audio = () => {
@@ -2748,44 +2882,47 @@ void main() {
         function start() {
             const a = audio();
             if (engine || !a) return;
-            const c = a.context, o = c.createOscillator(), o2 = c.createOscillator(), low = c.createBiquadFilter(), g = c.createGain(), wind = c.createBufferSource(), band = c.createBiquadFilter(), wg = c.createGain(), sum = c.createGain();
-            const b = c.createBuffer(1, c.sampleRate, c.sampleRate), d = b.getChannelData(0);
-            for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-            o.type = "sawtooth";
-            o2.type = "square";
-            low.type = "lowpass";
-            band.type = "bandpass";
-            band.Q.value = 0.6;
-            g.gain.value = wg.gain.value = 0;
-            wind.buffer = b;
-            wind.loop = true;
-            o.connect(low);
-            o2.connect(low);
-            low.connect(g).connect(sum);
-            wind.connect(band).connect(wg).connect(sum);
+            const c = a.context, sum = c.createGain(), all = [];
+            const loop = (name, rate, from) => {
+                const b = a.getBuffer?.(name);
+                if (!b) return null;
+                const n = c.createBufferSource(), g = c.createGain();
+                n.buffer = b;
+                n.loop = true;
+                n.playbackRate.value = rate;
+                g.gain.value = 0;
+                n.connect(g).connect(sum);
+                n.start(0, from % b.duration);
+                all.push(n);
+                return { rate: n.playbackRate, gain: g.gain };
+            };
+            const motor = loop("engine", 0.7, 2 * Math.random()), tyres = [0, 1, 2, 3].map((i) => loop("tires", 0.3, (i / 4) * 3.5 + 0.25 * Math.random())).filter(Boolean);
+            if (!all.length) return;
+            sum.gain.value = 0.5; // in a race it is heard from the camera behind the car
             sum.connect(a.destinationSfx);
-            for (const n of [o, o2, wind]) n.start();
-            engine = { c, o, o2, low, g, band, wg, sum, all: [o, o2, wind], gear: 0 };
+            engine = { c, sum, all, motor, tyres };
         }
         function stop() {
             if (!engine) return;
             const e = engine, t = e.c.currentTime;
             engine = null;
-            e.sum.gain.setTargetAtTime(0, t, 0.06);
-            for (const n of e.all) n.stop(t + 0.4);
-            setTimeout(() => e.sum.disconnect(), 600);
+            e.sum.gain.setTargetAtTime(0, t, 0.12);
+            for (const n of e.all) n.stop(t + 0.8);
+            setTimeout(() => e.sum.disconnect(), 1000);
         }
         return {
             start, stop,
-            speed(v, moving) {
+            // As the game sets them for a car on the road. A drive here reaches 500 km/h, where the tyres drown out the engine: this is a race's speed.
+            speed(v, moving, gas) {
                 if (!engine) return;
-                const e = engine, t = e.c.currentTime, k = clamp(v / 110, 0, 1), gear = Math.min(3, Math.floor(k * 4)), hz = 62 + 95 * (k * 4 - gear) * (1 - gear * 0.12) + gear * 26;
-                e.o.frequency.setTargetAtTime(hz, t, 0.03);
-                e.o2.frequency.setTargetAtTime(hz * 0.5, t, 0.03);
-                e.low.frequency.setTargetAtTime(260 + 900 * k, t, 0.05);
-                e.g.gain.setTargetAtTime(moving ? 0.035 + 0.04 * k : 0, t, 0.05);
-                e.band.frequency.setTargetAtTime(300 + 1500 * k, t, 0.05);
-                e.wg.gain.setTargetAtTime(moving ? 0.11 * k * k : 0, t, 0.07);
+                v *= 0.45;
+                const { c, motor, tyres } = engine, t = c.currentTime, turning = 0.7 + Math.cbrt(v / WHEEL) / 3, rate = gas ? turning : Math.max(0.7, turning / 2), roll = Math.min(3, (v * 3.6) / 110);
+                motor?.rate.setTargetAtTime(rate, t, 0.05);
+                motor?.gain.setTargetAtTime(moving ? Math.min(0.285, rate / 14) : 0, t, 0.05);
+                for (const n of tyres) {
+                    n.rate.setTargetAtTime(0.3 + Math.min(0.4, (v * 3.6) / 800), t, 0.15);
+                    n.gain.setTargetAtTime(moving ? roll / 10.5 : 0, t, 0.15);
+                }
             },
             tick(k) {
                 const t = performance.now();
