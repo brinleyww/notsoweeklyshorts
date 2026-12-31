@@ -1501,7 +1501,7 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
                 gl.uniform3fv(g.rim.u.uCol, mine.some((m) => m.k === win.k) ? [1, 0.36, 0.62] : [1, 0.78, 0.42]); put(g.none, gl.TRIANGLE_STRIP, 4, 1); gl.enable(gl.DEPTH_TEST);
             }
             if (!still && mine.length) { use(g.star, cam.vp); gl.uniform4fv(g.star.u.uS, starAt); gl.uniform1f(g.star.u.uSize, 17 * H / cssH); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); put(g.none, gl.TRIANGLE_STRIP, 4, Math.min(32, mine.length)); gl.blendFunc(gl.ONE, gl.ONE); }
-            for (const [span, n] of [[90, low ? 500 : 1500], [230, low ? 400 : 1100]]) { use(g.snow, cam.vp); const f = [-z[0], -z[1], -z[2]]; gl.uniform3fv(g.snow.u.uAt, mad(cam.eye, f, span * 0.52)); gl.uniform1f(g.snow.u.uSpan, span); put(g.snowV, gl.POINTS, n); }
+            if (S.flakes !== false) for (const [span, n] of [[90, low ? 500 : 1500], [230, low ? 400 : 1100]]) { use(g.snow, cam.vp); const f = [-z[0], -z[1], -z[2]]; gl.uniform3fv(g.snow.u.uAt, mad(cam.eye, f, span * 0.52)); gl.uniform1f(g.snow.u.uSpan, span); put(g.snowV, gl.POINTS, n); }
             gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
             perf.draws = draws; perf.tris = Math.round(tris);
         }
@@ -1547,6 +1547,7 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
                 if (o.step !== undefined) S.step = clamp(+o.step || 0, 0, 4);
                 if (o.clock !== undefined) S.clock = String(o.clock === null ? "" : o.clock);
                 if (o.locked !== undefined) S.locked = !!o.locked;
+                if (o.flakes !== undefined) S.flakes = !!o.flakes;
             },
             focus(i) { const was = win; win = null; focused = valid(i) ? i : null; orbit = 0; zoomed = 1; if (was && pose) fly(); if (mode === "reveal" && focused !== null) { mode = "idle"; wave = 999; } },
             setInset(o) { inset = { left: +(o && o.left) || 0, right: +(o && o.right) || 0, top: +(o && o.top) || 0, bottom: +(o && o.bottom) || 0 }; },

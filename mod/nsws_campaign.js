@@ -29,6 +29,27 @@
     const LEAD = 4 * BAR, TRAILER = 8 * BAR;
     const SONG = { url: "audio/holiday-drop.mp3", loopStart: 17 * BAR, loopEnd: 25 * BAR };
     const VIDEO = "videos/holiday-drop.mp4";
+    // 2026 played back before the drop: two bars of tape running backwards, then a shot of every week.
+    // [week, seconds into the video, the track it shows]
+    const REWIND = 8 * BAR, REWIND_AT = -10.3 - REWIND, REWIND_SONG = "audio/holiday-rewind.mp3", REWIND_VIDEO = "videos/holiday-rewind.mp4";
+    const YEAR = [
+        [1, 3.3167, "speeeedddd", "June"],
+        [2, 3.7167, "Twisty Twasty", "June"],
+        [3, 4.1333, "playable mapart", "July"],
+        [4, 4.9667, "Monster Truck Stadium", "July"],
+        [5, 5.8, "Cliff Climbing", "July"],
+        [6, 6.6167, "The Stars", "August"],
+        [7, 7.0333, "Drifts and Lifts", "September"],
+        [8, 7.45, "my attempt at decor", "September"],
+        [9, 7.8667, "iluvtrees", "October"],
+        [10, 8.2833, "OneDrift", "October"],
+        [11, 9.1, "Flying Dreams", "October"],
+        [12, 9.9333, "Icy Precision", "November"],
+        [13, 10.7667, "tech-nique", "November"],
+        [14, 11.5833, "Blue Winter World", "December"],
+        [15, 12.4167, "HolyDay", "December"],
+    ];
+    const MONTHS = ["December", "November", "October", "September", "August", "July", "June"];
     const DARK_MS = 60e3; // the countdown takes over an idle main menu from here
     const SEEN = "nsws_campaign_drop", TOWN = "nsws_campaign_town";
     const calm = matchMedia("(prefers-reduced-motion:reduce)");
@@ -178,6 +199,10 @@
     const CSS = `
 .button.nsws-mb-campaign{position:relative;display:block;padding:0;overflow:hidden;pointer-events:auto;text-align:left;background:#0b1430;box-shadow:inset 0 -3px #f0b232;color:#fff;}
 .button.nsws-mb-campaign:hover,.button.nsws-mb-campaign:focus-visible{background:#152250;}
+.button.nsws-mb-campaign.plain{background:var(--button-color);}
+.button.nsws-mb-campaign.plain:hover,.button.nsws-mb-campaign.plain:focus-visible{background:var(--button-hover-color);}
+.nsws-mb-campaign.plain>canvas{display:none;}
+.nsws-mb-campaign.plain>div{align-items:center;padding-top:0;}
 .nsws-mb-campaign>canvas{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;}
 .nsws-mb-campaign>div{position:absolute;inset:0;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:calc(var(--s) * .07) calc(var(--s) * .2) 0 calc(var(--s) * .16);text-shadow:0 1px 2px #0b1430,0 0 6px #0b1430;}
 .nsws-mb-campaign b{display:block;font-weight:normal;font-size:calc(var(--s) * .235);line-height:1.1;white-space:nowrap;}
@@ -270,7 +295,7 @@
 #nsws-camp .drop>.on{display:block;}
 #nsws-camp .drop>.still.on{animation:nsws-camp-push 1.66s linear;}
 @keyframes nsws-camp-push{from{transform:scale(1.02);}to{transform:scale(1.14);}}
-#nsws-camp .drop .name{position:absolute;left:calc(5vw + var(--safe-area-horizontal,0px));bottom:9vh;text-shadow:0 3px 0 rgba(0,0,0,.55),0 0 12px rgba(0,0,0,.5);}
+#nsws-camp .drop .name{position:absolute;left:calc(5vw + var(--safe-area-horizontal,0px));bottom:9vh;text-shadow:0 2px 0 rgba(0,0,0,.7),0 0 4px rgba(0,0,0,.6),0 0 14px rgba(0,0,0,.6);}
 #nsws-camp .drop .name b{display:block;font-weight:normal;font-size:min(8.2vw,104px);line-height:1;max-width:88vw;}
 #nsws-camp .drop .name span{display:block;font-size:min(4vw,40px);line-height:1.2;}
 #nsws-camp .drop .name.hit{animation:nsws-camp-hit .3s cubic-bezier(.1,.9,.3,1);}
@@ -397,11 +422,12 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
     function paintBar(b) {
         const [canvas, text] = b.children, [l, r] = text.children, ms = live() ? UNTIL - now() : FROM - now();
         setText(l.firstChild, "Holiday Campaign");
-        const show = nextShow() - now();
-        setText(l.lastChild, live() && show < 3 * 60e3 ? "Fireworks show in " + shortText(show) : live() ? plural(Math.min(GOAL, town.lit), "window", "windows").replace(/ /, " / " + GOAL.toLocaleString("en-US") + " ") + " lit" : "8 tracks, 30 days");
+        const show = nextShow() - now(), festive = dressed();
+        setClass(b, "plain", !festive);
+        setText(l.lastChild, live() && festive && show < 3 * 60e3 ? "Fireworks show in " + shortText(show) : live() ? plural(Math.min(GOAL, town.lit), "window", "windows").replace(/ /, " / " + GOAL.toLocaleString("en-US") + " ") + " lit" : "8 tracks, 30 days");
         setText(r.firstChild, leftText(ms));
         setText(r.lastChild, live() ? "left" : "until it opens");
-        drawBar(canvas);
+        if (festive) drawBar(canvas);
     }
     function menuBar(click) {
         if (over() || tracks().length !== 8) return null;
@@ -525,7 +551,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         v.root.querySelector(".list")?.remove();
         v.strip.textContent = "";
         for (const b of [v.rankBtn, v.prizeBtn, v.cardBtn]) b.style.display = on ? "" : "none";
-        v.showLine.style.display = on && v.scene ? "" : "none";
+        v.showLine.style.display = on && v.scene && dressed() ? "" : "none";
         v.foot.style.display = on ? "" : "none";
         if (on) {
             if (!v.scene) {
@@ -750,7 +776,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         }
         if (hour === v.hour) return;
         v.hour = hour;
-        if (v.drop || v.gift || !v.mode || !v.scene || v.side?.loading || !live() || now() - hour * HOUR > 4000 || now() - FROM < 60e3) return;
+        if (v.drop || v.gift || !v.mode || !v.scene || !dressed() || v.side?.loading || !live() || now() - hour * HOUR > 4000 || now() - FROM < 60e3) return;
         startShow();
     }
     function endShow() {
@@ -1209,15 +1235,21 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
 
     let audio = null, audioLevel = 0, audioOn = false;
     const song = (() => {
-        let buffer = null, loading = null, node = null, gain = null, startedAt = 0, kind = null;
+        let buffer = null, loading = null, node = null, gain = null, startedAt = 0, kind = null, before = null, intro = null;
+        const get = (url) => fetch(url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status)))).then((b) => audio.context.decodeAudioData(b));
         function load() {
             if (buffer || loading || !audio?.context) return loading ?? Promise.resolve(buffer);
-            const ctx = audio.context;
-            return loading = fetch(SONG.url).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error("HTTP " + r.status)))).then((b) => ctx.decodeAudioData(b)).then((b) => (buffer = b), (e) => {
+            return loading = get(SONG.url).then((b) => (buffer = b), (e) => {
                 loading = null;
                 throw e;
             });
         }
+        // The part under the rewind, only fetched by those who are about to see it.
+        const loadIntro = () => (before || !audio?.context ? Promise.resolve(before) : (loadIntro.busy ??= get(REWIND_SONG).then((b) => (before = b), (e) => {
+            loadIntro.busy = null;
+            throw e;
+        })));
+        // from is seconds into the drop song. Below 0 the rewind's music leads up to it.
         function start(what, from) {
             if (!buffer || !audio?.context || !audio.destinationMaster) return false;
             stop(0.05);
@@ -1233,12 +1265,47 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             node.loopEnd = SONG.loopEnd;
             node.connect(gain).connect(audio.destinationMaster);
             const lead = 0.06;
+            if (from < 0) {
+                startedAt = ctx.currentTime + lead - from;
+                if (before) playIntro(startedAt - REWIND, REWIND + from, gain);
+                node.start(startedAt, 0);
+                return true;
+            }
             node.start(ctx.currentTime + lead, from ? from + lead : what === "drop" ? 0 : what === "show" ? LEAD : SONG.loopStart);
             startedAt = ctx.currentTime + lead - (from ? from + lead : 0);
             return true;
         }
+        function playIntro(at, skip, out) {
+            intro = audio.context.createBufferSource();
+            intro.buffer = before;
+            intro.connect(out);
+            intro.start(at + skip, skip);
+        }
+        // Before midnight, with YouTube out of reach: the rewind has its music, then the bells count down.
+        function alone(from) {
+            if (!before || node || intro || !audio?.context || !audio.destinationMaster) return;
+            const ctx = audio.context, g = ctx.createGain();
+            g.gain.value = level();
+            g.connect(audio.destinationMaster);
+            playIntro(ctx.currentTime + 0.05 - from, from, g);
+            const mine = intro;
+            mine.follow = () => g.gain.setTargetAtTime(level(), ctx.currentTime, 0.15);
+            mine.stopAll = () => {
+                g.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
+                mine.stop(ctx.currentTime + 0.5);
+            };
+            mine.onended = () => {
+                g.disconnect();
+                if (intro === mine) intro = null;
+            };
+        }
+        function stopAlone() {
+            intro?.stopAll?.();
+            intro = null;
+        }
         const level = () => (audioOn ? audioLevel * (view?.drop || view?.show ? 1 : 0.7) : 0);
         function stop(fade) {
+            stopAlone();
             if (!node) return;
             const n = node, g = gain, ctx = audio?.context;
             node = gain = kind = null;
@@ -1249,11 +1316,13 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             setTimeout(() => g.disconnect(), fade * 1000 + 300);
         }
         return {
-            load, start, stop,
+            load, loadIntro, alone, start, stop,
             playing: () => !!node,
+            leading: () => !!intro,
             // seconds since the drop song began, by the sound card's clock
             time: () => (node && kind === "drop" ? audio.context.currentTime - startedAt : null),
             follow() {
+                intro?.follow?.();
                 if (gain && audio?.context) gain.gain.setTargetAtTime(level(), audio.context.currentTime, 0.15);
             },
         };
@@ -1285,6 +1354,11 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         audioOn = on;
         audioLevel = volume;
         if (!view) return false;
+        // Holiday effects turned off: the town is quiet too, but a present the player opens still plays.
+        if (!dressed() && !view.drop && !view.gift) {
+            song.stop(0.4);
+            return false;
+        }
         song.follow();
         // the town's own quiet music, once the drop is over
         if (on && !view.drop && !view.gift && view.mode && !song.playing() && performance.now() - bedAt > 4000 && a.context?.state === "running") {
@@ -1296,29 +1370,31 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
 
     // ---------- the drop ----------
 
-    function preload() {
+    function preload(url = VIDEO) {
         const v = document.createElement("video");
         v.muted = true;
         v.playsInline = true;
         v.preload = "auto";
-        v.src = VIDEO;
+        v.src = url;
         v.load();
         return v;
     }
 
-    // One timeline for both ways in. clock() is seconds since the countdown hit zero (midnight), or since the song began.
-    function startDrop({ clock, video, midnight }) {
+    // One timeline for both ways in. clock() is seconds since the countdown hit zero (midnight), or since the song began;
+    // the rewind runs before that, from start seconds on. again() starts the clock at zero.
+    function startDrop({ clock, video, rewind, midnight, start = -REWIND, again }) {
         const v = build(), box = el("div", "drop"), flash = el("div", "flash"), name = el("div", "name"), title = el("b"), sub = el("span"), big = el("div", "big");
         setClass(v.root, "quiet", true);
         name.append(title, sub);
         name.style.display = big.style.display = "none";
         const still = el("div", "still");
         video.className = "";
-        box.append(video, still, name, big, flash);
+        rewind.className = "";
+        box.append(rewind, video, still, name, big, flash);
         const skip = button("Skip", () => v.drop?.skip(), "skip");
         v.root.append(box, skip);
         v.scene?.scene("dark");
-        let shot = -1, beatAt = -99, phase = "wait", bar = -1, useVideo = null, second = null;
+        let shot = -1, beatAt = -99, phase = "wait", bar = -1, useVideo = null, second = null, back = null, seen = null;
         const show = (node, on) => (node.style.display = on ? "" : "none");
         const hit = (node) => {
             node.classList.remove("hit");
@@ -1336,6 +1412,61 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             show(big, true);
             hit(big);
         };
+        const play = (node, at) => {
+            node.currentTime = at;
+            node.play().catch(() => (useVideo = false));
+            node.className = "on";
+        };
+        const keepUp = (node, at, t) => {
+            if (!useVideo || Math.abs(node.currentTime - at) <= 0.12 || t - beatAt <= 0.5 || node.seeking) return;
+            beatAt = t;
+            node.currentTime = at + 0.03;
+        };
+        function endRewind() {
+            rewind.pause();
+            rewind.className = still.className = "";
+            show(name, false);
+            show(big, false);
+            back = "over";
+            shot = -1;
+            beatAt = -99;
+        }
+        // at: seconds into the rewind
+        function rewinding(at) {
+            if (back !== "on") {
+                back = "on";
+                useVideo = !calm.matches && rewind.readyState >= 3 && !rewind.error;
+                if (useVideo) play(rewind, at);
+                v.scene?.set({ clock: "2026" });
+                if (midnight && audioOn && audio?.context?.state === "running" && !song.playing() && window.__nswsHolidays?.songFailed?.()) song.alone(at);
+            }
+            keepUp(rewind, at, at);
+            const k = YEAR.findLastIndex(([, from]) => at >= from - 0.008);
+            if (k < 0) {
+                const text = "2026", small = MONTHS[Math.min(MONTHS.length - 1, Math.floor((at / YEAR[0][1]) * MONTHS.length))];
+                if (seen === small) return;
+                seen = small;
+                big.textContent = text;
+                big.append(el("small", null, small));
+                show(big, true);
+                return;
+            }
+            if (k === shot) return;
+            shot = k;
+            const [week, , track, month] = YEAR[k];
+            if (big.style.display !== "none") show(big, false), boom(0.45);
+            if (!useVideo) {
+                const thumb = window.__nswsTracksForWeek?.(week)?.find((t) => t.name.replace(/^\d+ - /, "") === track)?.thumb;
+                still.className = "still";
+                void still.offsetWidth;
+                still.style.backgroundImage = thumb ? `url("${thumb}")` : "";
+                still.className = "still on";
+            }
+            title.textContent = "Week " + week;
+            sub.textContent = month;
+            show(name, true);
+            hit(name);
+        }
         function finale() {
             phase = "reveal";
             video.pause();
@@ -1363,6 +1494,9 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
                     return openGift();
                 }
                 if (t < 0) {
+                    const at = t - start;
+                    if (at >= 0 && at < REWIND && back !== "over") return rewinding(at);
+                    if (back === "on") endRewind();
                     if (!midnight) return;
                     const s = Math.ceil(-t);
                     if (s === second) return;
@@ -1375,6 +1509,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
                     }
                     return;
                 }
+                if (back === "on") endRewind();
                 if (t < LEAD) {
                     const b = Math.floor(t / BAR);
                     if (b === bar) return;
@@ -1401,16 +1536,9 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
                         phase = "trailer";
                         show(big, false);
                         useVideo = video.readyState >= 3 && !video.error;
-                        if (useVideo) {
-                            video.currentTime = at;
-                            video.play().catch(() => (useVideo = false));
-                            video.className = "on";
-                        }
+                        if (useVideo) play(video, at);
                     }
-                    if (useVideo && Math.abs(video.currentTime - at) > 0.12 && t - beatAt > 0.5 && !video.seeking) {
-                        beatAt = t;
-                        video.currentTime = at + 0.03;
-                    }
+                    keepUp(video, at, t);
                     if (k !== shot) {
                         shot = k;
                         const tr = tracks()[k];
@@ -1432,6 +1560,12 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
                 else if (t > LEAD + TRAILER + 6.5) drop.done();
             },
             skip() {
+                // The first press only passes the rewind: what comes after it is the drop.
+                if (back === "on") {
+                    endRewind();
+                    song.stop(0.2);
+                    return again?.();
+                }
                 if (now() < FROM) return close();
                 store.set(SEEN, "1");
                 drop.done(true);
@@ -1446,9 +1580,11 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             },
             end() {
                 v.drop = null;
-                video.pause();
-                video.removeAttribute("src");
-                video.load();
+                for (const n of [video, rewind]) {
+                    n.pause();
+                    n.removeAttribute("src");
+                    n.load();
+                }
                 box.remove();
                 skip.remove();
             },
@@ -1466,7 +1602,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         setClass(v.root, "quiet", true);
         v.scene?.scene("dark");
         v.scene?.set({ clock: "" });
-        const video = preload(), gift = el("div", "gift"), box = el("button", "box"), later = button("Later", () => close(), "skip");
+        const video = preload(), rewind = preload(REWIND_VIDEO), gift = el("div", "gift"), box = el("button", "box"), later = button("Later", () => close(), "skip");
         box.innerHTML = GIFT;
         box.setAttribute("aria-label", "Open the present");
         gift.append(box, el("p", null, "Something came for you. Open it!"));
@@ -1475,6 +1611,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         due = false;
         box.focus({ preventScroll: true });
         song.load().catch(() => {});
+        song.loadIntro().catch(() => {});
         box.addEventListener("click", async () => {
             if (gift.classList.contains("open")) return;
             window.__nswsUIClick?.();
@@ -1483,7 +1620,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             const t0 = performance.now();
             try {
                 audio?.context?.state === "suspended" && audio.context.resume?.();
-                await Promise.race([song.load(), new Promise((r) => setTimeout(r, 2500))]);
+                await Promise.race([Promise.allSettled([song.load(), song.loadIntro()]), new Promise((r) => setTimeout(r, 2500))]);
             } catch (e) {}
             if (view !== v) return;
             const wait = 350 - (performance.now() - t0);
@@ -1491,8 +1628,13 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             if (view !== v) return;
             setTimeout(() => gift.remove(), 600);
             v.gift = null;
-            const sound = audioOn && audio?.context?.state === "running" && song.start("drop"), began = performance.now();
-            startDrop({ clock: () => (sound ? song.time() ?? (performance.now() - began) / 1000 : (performance.now() - began) / 1000), video });
+            let sound, began;
+            const go = (from) => {
+                sound = audioOn && audio?.context?.state === "running" && song.start("drop", from);
+                began = performance.now() - from * 1000;
+            };
+            go(-REWIND);
+            startDrop({ clock: () => (sound ? song.time() : null) ?? (performance.now() - began) / 1000, video, rewind, again: () => go(0) });
         });
         window.__nswsMenuPromptShown = true;
     }
@@ -1508,29 +1650,31 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         const m = document.querySelector(".menu-ui > .main-buttons-container");
         if (window.__nswsCupApp?.inCup?.() || covered()) return false;
         return document.visibilityState === "visible" && !typing(document.activeElement) && !!m?.offsetParent && !m.classList.contains("hidden") &&
-            !document.querySelector("dialog[open], .message-box-ui, #nsws-update-bg, #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-hol, #nsws-changelog, #nsws-bingo, #nsws-share, #nsws-feedback, #nsws-grind, #nsws-crate, #nsws-profile, #nsws-music, #nsws-ref, #nsws-chat-lightbox, .nc-modal, #nsws-editor:not(.hidden), .nt-host:not([hidden])") &&
+            !document.querySelector("dialog[open], .message-box-ui, #nsws-update-bg, #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-hol, #nsws-wrapped, #nsws-changelog, #nsws-bingo, #nsws-share, #nsws-feedback, #nsws-grind, #nsws-crate, #nsws-profile, #nsws-music, #nsws-ref, #nsws-chat-lightbox, .nc-modal, #nsws-editor:not(.hidden), .nt-host:not([hidden])") &&
             !["nsws-standings-overlay"].some((id) => document.getElementById(id)?.style.display === "flex");
     }
 
     // With the holiday effects turned off nothing opens by itself. The present is there when the player opens the campaign.
     const dressed = () => window.__nswsHolidays?.effects?.() !== false;
-    let midnightDone = now() >= FROM, countVideo = null, turnedDown = false, idleSince = 0, told = false, wasLive = live(), due = false, racing = 0, warm = false;
+    let midnightDone = now() >= FROM, countVideo = null, yearVideo = null, turnedDown = false, idleSince = 0, told = false, wasLive = live(), due = false, racing = 0, warm = false;
     function countdown() {
         const ms = FROM - now();
         if (midnightDone || ms > DARK_MS || document.visibilityState !== "visible") return;
         if (ms <= 0) midnightDone = true;
         if (view?.drop || turnedDown) return;
-        if (!view && !dressed()) return;
+        if (!dressed()) return;
         // In a race, a cup or a menu: nothing gets interrupted. The present waits on the main menu.
         if (!view && (ms < 1500 || !menuIdle())) return;
         if (view && !view.mode && ms < 0) return;
         const video = countVideo ?? preload();
-        countVideo = null;
+        const rewind = yearVideo ?? preload(REWIND_VIDEO);
+        countVideo = yearVideo = null;
         window.__nswsMenuPromptShown = true;
         song.load().catch(() => {});
+        if (!window.__nswsHolidays?.songRefused?.()) song.loadIntro().catch(() => {});
         const v = build();
         if (v.side) showSide(null);
-        startDrop({ clock: () => (now() - FROM) / 1000, video, midnight: true });
+        startDrop({ clock: () => (now() - FROM) / 1000, video, rewind, midnight: true, start: REWIND_AT });
         const end = v.drop.end;
         v.drop.end = () => {
             if (now() < FROM) turnedDown = true;
@@ -1606,7 +1750,10 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         }
         // A device clock that ran ahead was only corrected after the page had loaded.
         if (ms > 0) wasLive = midnightDone = false;
-        if (ms > 0 && ms < 5 * 60e3 && !countVideo && dressed() && menuIdle()) countVideo = preload();
+        if (ms > 0 && ms < 5 * 60e3 && !countVideo && dressed() && menuIdle()) {
+            countVideo = preload();
+            yearVideo = preload(REWIND_VIDEO);
+        }
         if (live() && !wasLive) {
             wasLive = true;
             midnightDone = true;
@@ -1616,7 +1763,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             if (view && !view.drop && !view.gift) store.get(SEEN) || view.mode ? layoutMode() : openGift();
             else if (!view && !told) {
                 told = true;
-                if (document.querySelector(".game-ui")) toast("The Holiday Campaign is open", "It's waiting on the main menu");
+                if (dressed() && document.querySelector(".game-ui")) toast("The Holiday Campaign is open", "It's waiting on the main menu");
             }
         }
         if (view) {
@@ -1624,7 +1771,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
                 setText(view.left, live() ? leftText(UNTIL - now()) + " left" : leftText(ms) + " to go");
                 const show = nextShow() - now();
                 if (view.mode && live()) setText(view.showLine, view.show ? "Fireworks show now" : "Fireworks show in " + shortText(show));
-                view.scene?.set({ clock: live() && show < 60e3 ? String(Math.ceil(show / 1000)) : towerText(live() ? UNTIL - now() : ms) });
+                view.scene?.set({ flakes: dressed(), clock: live() && dressed() && show < 60e3 ? String(Math.ceil(show / 1000)) : towerText(live() ? UNTIL - now() : ms) });
             }
             if (view.mode) {
                 // Every open town counts against the server's free daily requests, so one left open asks less often.
@@ -1653,6 +1800,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
     setInterval(safe(tick), 500);
     setInterval(safe(countdown), 100);
     addEventListener("resize", () => view && (view.scene?.resize(), view.tags.forEach((t) => (t._w = null)), inset()));
+    window.addEventListener("nsws-holidays", () => bars.forEach((b) => b.isConnected && paintBar(b)));
     window.addEventListener("nsws-account", () => view && paintNumbers());
 
     window.__nswsCampaign = {

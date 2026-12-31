@@ -1327,7 +1327,7 @@ editor test drives.
   row remembers the last 32 ids, so a batch resent after a lost reply counts once. With no `add` the
   call is a plain read and writes nothing.
 - **Limits:** 500 tracks (the least recently played go first), 24 PBs per track (the first is always
-  kept) and 60 days. A batch that fails validation gets a 400 and nothing from it is saved. The page
+  kept) and 70 days with driving. A batch that fails validation gets a 400 and nothing from it is saved. The page
   retries it three times, then drops it so it can't block later batches.
 - **Requests:** a tab sends every 5 minutes at most while there are new counts, stretching to every
   30 minutes when many players are online, plus once on leaving a race and once on closing the page.
@@ -1621,3 +1621,37 @@ Each open page that polls costs Worker requests (100k a day free), so the page s
 The page asks every 2 minutes for its first 10 minutes, then every 6, and not at all while its tab is hidden: about 245 a day for
 one left open all day, so about 400 pages open around the clock would use up the 100k alone. A read of the names comes on top whenever a window was lit in between.
 A Better Editor time can't be replayed here ("Abuse limits"), so made-up runs from made-up accounts could light windows.
+
+## 2026 Wrapped
+
+A player's year in numbers, for `mod/nsws_wrapped.js`. It costs one Worker request per player per day: the page keeps the answer.
+
+**`POST /nsws/wrapped/me`** `{userToken}` (text/plain JSON, site only, as the other account routes; 200 per address in 10
+minutes, 503 `busy` on a bad day; banned players get theirs too):
+
+- `year`, `final` (2026 is over, UTC), `key` (below), `name`, `joined`. `joined` is when the account was first seen here. It is
+  null for accounts already there when names were first kept (October 4 to 10) and for ones from 2027.
+- `hours` (since October 14), `hoursTop` ("top N%" of players with any hours, null under 20 players), `wrs` held, `bingos`,
+  `blackouts`, `votes`.
+- `grind` (since October 30, or null): `since`, `seconds`, `attempts`, `finishes`, `resets`, `respawns`, `pbs`, `tracks`,
+  `attemptsTop`, `days: {n, best: [day, seconds] or null, streak}`, `top` (5 tracks by time: `{id, name, seconds, attempts,
+  finishes, resets, best}`, `best` null without a counted PB), `stubborn` `{id, name, attempts, seconds, best}` (the PB that took the
+  most attempts since the one before it) and `climb` `{id, name, first, last, pbs}` (the biggest gain in frames from the first
+  counted PB to the last), both null when there is none. Names come from the page and can be empty. Frames are 1/1000 s.
+- `together` `{players, hours, attempts, finishes, resets}`: the whole site. Counts that can't be true next to the hours the
+  Worker saw (`believable` in `src/wrapped.js`) are left out, here and in `attemptsTop`.
+
+**Only 2026.** `playtime`, `grind` and `bingo` have a column `y26`: how the row stood as the year ended, written together with
+the row's first change after it, so it costs no row of its own. Null means unchanged since. A grind batch with no 2027 day in it
+(the player's own dates) still counts as 2026, however late it comes. From one that spans midnight only the 2026 days count, and the
+tracks last driven before 00:00 UTC. WRs are saved on the first change after the year ends (`wrapped_site`, id 1), and votes go by their date.
+
+**Rows.** `hoursTop`, `attemptsTop` and `together` come from one scan (2 rows read per account), kept in `wrapped_site` (id 0) for 6
+hours, made again as the year ends, and for good 3 days later. Everything else is about 5 rows an answer.
+
+**`data/wrapped26/`** is a static file of the boards of weeks 1 to 14, which have ended (never one of the live week). `index.json`:
+`{built, boards: [{id, name, week, by, total}], site: {weeks, tracks, players, runs, updates, first}}`; `players` and `runs`
+count weeks 1 to 14, `updates` the version numbers in git. `<first hex digit of the key>.json`: `{key: {p: [[board index, place, frames],
+...], first (ms, the oldest run still on a board), rival: {name, both, ahead} or null}}`. The key is the first 12 hex digits of
+`sha256("wrapped26:" + userId)`, so the files list no userIds. A rival needs 5 shared boards; names that share a word with the
+player's own (second accounts), censored and banned names are never one.

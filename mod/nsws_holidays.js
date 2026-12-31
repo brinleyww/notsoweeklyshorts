@@ -206,7 +206,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         master.append(flake, el("span"));
         master.addEventListener("click", () => {
             window.__nswsUIClick?.();
-            setAll(!state.all);
+            setAll(!everything());
         });
         paintMaster();
         menu.append(lights, hat);
@@ -234,18 +234,28 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     const inRace = () => !!document.querySelector(".game-ui"),
         quiet = () => !state.all || (!state.drive && inRace());
 
+    // The panel's own switches. The big one turns on every one of them, also those turned off there before.
+    const PARTS = ["drive", "flakes", "hat", "count", "theme", "ui", "music", "song"];
+    const everything = () => state.all && state.snow !== "off" && PARTS.every((k) => state[k]);
+
     function paintMaster() {
         if (!master) return;
-        setText(master.lastChild, "Holiday effects: " + (state.all ? "On" : "Off"));
+        setText(master.lastChild, "Holiday effects: " + (!state.all ? "Off" : everything() ? "On" : "Some on"));
         setClass(master, "off", !state.all);
-        master.style.display = inSeason() ? "" : "none";
+        // The Holiday Campaign goes on after the season and follows it too.
+        master.style.display = inSeason() || window.__nswsCampaign?.active() ? "" : "none";
     }
     function setAll(on) {
         state.all = on;
+        if (on) {
+            for (const k of PARTS) state[k] = true;
+            if (state.snow === "off") state.snow = "3d";
+        }
         save();
         apply();
         slow();
         render();
+        dispatchEvent(new Event("nsws-holidays"));
     }
 
     function apply() {
@@ -279,7 +289,8 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         if (!view) return;
         const { body } = view, at = body.scrollTop;
         body.textContent = "";
-        body.appendChild(choice("All holiday effects", "The button on the main menu does the same.", [[false, "Off"], [true, "On"]], state.all, (v) => (state.all = v)));
+        body.appendChild(choice("All holiday effects", "The button on the main menu does the same. Below you can turn off single things.", [[false, "Off"], [true, "On"]],
+            state.all ? everything() || null : false, setAll));
         if (!state.all) return;
         body.appendChild(el("h2", null, "New Year"));
         const row = el("div", "line"), when = el("div", null, left() > 0 ? YEAR + " starts in" : "Happy New Year!");
@@ -687,10 +698,10 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
     }
     let idleSince = 0;
     function offerNote() {
-        if (noteSeen || window.__nswsMenuPromptShown || !inSeason() || left() < 5 * 60e3) return;
+        if (noteSeen || window.__nswsMenuPromptShown || !dressed() || left() < 5 * 60e3) return;
         const buttonsBox = document.querySelector(".menu-ui > .main-buttons-container");
         const idle = document.visibilityState === "visible" && buttonsBox?.offsetParent && !buttonsBox.classList.contains("hidden") && !view &&
-            !document.querySelector("dialog[open], #nsws-update-bg, #nsws-tutorial, #nsws-tour, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
+            !document.querySelector("dialog[open], #nsws-update-bg, #nsws-tutorial, #nsws-tour, #nsws-wrapped, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])");
         if (!idle) return void (idleSince = 0);
         idleSince ||= performance.now();
         if (performance.now() - idleSince < 700) return;
@@ -736,18 +747,24 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
             buttons.add(b);
         },
         car,
+        // The game's audio (context and volumes), for mod/nsws_wrapped.js.
+        audio: () => heard,
         level: song.level,
         // The player turned the New Year song off or closed it: nothing else plays in its place.
         songRefused: () => !state.song || !state.all || song.state().why === "closed",
+        // It was wanted, but YouTube is out of reach.
+        songFailed: () => state.song && state.all && song.state().phase === "over" && song.state().why !== "closed",
         // Every frame of the game's music update, with whether the menu's theme would play. True: it stays quiet, and the
         // buttons play a carol instead (mod/nsws_holiday_music.js).
         bells(audio, menuOn, volume) {
+            heard = audio;
             const ring = menuOn && state.music && dressed() && !!window.__nswsHolidayMusic;
             window.__nswsHolidayMusic?.set(ring ? audio : null, volume);
             return ring;
         },
         ...(local && { test: { song: song.state, clock: () => offset, left } }),
     };
+    let heard = null;
     apply();
     setInterval(() => {
         apply();

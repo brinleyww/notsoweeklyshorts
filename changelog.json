@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.37",
+        "changes": [
+            "2026 Wrapped: drive your own car through your year. Your hours, runs, most driven tracks, biggest PB, best places and your rival, then a card to copy or save. The button is on the main menu until January 31 (UTC)",
+            "The Holiday Campaign now opens with a rewind of 2026, one shot from every week",
+            "The Holiday effects button now switches everything: On brings back parts you had turned off one by one, and Off also clears the Holiday Campaign button, the holiday message, and the snow, music and fireworks shows in the town"
+        ]
+    },
+    {
         "version": "v15.36",
         "changes": [
             "Phones: the game uses much less memory, to stop the page refreshing by itself or showing \"Can't open this page\"",

@@ -6,6 +6,9 @@ import { DurableObject } from "cloudflare:workers";
 import { censor, findSlurs } from "./chatfilter.js";
 import { HALLOWEEN, halloweenLive } from "./halloween.js";
 import { CAMPAIGN, CAMPAIGN_RECENT_KEPT, campaignLive, campaignTrack, emptyTown } from "./campaign.js";
+import {
+    FINAL_AFTER_MS, SITE_TTL_MS, YEAR, YEAR_END, batchOf2026, believable, grindSummary, grindSums, topPercent, topSteps, wrappedKey, yearOver,
+} from "./wrapped.js";
 
 const MAX_NICK = 100;
 const MAX_CLIP_NAME = 100;
@@ -194,8 +197,13 @@ const GRIND_BATCH = /^[0-9a-f]{16}$/;
 const GRIND_DAY = /^\d{4}-\d{2}-\d{2}$/;
 const GRIND_IDS = 32;
 const GRIND_TRACKS = 500;
-const GRIND_DAYS = 60;
+const GRIND_DAYS = 70;
 const GRIND_PBS = 24;
+// Names were first kept on 2026-10-04 and everybody already on a board was taken in within days, so an account seen by then
+// is older than anything here can tell.
+const NAMES_KNOWN_FROM = Date.UTC(2026, 9, 10);
+// bingo.y26: a card's bingos at the end of 2026, plus this for each blackout.
+const Y26_BLACKOUT = 1e6;
 const GRIND_MAX = 1e8;
 const GRIND_SECONDS = ["t", "fs"];
 const GRIND_COUNTS = ["a", "f", "r", "s", "p"];
@@ -406,6 +414,19 @@ export class Accounts extends DurableObject {
         this.sql.exec("CREATE TABLE IF NOT EXISTS campaign_town (id INTEGER PRIMARY KEY CHECK (id = 0), data TEXT NOT NULL)");
         // Whose window each number is, in order: [[userId, the name it was lit under, track (its place in CAMPAIGN.tracks)], ...].
         this.sql.exec("CREATE TABLE IF NOT EXISTS campaign_windows (block INTEGER PRIMARY KEY, data TEXT NOT NULL)");
+        // 2026 Wrapped. y26 is how the row stood when 2026 ended, written along with its first change after that; null means it
+        // hasn't changed since. Seconds, bingos (see Y26_BLACKOUT) and a grindSummary ("null" for nothing in 2026).
+        // All three came together, so one look (bingo's, above) is enough: this runs each time the object starts again.
+        if (!bingoColumns.includes("y26")) {
+            ctx.storage.transactionSync(() => {
+                this.sql.exec("ALTER TABLE playtime ADD COLUMN y26 REAL");
+                this.sql.exec("ALTER TABLE grind ADD COLUMN y26 TEXT");
+                this.sql.exec("ALTER TABLE bingo ADD COLUMN y26 INTEGER");
+            });
+        }
+        // id 0: the last scan of everybody (wrappedSite). id 1: { userId: WRs held } as 2026 ended (keepWrs2026).
+        this.sql.exec("CREATE TABLE IF NOT EXISTS wrapped_site (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)");
+        this.wrs2026 = null;
         this.fans = null;
         this.tally = null;
         this.top = null;
@@ -418,14 +439,24 @@ export class Accounts extends DurableObject {
     // add: counts the page hasn't sent yet, under a batch id; a batch resent after a lost reply counts once.
     // No add is a plain read.
     syncGrind(userId, id, add) {
-        const text = this.sql.exec("SELECT data FROM grind WHERE user_id = ?", userId).toArray()[0]?.data;
-        const grind = text ? JSON.parse(text) : { since: null, t: {}, d: {}, ids: [] };
+        const row = this.sql.exec("SELECT data, y26 FROM grind WHERE user_id = ?", userId).toArray()[0];
+        const text = row?.data;
+        const fresh = () => (text ? JSON.parse(text) : { since: null, t: {}, d: {}, ids: [] });
+        const grind = fresh();
         if (add != null && !grind.ids.includes(id)) {
             if (!GRIND_BATCH.test(id ?? "") || !mergeGrind(grind, add)) return { error: "bad" };
             grind.since ??= Date.now();
             grind.ids = [...grind.ids, id].slice(-GRIND_IDS);
-            this.sql.exec(`INSERT INTO grind (user_id, data) VALUES (?, ?)
-                ON CONFLICT(user_id) DO UPDATE SET data = excluded.data`, userId, JSON.stringify(grind));
+            let y26 = row?.y26 ?? null;
+            const old = y26 == null && yearOver() ? batchOf2026(add) : add;
+            if (old !== add) {
+                const then = fresh();
+                if (old) mergeGrind(then, old);
+                then.since ??= YEAR_END - 1;
+                y26 = JSON.stringify(grindSummary(then));
+            }
+            this.sql.exec(`INSERT INTO grind (user_id, data, y26) VALUES (?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, y26 = excluded.y26`, userId, JSON.stringify(grind), y26);
         }
         const { ids, ...stats } = grind;
         return { grind: stats };
@@ -483,6 +514,7 @@ export class Accounts extends DurableObject {
                 const old = table.get(e.track);
                 if (!HEX64.test(e.userId ?? "")) {
                     if (!old) continue;
+                    this.keepWrs2026();
                     this.sql.exec("DELETE FROM wrs WHERE track = ?", e.track);
                     table.delete(e.track);
                     touched.add(old.user_id);
@@ -491,6 +523,7 @@ export class Accounts extends DurableObject {
                 const nickname = text(e.nickname, MAX_NICK);
                 const frames = Number.isSafeInteger(e.frames) ? e.frames : 0;
                 if (old && old.user_id === e.userId && old.frames === frames && old.nickname === nickname && old.week === e.week) continue;
+                this.keepWrs2026();
                 // at is when this player took the record, so a faster run of their own keeps it.
                 const row = { track: e.track, week: e.week, user_id: e.userId, nickname, frames, at: old?.user_id === e.userId ? old.at : now };
                 this.sql.exec(`INSERT INTO wrs (track, week, user_id, nickname, frames, at) VALUES (?, ?, ?, ?, ?, ?)
@@ -536,6 +569,7 @@ export class Accounts extends DurableObject {
                 this.sql.exec("DELETE FROM wr_dropped WHERE track = ?", t);
                 this.dropped.delete(t);
             }
+            if (gone.length) this.keepWrs2026();
             for (const w of gone) {
                 this.sql.exec("DELETE FROM wrs WHERE track = ?", w.track);
                 this.sql.exec("INSERT OR IGNORE INTO wr_dropped (track) VALUES (?)", w.track);
@@ -718,7 +752,14 @@ export class Accounts extends DurableObject {
     }
 
     bingoRow(userId, week) {
-        return this.sql.exec("SELECT marks, round, started FROM bingo WHERE user_id = ? AND week = ?", userId, week).toArray()[0] ?? null;
+        return this.sql.exec("SELECT marks, round, started, banked, banked_full, y26 FROM bingo WHERE user_id = ? AND week = ?", userId, week).toArray()[0] ?? null;
+    }
+
+    // What a change to a card leaves in y26: nothing until the year is over.
+    bingoY26(row) {
+        if (row?.y26 != null || !yearOver()) return row?.y26 ?? null;
+        if (!row) return 0;
+        return row.banked + bingoLines(row.marks) + Y26_BLACKOUT * (row.banked_full + ((row.marks | BINGO_FREE) === BINGO_FULL ? 1 : 0));
     }
 
     bingoOpen(week) {
@@ -738,10 +779,11 @@ export class Accounts extends DurableObject {
             if (!Number.isSafeInteger(i) || i < 0 || i >= 25) return { error: "bad" };
             add |= 1 << i;
         }
-        if (round === (this.bingoRow(userId, week)?.round ?? 0)) {
-            this.sql.exec(`INSERT INTO bingo (user_id, week, marks, at, started) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(user_id, week) DO UPDATE SET marks = marks | excluded.marks, at = excluded.at`,
-                userId, week, add | BINGO_FREE, Date.now(), Date.now());
+        const row = this.bingoRow(userId, week);
+        if (round === (row?.round ?? 0)) {
+            this.sql.exec(`INSERT INTO bingo (user_id, week, marks, at, started, y26) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, week) DO UPDATE SET marks = marks | excluded.marks, at = excluded.at, y26 = excluded.y26`,
+                userId, week, add | BINGO_FREE, Date.now(), Date.now(), this.bingoY26(row));
         }
         return this.changed(userId);
     }
@@ -754,8 +796,8 @@ export class Accounts extends DurableObject {
         if (!row || row.round !== round || bingoLines(row.marks) < 1) return { error: "locked" };
         if (row.started && Date.now() - row.started < BINGO_ROUND_MIN_MS) return { error: "locked" };
         this.sql.exec(`UPDATE bingo SET banked = banked + ?, banked_full = banked_full + ?, marks = ?, round = round + 1, at = ?
-            , started = ? WHERE user_id = ? AND week = ?`,
-            bingoLines(row.marks), (row.marks | BINGO_FREE) === BINGO_FULL ? 1 : 0, BINGO_FREE, Date.now(), Date.now(), userId, week);
+            , started = ?, y26 = ? WHERE user_id = ? AND week = ?`,
+            bingoLines(row.marks), (row.marks | BINGO_FREE) === BINGO_FULL ? 1 : 0, BINGO_FREE, Date.now(), Date.now(), this.bingoY26(row), userId, week);
         return this.changed(userId);
     }
 
@@ -778,8 +820,9 @@ export class Accounts extends DurableObject {
         const perUser = await this.playByAccount(entries);
         this.ctx.storage.transactionSync(() => {
             for (const [userId, seconds] of perUser) {
-                this.sql.exec(`INSERT INTO playtime (user_id, seconds) VALUES (?, ?)
-                    ON CONFLICT(user_id) DO UPDATE SET seconds = seconds + excluded.seconds`, userId, seconds);
+                this.sql.exec(`INSERT INTO playtime (user_id, seconds, y26) VALUES (?, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET seconds = seconds + excluded.seconds,
+                        y26 = CASE WHEN y26 IS NULL AND excluded.y26 IS NOT NULL THEN seconds ELSE y26 END`, userId, seconds, yearOver() ? 0 : null);
             }
         });
         return { ok: true, accounts: perUser.size };
@@ -791,8 +834,9 @@ export class Accounts extends DurableObject {
         const perUser = await this.playByAccount(entries);
         this.ctx.storage.transactionSync(() => {
             for (const [userId, seconds] of perUser) {
-                this.sql.exec(`INSERT INTO playtime (user_id, seconds) VALUES (?, ?)
-                    ON CONFLICT(user_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds)`, userId, seconds);
+                this.sql.exec(`INSERT INTO playtime (user_id, seconds, y26) VALUES (?, ?, ?)
+                    ON CONFLICT(user_id) DO UPDATE SET seconds = MAX(seconds, excluded.seconds),
+                        y26 = CASE WHEN y26 IS NULL AND excluded.y26 IS NOT NULL THEN seconds ELSE y26 END`, userId, seconds, yearOver() ? 0 : null);
             }
         });
         return { ok: true, accounts: perUser.size };
@@ -1460,6 +1504,80 @@ export class Accounts extends DurableObject {
         });
         const done = (side) => CAMPAIGN.tracks.filter((t, i) => t.side === side && tracks[i].finished).length;
         return { tracks, lights: player.lights, cm: done("cm"), ny: done("ny"), tags: this.campaignTags(player), windows: player.windows };
+    }
+
+    // Called before any change to the WR table: the first one after the year ends saves who held how many.
+    keepWrs2026() {
+        if (this.wrs2026 || !yearOver()) return;
+        const saved = this.sql.exec("SELECT data FROM wrapped_site WHERE id = 1").toArray()[0]?.data;
+        this.wrs2026 = {};
+        if (saved) this.wrs2026 = JSON.parse(saved);
+        else {
+            for (const w of this.wrTable().values()) this.wrs2026[w.user_id] = (this.wrs2026[w.user_id] ?? 0) + 1;
+            this.sql.exec("INSERT INTO wrapped_site (id, at, data) VALUES (1, ?, ?)", Date.now(), JSON.stringify(this.wrs2026));
+        }
+    }
+
+    // The whole site's 2026 and the steps for "top N%". One row read, or one scan of playtime and grind (a row an account
+    // each) every SITE_TTL_MS, and none any more some days after the year ended.
+    wrappedSite() {
+        const now = Date.now();
+        const saved = this.sql.exec("SELECT at, data FROM wrapped_site WHERE id = 0").toArray()[0];
+        if (saved && (saved.at >= YEAR_END + FINAL_AFTER_MS || (now - saved.at < SITE_TTL_MS && yearOver(saved.at) === yearOver(now)))) return JSON.parse(saved.data);
+        const play = new Map();
+        for (const r of this.sql.exec("SELECT user_id, COALESCE(y26, seconds) AS seconds FROM playtime")) if (r.seconds > 0) play.set(r.user_id, r.seconds);
+        const together = { players: play.size, hours: 0, attempts: 0, finishes: 0, resets: 0 };
+        for (const seconds of play.values()) together.hours += seconds / 3600;
+        together.hours = Math.round(together.hours);
+        const attempts = [];
+        for (const r of this.sql.exec("SELECT user_id, data, y26 FROM grind")) {
+            const sums = r.y26 == null ? grindSums(JSON.parse(r.data)) : JSON.parse(r.y26);
+            if (!sums?.attempts || !believable(sums, play.get(r.user_id) ?? 0)) continue;
+            attempts.push(sums.attempts);
+            for (const what of ["attempts", "finishes", "resets"]) together[what] += sums[what];
+        }
+        const site = { together, hours: topSteps([...play.values()]), attempts: topSteps(attempts) };
+        this.sql.exec("INSERT OR REPLACE INTO wrapped_site (id, at, data) VALUES (0, ?, ?)", now, JSON.stringify(site));
+        return site;
+    }
+
+    // A player's 2026 (PROXY.md "2026 Wrapped"). Only their own numbers and the whole site's totals.
+    async wrappedMe(userId) {
+        const key = await wrappedKey(userId);
+        const site = this.wrappedSite();
+        const play = this.sql.exec("SELECT COALESCE(y26, seconds) AS seconds FROM playtime WHERE user_id = ?", userId).toArray()[0]?.seconds ?? 0;
+        const row = this.sql.exec("SELECT data, y26 FROM grind WHERE user_id = ?", userId).toArray()[0];
+        const grind = row ? (row.y26 == null ? grindSummary(JSON.parse(row.data)) : JSON.parse(row.y26)) : null;
+        if (grind) grind.attemptsTop = topPercent(site.attempts, grind.attempts);
+        let bingos = 0;
+        let blackouts = 0;
+        for (const card of this.sql.exec("SELECT marks, banked, banked_full, y26 FROM bingo WHERE user_id = ?", userId)) {
+            const lines = card.y26 ?? card.banked + bingoLines(card.marks) + Y26_BLACKOUT * (card.banked_full + ((card.marks | BINGO_FREE) === BINGO_FULL ? 1 : 0));
+            bingos += lines % Y26_BLACKOUT;
+            blackouts += Math.floor(lines / Y26_BLACKOUT);
+        }
+        this.keepWrs2026();
+        const seen = [
+            this.sql.exec("SELECT MIN(at) AS at FROM names WHERE user_id = ?", userId).one().at,
+            this.sql.exec("SELECT at FROM ref_codes WHERE user_id = ?", userId).toArray()[0]?.at,
+            grind?.since,
+        ].filter((at) => at != null);
+        const joined = Math.min(...seen);
+        return {
+            year: YEAR,
+            final: yearOver(),
+            key,
+            name: censor(this.nicknameOf(userId) || "Anonymous") || "Anonymous",
+            joined: joined >= NAMES_KNOWN_FROM && joined < YEAR_END ? joined : null,
+            hours: Math.round(play / 360) / 10,
+            hoursTop: topPercent(site.hours, play),
+            wrs: yearOver() ? this.wrs2026[userId] ?? 0 : this.wrCount(userId),
+            bingos,
+            blackouts,
+            votes: this.sql.exec("SELECT COUNT(*) AS n FROM track_votes WHERE user_id = ? AND at < ?", userId, YEAR_END).one().n,
+            grind,
+            together: site.together,
+        };
     }
 
     addBonus(userId, amount) {
