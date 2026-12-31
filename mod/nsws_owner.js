@@ -2796,7 +2796,7 @@
             for (const id of st.owned) owned.appendChild(tagChip(id));
             box.appendChild(owned);
             const grants = el("div", "nrc-grants");
-            for (const t of (window.__nswsTags?.catalog ?? []).filter((t) => t.group === "discord")) {
+            for (const t of (window.__nswsTags?.catalog ?? []).filter((t) => t.group === "discord" || t.drop)) {
                 const on = f.granted.includes(t.id);
                 const b = el("button", "button nrc-grant" + (on ? " on" : ""));
                 b.append(tagChip(t.id), on ? "Take away" : "Give");

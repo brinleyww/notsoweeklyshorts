@@ -33,6 +33,21 @@ export function campaignLive(now = Date.now()) {
     return now >= CAMPAIGN.from && now < CAMPAIGN.until;
 }
 
+// FRONT ROW, the role for everyone who was on the site when it opened: who came in the first LATE_MS counts, and may be
+// told to us until DROP_MS: a page checks in once a minute, but up to 15 minutes apart when the site is very busy.
+const LATE_MS = 2 * 60_000;
+const DROP_MS = 16 * 60_000;
+export const DROP_TAG = "frontrow";
+
+export function dropLive(now = Date.now()) {
+    return now >= CAMPAIGN.from && now < CAMPAIGN.from + DROP_MS;
+}
+
+// start: when that visit began.
+export function sawDrop(start, now = Date.now()) {
+    return dropLive(now) && start < CAMPAIGN.from + LATE_MS;
+}
+
 export function campaignTrack(id) {
     return CAMPAIGN.tracks.find((t) => t.id === id) ?? null;
 }

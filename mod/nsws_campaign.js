@@ -22,7 +22,7 @@
     const TIERS = ["Easy", "Easy", "Medium", "Medium", "Hard", "Hard", "Challenge", "Challenge"];
     const TRACKS = [];
     const STEPS = [[250, "The train starts running"], [750, "Balloons over the village"], [1400, "Northern lights"], [2027, "The whole town is lit"]];
-    const TAGS = [["jolly", (i) => i % 2 === 0], ["midnight", (i) => i % 2 === 1], ["lamplighter", null]];
+    const TAGS = [["frontrow", "drop"], ["jolly", (i) => i % 2 === 0], ["midnight", (i) => i % 2 === 1], ["lamplighter", null]];
 
     // The trailer is one bar per track at the tempo of the New Year song and of audio/holiday-drop.mp3.
     const BAR = 240 / 145;
@@ -307,9 +307,6 @@
 #nsws-camp .drop .title{position:absolute;left:0;right:0;bottom:8vh;text-align:center;text-shadow:0 4px 0 rgba(0,0,0,.45),0 0 18px rgba(0,0,0,.4);animation:nsws-camp-hit .5s cubic-bezier(.1,.9,.3,1);}
 #nsws-camp .drop .title b{display:block;font-weight:normal;font-size:min(11vw,132px);line-height:1;}
 #nsws-camp .drop .title span{display:block;margin-top:8px;font-size:min(4.4vw,34px);}
-body.nsws-camp-on #nsws-hol-song{top:auto;bottom:112px;}
-body.nsws-camp-on:has(#nsws-camp .side) #nsws-hol-song{right:auto;left:16px;}
-body.nsws-camp-on:has(#nsws-camp.quiet) #nsws-hol-song{right:auto;left:16px;top:14px;bottom:auto;}
 #nsws-camp .drop .flash{position:absolute;inset:0;background:#fff;opacity:0;}
 #nsws-camp .skip{position:absolute;right:calc(16px + var(--safe-area-horizontal,0px));top:14px;z-index:7;font-size:18px;padding:7px 16px;opacity:.8;}
 #nsws-camp .gift{position:absolute;inset:0;z-index:6;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;background:rgba(5,10,28,.45);}
@@ -424,7 +421,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         setText(l.firstChild, "Holiday Campaign");
         const show = nextShow() - now(), festive = dressed();
         setClass(b, "plain", !festive);
-        setText(l.lastChild, live() && festive && show < 3 * 60e3 ? "Fireworks show in " + shortText(show) : live() ? plural(Math.min(GOAL, town.lit), "window", "windows").replace(/ /, " / " + GOAL.toLocaleString("en-US") + " ") + " lit" : "8 tracks, 30 days");
+        setText(l.lastChild, live() && festive && show < 3 * 60e3 ? "Fireworks show in " + shortText(show) : live() ? plural(Math.min(GOAL, town.lit), "window", "windows").replace(/ /, " / " + GOAL.toLocaleString("en-US") + " ") + " lit" : ms < 12 * HOUR ? "Be here live for a role" : "8 tracks, 30 days");
         setText(r.firstChild, leftText(ms));
         setText(r.lastChild, live() ? "left" : "until it opens");
         if (festive) drawBar(canvas);
@@ -1048,9 +1045,9 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         const { body } = side, owned = window.__nswsTags?.state?.()?.owned ?? [], got = new Set([...owned, ...(mine?.tags ?? [])]);
         body.append(el("p", null, "Roles you can only earn before the event ends. You keep them for good, and wear them from Garage → Roles."));
         for (const [id, which] of TAGS) {
-            const tag = window.__nswsTags?.catalog?.find((t) => t.id === id), done = which ? tracks().filter((t, i) => which(i) && finished(i)).length : 0;
+            const tag = window.__nswsTags?.catalog?.find((t) => t.id === id), done = typeof which === "function" ? tracks().filter((t, i) => which(i) && finished(i)).length : 0;
             const box = el("div", "prize"), line = el("div", "line");
-            line.append(window.__nswsTags?.chip?.(id) ?? el("span", null, tag?.label ?? id), el("span", null, got.has(id) ? "Yours" : which ? done + " / 4" : Math.min(GOAL, town.lit).toLocaleString("en-US") + " / " + GOAL.toLocaleString("en-US")));
+            line.append(window.__nswsTags?.chip?.(id) ?? el("span", null, tag?.label ?? id), el("span", null, got.has(id) ? "Yours" : which === "drop" ? "At the opening" : which ? done + " / 4" : Math.min(GOAL, town.lit).toLocaleString("en-US") + " / " + GOAL.toLocaleString("en-US")));
             box.append(line, el("small", null, tag?.need ?? ""));
             body.append(box);
         }
@@ -1697,6 +1694,25 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         t._t = setTimeout(() => t.classList.remove("show"), 6000);
     }
 
+    // FRONT ROW, for everyone on the site when it opens, whatever they are doing there. The requests are spread out so they
+    // don't all land at once, and the news waits until the drop is over.
+    let here = false;
+    function frontRow() {
+        const t = now() - FROM;
+        if (here || t < 0 || t > 2 * 60e3) return;
+        here = true;
+        setTimeout(askFrontRow, 1500 + Math.random() * 14e3);
+    }
+    async function askFrontRow() {
+        const tags = window.__nswsTags, token = tags?.profileToken?.(), reply = token ? await tags.api("campaign/here", { userToken: token }) : null;
+        if (reply?.status !== 200) {
+            if (now() - FROM < 7 * 60e3) setTimeout(askFrontRow, 10e3 + Math.random() * 20e3);
+            return;
+        }
+        const tell = () => (view?.drop || view?.gift ? setTimeout(tell, 1000) : tags.profileToken() === token && tags.apply(reply.data));
+        tell();
+    }
+
     // The server's answer to a run on one of the tracks.
     function uploaded(trackId, c) {
         const i = indexOf(trackId);
@@ -1731,6 +1747,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
             return;
         }
         if (document.visibilityState !== "visible") return;
+        frontRow();
         for (const b of bars) b.isConnected && paintBar(b);
         // A cup can start its race from under the town.
         racing = view && document.querySelector(".game-ui") ? racing + 1 : 0;

@@ -1610,10 +1610,15 @@ the object leaves memory seconds after its last call, so it is read again often:
   be shorter than `lit` for a moment. 503 when there are none to give.
 - `POST /nsws/campaign/me` `{userToken}` (text/plain JSON, as the other account routes): `{tracks: [{finished, lights}], lights,
   cm, ny, tags, windows: [n, ...]}`, tracks in campaign order, windows ascending.
+- `POST /nsws/campaign/here` `{userToken}`: gives `frontrow` to an account whose page is open when the campaign opens; the
+  reply is the account state `refer/me` gives. 409 `closed` before the start and 16 minutes after it. Beats do the same for
+  visits that began by 2 minutes after the start (`drop_due` in TrafficStats, handed to Accounts by its alarm within about 5
+  minutes), so pages from before v15.42 count too.
 - An upload's reply gains `campaign: {lights (0 or 1), lit, mine (this player's windows on the track), firstFinish, window (its
   number, or null), tags (ids this upload earned)}` when the run counted. No `campaign` means it didn't.
 
-**Tags** (`kind: "campaign"`, no grants, so Race Control doesn't list or give them): `jolly` all four cm tracks, `midnight` all
+**Tags** (`frontrow` is a `grant`, so Race Control can give it to someone who was missed. The rest are `kind: "campaign"`, no
+grants, so Race Control doesn't list or give them): `jolly` all four cm tracks, `midnight` all
 four ny ones, `lamplighter` a window in a town that has reached `goal`, whichever came first. They are kept for good, also if
 a track is swapped out later.
 

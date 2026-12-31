@@ -5,7 +5,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { censor, findSlurs } from "./chatfilter.js";
 import { HALLOWEEN, halloweenLive } from "./halloween.js";
-import { CAMPAIGN, CAMPAIGN_RECENT_KEPT, campaignLive, campaignTrack, emptyTown } from "./campaign.js";
+import { CAMPAIGN, CAMPAIGN_RECENT_KEPT, campaignLive, campaignTrack, DROP_TAG, dropLive, emptyTown } from "./campaign.js";
 import {
     FINAL_AFTER_MS, SITE_TTL_MS, YEAR, YEAR_END, batchOf2026, believable, grindSummary, grindSums, topPercent, topSteps, wrappedKey, yearOver,
 } from "./wrapped.js";
@@ -136,6 +136,7 @@ export const TAGS = {
     haunted: { kind: "haunted" },
     pumpkin: { kind: "pumpkin" },
     horseman: { kind: "grant" },
+    frontrow: { kind: "grant" },
     jolly: { kind: "campaign", side: "cm" },
     midnight: { kind: "campaign", side: "ny" },
     lamplighter: { kind: "campaign" },
@@ -1410,6 +1411,21 @@ export class Accounts extends DurableObject {
         return CAMPAIGN_TAGS.filter((id) => (TAGS[id].side ? sides & CAMPAIGN_SIDES[TAGS[id].side] : this.campaignTown().lit >= CAMPAIGN.goal));
     }
 
+    // FRONT ROW: the page says so itself while the drop is on, and its regular beats say it too (sawDropVisitors), for
+    // pages that were already open before this role existed.
+    campaignHere(userId) {
+        if (!dropLive()) return { error: "closed" };
+        this.sql.exec("INSERT OR IGNORE INTO tag_grants (user_id, tag, at) VALUES (?, ?, ?)", userId, DROP_TAG, Date.now());
+        return this.tagState(userId);
+    }
+
+    // Only TrafficStats calls this, some minutes after the drop, with the visitors whose beats came in during it.
+    async sawDropVisitors(visitors) {
+        const users = await this.playByAccount(visitors.map((v) => [v, 1]));
+        for (const userId of users.keys()) this.sql.exec("INSERT OR IGNORE INTO tag_grants (user_id, tag, at) VALUES (?, ?, ?)", userId, DROP_TAG, Date.now());
+        return users.size;
+    }
+
     // Lights one window for a player on each of these tracks, which the caller has checked they are owed.
     lightWindows(userId, player, tracks, nickname, run, now) {
         const town = structuredClone(this.campaignTown());
@@ -1588,7 +1604,7 @@ export class Accounts extends DurableObject {
     }
 
     tagOverview() {
-        const grants = this.sql.exec("SELECT user_id, tag, at FROM tag_grants ORDER BY at DESC LIMIT 500").toArray()
+        const grants = this.sql.exec("SELECT user_id, tag, at FROM tag_grants WHERE tag != ? ORDER BY at DESC LIMIT 500", DROP_TAG).toArray()
             .filter((r) => isTag(r.tag))
             .map((r) => ({ userId: r.user_id, nickname: this.nicknameOf(r.user_id) || "Unknown", tag: r.tag, at: r.at }));
         const totals = this.sql.exec("SELECT COUNT(*) AS all_, COUNT(confirmed) AS confirmed FROM referrals").one();

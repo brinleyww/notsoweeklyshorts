@@ -393,7 +393,7 @@ function renameRefused(ban, nickname) {
 const BANNED_POSTS = new Set(["/v6/leaderboard", "/v6/user", "/nsws/beat", "/nsws/macro", "/nsws/crates/sync",
     ...["names/check", "names/claim", "clips/list", "clips/get", "clips/add", "clips/view", "clips/rename", "clips/delete",
         "refer/me", "tags/equip", "bingo/mark", "bingo/reset", "grind/sync", "presets/list", "presets/save", "presets/rename",
-        "presets/delete", "presets/get", "presets/accept", "campaign/me", "wrapped/me"].map((p) => TRAFFIC_PREFIX + p),
+        "presets/delete", "presets/get", "presets/accept", "campaign/me", "campaign/here", "wrapped/me"].map((p) => TRAFFIC_PREFIX + p),
     ...["board/submit", "played", "favourite", "stats", "campaign/get", "club/get", "club/mine",
         "library/list", "library/codes", "library/put", "library/delete"].map((p) => "/nsws/tracks/" + p), ...DISCORD_POSTS]);
 
@@ -1327,7 +1327,7 @@ function writeFlood(request, what, max, windowMs = 600_000) {
 const ACCOUNT_WRITES_PER_10_MIN = {
     "names/claim": 100, "clips/add": 200, "clips/share": 60, "clips/view": 600, "refer/redeem": 30, "presets/save": 200,
     "presets/share": 60, "presets/accept": 200, "bingo/mark": 400, "bingo/reset": 60, "blocks/set": 300, "tags/buy": 100,
-    "wrapped/me": 200,
+    "wrapped/me": 200, "campaign/here": 600,
 };
 
 // Cup chat rooms one address may open in ten minutes; each new code is a Durable Object of its own.
@@ -1835,7 +1835,7 @@ async function handleUserUpdate(request, url, env, cfg, origin) {
 const ACCOUNT_PATHS = new Set(["names/check", "names/claim", "clips/list", "clips/get", "clips/add", "clips/view",
     "clips/rename", "clips/delete", "clips/share", "share/get", "refer/me", "refer/redeem", "tags/buy", "tags/equip", "bingo/mark", "bingo/reset", "grind/sync",
     "presets/list", "presets/save", "presets/rename", "presets/delete", "presets/share", "presets/get", "presets/accept",
-    "blocks/list", "blocks/set", "campaign/me", "wrapped/me"]);
+    "blocks/list", "blocks/set", "campaign/me", "campaign/here", "wrapped/me"]);
 const HEX32 = /^[0-9a-f]{32}$/;
 
 // The chat only learns about a tag change here, so its players' next messages show the new tag.
@@ -1923,6 +1923,7 @@ async function handleAccounts(request, url, env, fromSite, origin, ipBan) {
         case "presets/share": result = await stub.sharePreset(userId, body.kind, body.slot); break;
         case "presets/accept": result = await stub.acceptPreset(userId, body.code, body.slot); break;
         case "campaign/me": result = await stub.campaignMe(userId); break;
+        case "campaign/here": result = await stub.campaignHere(userId); break;
         case "wrapped/me": result = await stub.wrappedMe(userId); break;
         case "blocks/list": result = { blocks: await stub.listBlocks(userId) }; break;
         case "blocks/set": result = await stub.setBlock(userId, { ref: body.ref, uid: body.uid, nick: body.nick, kind: body.kind ?? null }); break;

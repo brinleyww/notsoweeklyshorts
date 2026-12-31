@@ -6,6 +6,7 @@
     const UNTIL = Date.UTC(2027, 0, 5);
     const SONG = "2Ax_EIb1zks";
     const SONG_NAME = "TheFatRat - Xenogenesis";
+    const NAME_MS = 7000; // how long the song's name shows
     const SONG_MARK = 60; // the second of the song that lands on midnight
     const YEAR = 2027;
     const KEY = "nsws_holidays";
@@ -116,10 +117,9 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 #nsws-hol-count.done>small{font-size:22px;}
 #nsws-hol-count.pop>b{animation:nsws-hol-pop .9s ease-out;}
 @keyframes nsws-hol-pop{0%{transform:scale(1.35);opacity:.4;}18%{transform:scale(1);opacity:1;}100%{transform:scale(.94);opacity:.85;}}
-#nsws-hol-song{position:fixed;right:16px;top:28%;z-index:9991;width:256px;background:#112052;box-shadow:0 2px 12px rgba(0,0,0,.6);}
-#nsws-hol-song>.grip{display:flex;align-items:center;justify-content:space-between;height:24px;padding:0 0 0 8px;font-size:14px;color:#fff;white-space:nowrap;overflow:hidden;}
-#nsws-hol-song>.grip>button{margin:0;padding:0 9px;height:24px;border:0;background:none;color:#fff;font:inherit;cursor:pointer;pointer-events:auto;}
-#nsws-hol-song>.view{height:200px;}
+#nsws-hol-song{position:fixed;left:0;top:0;z-index:9991;width:320px;height:180px;transform-origin:0 0;opacity:0;pointer-events:none;}
+#nsws-hol-playing{position:fixed;left:50%;bottom:calc(86px * max(.6,var(--ui-scale-factor,1)));z-index:9992;transform:translateX(-50%);max-width:min(560px,90vw);padding:6px 16px;font-size:20px;color:#fff;background:rgba(17,32,82,.9);border-bottom:3px solid #7272c2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;opacity:0;transition:opacity .3s ease;}
+#nsws-hol-playing.show{opacity:1;}
 #nsws-hol-song iframe{display:block;width:100%;height:100%;border:0;}
 #nsws-hol{position:fixed;inset:0;z-index:9998;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.6);}
 #nsws-hol *{box-sizing:border-box;}
@@ -354,9 +354,12 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
 
     // YouTube's player, started and then nudged until its own clock reads what ours says it should.
     const song = (() => {
-        let box = null, grip = null, player = null, ready = false, phase = "idle", level = 0, sentLevel = -1, lag = 0.12;
-        let seen = -1, errors = [], fixes = 0, fixedAt = 0, playAt = 0, on = false, why = null, reloads = 0, stuckAt = 0;
+        let box = null, note = null, said = null, player = null, ready = false, phase = "idle", level = 0, sentLevel = -1, lag = 0.12;
+        let seen = -1, errors = [], fixes = 0, fixedAt = 0, playAt = 0, on = false, why = null, reloads = 0, stuckAt = 0, aliveAt = 0;
+        // YouTube can load and then never play a note (a school's filter does that): then it doesn't hold the stage.
+        // Around midnight it is given less time, so the drop is never silent for long.
         const wanted = () => (now() - MIDNIGHT) / 1000 + SONG_MARK;
+        const alive = () => performance.now() - aliveAt < (Math.abs(wanted() - SONG_MARK) < 8 ? 1500 : 4000);
         const heard = () => navigator.userActivation?.hasBeenActive ?? true;
 
         function loadApi() {
@@ -378,25 +381,22 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
             phase = "loading";
             box = el("div");
             box.id = "nsws-hol-song";
-            grip = el("div", "grip");
-            const x = el("button", null, "✕");
-            x.title = "Close the song";
-            x.addEventListener("click", () => stop("closed"));
-            grip.append(el("span", null, SONG_NAME), x);
-            const frame = el("div", "view");
-            frame.appendChild(el("div"));
-            box.append(grip, frame);
-            document.body.appendChild(box);
+            box.inert = true;
+            box.appendChild(el("div"));
+            note = el("div");
+            note.id = "nsws-hol-playing";
+            note.setAttribute("role", "status");
+            document.body.append(box, note);
             // A click on the video moves the keyboard into YouTube's frame; the game needs it back to drive.
             addEventListener("blur", giveBack);
             loadApi().then(() => {
                 if (phase !== "loading") return;
-                player = new window.YT.Player(frame.firstChild, {
+                player = new window.YT.Player(box.firstChild, {
                     width: "100%",
                     height: "100%",
                     host: "https://www.youtube-nocookie.com",
                     videoId: SONG,
-                    playerVars: { playsinline: 1, rel: 0, origin: location.origin },
+                    playerVars: { playsinline: 1, controls: 0, rel: 0, origin: location.origin },
                     events: {
                         onReady() {
                             ready = true;
@@ -433,7 +433,52 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
                 player?.destroy();
             } catch (e) {}
             box?.remove();
-            box = player = null;
+            note?.remove();
+            box = note = player = null;
+        }
+
+        // The video is a small picture: in the menu's bottom bar, or in the bottom corner of the dark town. It hides in a
+        // race and under a panel.
+        let placedAt = 0;
+        function place() {
+            if (performance.now() - placedAt < 200) return;
+            placedAt = performance.now();
+            const town = document.getElementById("nsws-camp");
+            let x, y, h, under;
+            if (town) {
+                h = 54;
+                x = innerWidth - h * 16 / 9 - 16;
+                y = innerHeight - h - (town.querySelector(".drop") ? 14 : 112);
+                under = town.querySelector(".drop") || !town.querySelector(".side") && !town.classList.contains("quiet") ? town : null;
+            } else {
+                const more = document.querySelector(".button-bar .nsws-more-btn"), r = more?.getBoundingClientRect();
+                if (r?.width) {
+                    h = r.height;
+                    x = r.left - h * 16 / 9 - 8;
+                    y = r.top;
+                    under = more.closest(".button-bar");
+                    const left = Math.max(0, ...[...under.children].filter((b) => b !== more).map((b) => b.getBoundingClientRect().right));
+                    if (left > x - 4) {
+                        x = r.right - h * 16 / 9;
+                        y = under.getBoundingClientRect().top - h - 6;
+                    }
+                    const top = document.elementFromPoint(r.left + r.width / 2, r.top + h / 2);
+                    if (!top || !under.contains(top)) under = null;
+                }
+            }
+            box.style.opacity = under && level > 0 && seen >= 0 ? 1 : 0;
+            if (under) box.style.transform = `translate(${Math.round(x)}px,${Math.round(y)}px) scale(${h / 180})`;
+        }
+
+        // What plays is named for a moment, the way the music player does it.
+        function announce() {
+            const say = !on || !(level > 0) || seen < 0 ? said : heard() ? "name" : "click";
+            if (say === said) return;
+            said = say;
+            const mine = note;
+            mine.textContent = say === "name" ? "♪ Now playing: " + SONG_NAME : "Click anywhere for sound";
+            mine.classList.add("show");
+            if (say === "name") setTimeout(() => mine.classList.remove("show"), NAME_MS);
         }
 
         // Load the video again where the song should be by now.
@@ -461,6 +506,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
                 }
                 return;
             }
+            aliveAt = t;
             // The player's time arrives in steps; only a step that just came in is worth reading.
             if (at === seen) return;
             seen = at;
@@ -482,7 +528,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
             level(isOn, v) {
                 on = isOn;
                 level = v;
-                return phase === "playing" && on;
+                return phase === "playing" && on && alive();
             },
             tick() {
                 if (phase === "over") return;
@@ -494,19 +540,21 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
                 if (!state.song || !state.all) return stop("off");
                 if (phase === "ready" && t >= -lag) {
                     phase = "playing";
-                    playAt = performance.now();
+                    playAt = aliveAt = performance.now();
                     if (t > 1) player.seekTo(t + lag, true);
                     player.playVideo();
                 }
                 if (phase !== "playing" || !ready) return;
-                const n = heard() && on ? Math.round(100 * Math.min(1, level)) : 0;
+                const n = heard() && on && alive() ? Math.round(100 * Math.min(1, level)) : 0;
                 if (n !== sentLevel) {
                     sentLevel = n;
                     n ? (player.unMute(), player.setVolume(n)) : player.mute();
-                    setText(grip.firstChild, heard() ? SONG_NAME : "Click anywhere for sound");
                 }
                 follow();
+                if (note) announce();
+                if (box) place();
             },
+            silent: () => (phase === "playing" || phase === "loading") && wanted() > 4 && !alive(),
             state: () => ({ phase, why, reloads, on, at: player?.getCurrentTime?.(), wanted: wanted(), fixes, lag, level: sentLevel, player: player?.getPlayerState?.() }),
         };
     })();
@@ -750,10 +798,10 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         // The game's audio (context and volumes), for mod/nsws_wrapped.js.
         audio: () => heard,
         level: song.level,
-        // The player turned the New Year song off or closed it: nothing else plays in its place.
-        songRefused: () => !state.song || !state.all || song.state().why === "closed",
+        // The player turned the New Year song off: nothing else plays in its place.
+        songRefused: () => !state.song || !state.all,
         // It was wanted, but YouTube is out of reach.
-        songFailed: () => state.song && state.all && song.state().phase === "over" && song.state().why !== "closed",
+        songFailed: () => state.song && state.all && (song.silent() || song.state().phase === "over"),
         // Every frame of the game's music update, with whether the menu's theme would play. True: it stays quiet, and the
         // buttons play a carol instead (mod/nsws_holiday_music.js).
         bells(audio, menuOn, volume) {

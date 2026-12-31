@@ -60,6 +60,7 @@
         { id: "horseman", label: "HORSEMAN SLAYER", group: "halloween", need: "Beat the Headless Horseman's time on Haunted - Fall to Hell, Halloween 2026." },
         { id: "haunted", label: "HAUNTED", group: "halloween", haunted: true, need: "Get a bingo on the Halloween card, Halloween 2026." },
         { id: "pumpkin", label: "PUMPKIN", group: "halloween", pumpkin: true, need: "Refer a friend or join with a code during the Halloween event, 2026. Both of you get it once the new player uploads a run." },
+        { id: "frontrow", label: "FRONT ROW", group: "holiday", drop: true, need: "Be on the site at the moment the Holiday Campaign opens, New Year 2027." },
         { id: "jolly", label: "JOLLY", group: "holiday", need: "Finish all 4 Christmas tracks of the Holiday Campaign, January 2027." },
         { id: "midnight", label: "MIDNIGHT", group: "holiday", need: "Finish all 4 New Year tracks of the Holiday Campaign, January 2027." },
         { id: "lamplighter", label: "LAMPLIGHTER", group: "holiday", need: "Light at least one window in the Holiday Campaign's town, and have the players light all 2,027." },
@@ -118,6 +119,8 @@
 .nsws-tag.t-pumpkin{background:#e8700c;color:#2a1000;box-shadow:inset 0 -2px #4f8a25;}
 .nsws-tag.t-haunted{background:#2b1a4d;color:#b7ff7a;text-shadow:0 0 6px rgba(160,255,90,.7);}
 .nsws-tag.t-horseman{background:#0d0a12;color:#ff8a1e;box-shadow:inset 0 0 0 1px #ff8a1e;text-shadow:0 0 5px rgba(255,138,30,.8);}
+.nsws-tag.t-frontrow{background:#f3f6ff;color:#101a44;box-shadow:inset 0 -2px #d8303f;}
+.nsws-tag.t-frontrow::before{content:"";flex-shrink:0;width:.95em;height:.95em;background:#d8303f;clip-path:polygon(50% 0,56% 34%,79% 10%,68% 41%,100% 36%,72% 54%,95% 77%,63% 68%,66% 100%,50% 72%,34% 100%,37% 68%,5% 77%,28% 54%,0 36%,32% 41%,21% 10%,44% 34%);}
 .nsws-tag.t-jolly{background:#b3222e;box-shadow:inset 0 -2px #e9eefb;}
 .nsws-tag.t-midnight{background:#0b1430;box-shadow:inset 0 -2px #8fb4ff;}
 .nsws-tag.t-lamplighter{background:#22305f;color:#ffd98a;}
@@ -625,6 +628,7 @@
         if (tag.group === "fan") return "10+ votes";
         if (tag.group === "server") return state?.discord ? "Join the server" : "Connect Discord";
         if (tag.group === "halloween") return "Halloween 2026";
+        if (tag.drop) return "At the opening";
         if (tag.group === "holiday") return "January 2027";
         return "Use a code";
     }

@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.42",
+        "changes": [
+            "New limited role: FRONT ROW, for everyone who is on the site at the moment the Holiday Campaign opens. It comes by itself, and nobody can earn it later",
+            "The New Year song and the Holiday Campaign start together: the song drops as 2027 begins. If YouTube is blocked or stuck where you are, the campaign's own song plays instead",
+            "The New Year song's video is now a tiny picture in the bottom bar, with a Now playing note for a moment"
+        ]
+    },
+    {
         "version": "v15.41",
         "changes": [
             "Tracks with GPS triggers made in Better Editor now play their GPS when you race them",

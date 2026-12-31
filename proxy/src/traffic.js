@@ -4,6 +4,7 @@
 // and a one-way hash of the address (`ip`) so the owner can find an address to ban.
 
 import { DurableObject } from "cloudflare:workers";
+import { sawDrop } from "./campaign.js";
 
 // The Worker reads this list on every request, so it lives in KV: { <address hash>: until, or 0 for good }.
 // A ban with a message or names is [until, message, names, accounts] instead, accounts being
@@ -237,6 +238,8 @@ export class TrafficStats extends DurableObject {
             PRIMARY KEY (ann, voter)) WITHOUT ROWID`);
         this.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
         this.sql.exec("CREATE TABLE IF NOT EXISTS play_due (visitor TEXT PRIMARY KEY, seconds REAL NOT NULL) WITHOUT ROWID");
+        // Visitors who were here when the Holiday Campaign opened, until Accounts has them.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS drop_due (visitor TEXT PRIMARY KEY) WITHOUT ROWID");
         // Person-seconds online for the odometer. Buckets from before it existed stay NULL and count their runtime.
         if (!this.sql.exec("PRAGMA table_info(buckets)").toArray().some((c) => c.name === "online_s"))
             this.sql.exec("ALTER TABLE buckets ADD COLUMN online_s REAL");
@@ -379,6 +382,16 @@ export class TrafficStats extends DurableObject {
         this.playAlarm = false;
         if (!this.env.ACCOUNTS) return;
         const accounts = this.env.ACCOUNTS.get(this.env.ACCOUNTS.idFromName("global"));
+        try {
+            const here = this.sql.exec("SELECT visitor FROM drop_due").toArray().map((r) => r.visitor);
+            if (here.length) {
+                await accounts.sawDropVisitors(here);
+                for (const visitor of here) this.sql.exec("DELETE FROM drop_due WHERE visitor = ?", visitor);
+            }
+        } catch (err) {
+            console.error("drop role failed:", err && err.message);
+            this.armPlayAlarm();
+        }
         try {
             if (!this.sql.exec("SELECT 1 FROM meta WHERE k = 'play_restore'").toArray().length) {
                 // Once: time lost while owed time was only kept in memory is still in the sessions.
@@ -629,6 +642,10 @@ export class TrafficStats extends DurableObject {
         const focus = Math.min(b.ft, runtime);
         const driving = Math.min(b.dt, runtime);
         this.notePlay(b.v, focus);
+        if (sawDrop(s.start, now) && (opened || runtime > 0)) {
+            this.sql.exec("INSERT OR IGNORE INTO drop_due (visitor) VALUES (?)", b.v);
+            this.armPlayAlarm();
+        }
 
         s.last = now;
         s.ended = !!b.end;
