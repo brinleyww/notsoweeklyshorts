@@ -12,6 +12,13 @@ export interface Keys {
   rocket?: number;
 }
 
+interface Editor {
+  fxSave?(car: number): unknown;
+  fxLoad?(car: number, saved: unknown): void;
+  prepareCar?(...args: unknown[]): unknown;
+}
+export const editor = () => (globalThis as unknown as { TM?: Editor }).TM;
+
 export interface TrackObj {
   readonly environment: unknown;
   readonly sunDirection: unknown;
@@ -51,8 +58,15 @@ export class Sim {
   #slots: (Uint8Array | null)[] = [];
   #slotLen: number[] = [];
 
+  // Bytes of the heap in use before any car: the game's part meshes, nearly all of which no car changes.
+  readonly fixed: number;
+
   constructor(internals: SimInternals) {
     this.I = internals;
+    const h = new Int32Array(this.heap.buffer);
+    let n = h.length;
+    while (n > 0 && h[n - 1] === 0) n--;
+    this.fixed = n * 4;
   }
 
   get heap() {
@@ -83,11 +97,15 @@ export class Sim {
   newCar(t: TrackLoad, rocketVersion?: number): number {
     const id = nextCarId++;
     this.I.create(id, t.mountain, t.offset, t.track, t.start, rocketVersion);
+    this.#cars.add(id);
     return id;
   }
 
   deleteCar(id: number) {
+    this.#cars.delete(id);
     this.I.module.ccall('deleteCarModel', 'void', ['number'], [id]);
+    // Better Editor keeps a car's tables until its id is made again (up to 240 MB a car): with an empty track.
+    editor()?.prepareCar?.(id, new Float32Array(0), { x: 0, y: 0, z: 0 }, { forEachPart() {} }, () => ({ forEach() {} }));
   }
 
   // The worker's state buffer for this car after one 1 ms frame; valid until the next step.
@@ -122,12 +140,18 @@ export class Sim {
     for (let j = 0; j < 3; j++) vel[j] += v[j];
   }
 
+  // Cars, and what Better Editor keeps of each outside the heap, by slot.
+  #cars = new Set<number>();
+  #fx: [number, unknown][][] = [];
+
   save(slot: number) {
     const h = this.heap;
     let buf = this.#slots[slot];
     if (!buf || buf.length < h.length) buf = this.#slots[slot] = new Uint8Array(h.length);
     buf.set(h);
     this.#slotLen[slot] = h.length;
+    const TM = editor();
+    this.#fx[slot] = TM?.fxSave ? [...this.#cars].map((id) => [id, TM.fxSave!(id)]) : [];
   }
 
   restore(slot: number) {
@@ -138,6 +162,7 @@ export class Sim {
     h.set(n === buf.length ? buf : buf.subarray(0, n));
     // Memory that grew after the snapshot did not exist then.
     if (h.length > n) h.fill(0, n);
+    for (const [id, saved] of this.#fx[slot] ?? []) if (saved != null) editor()?.fxLoad?.(id, saved);
   }
 
   dropSlot(slot: number) {
@@ -147,6 +172,7 @@ export class Sim {
   freeSlots() {
     this.#slots = [];
     this.#slotLen = [];
+    this.#fx = [];
   }
 }
 

@@ -55,10 +55,13 @@ export interface Tip {
 
 export interface RefInput {
   id: string;
-  kind: 'wr' | 'board' | 'cup' | 'pb';
+  // scout: driven by this page's own scouts (worker/pioneer.ts) on a track nobody has a run on.
+  kind: 'wr' | 'board' | 'cup' | 'pb' | 'scout';
   rank?: number;
   recording: string;
   frames: number;
+  // A scouted run's keys (a recording otherwise), one byte a frame.
+  keys?: Uint8Array;
 }
 
 export interface Payload {
@@ -90,6 +93,10 @@ export type ToWorker =
   | { b: 'notes'; key: string; name: number; ref: string; v: Float32Array }
   // GO on the cup clock (null until set); cup clock = Date.now() + offset.
   | { b: 'clock'; startAt: number | null; offset: number }
+  // Only a scout gets this, right after init: find a way round the track and drive it. have: runs known already.
+  | { b: 'scout'; key: string; payload: Payload; seed: number; have: Uint8Array[] }
+  // Another scout's drive that got further, `reached` (0..1) of the way round.
+  | { b: 'lead'; keys: Uint8Array; reached: number }
   | { b: 'cancel'; id: string }
   | { b: 'drop'; key: string }
   // What other bots learned on the track (from any worker).
@@ -106,6 +113,9 @@ export type FromWorker =
   // frontier: committed bot frame; rate: bot frames planned per wall ms lately.
   | { b: 'progress'; id: string; frontier: number; rate: number }
   | { b: 'error'; id?: string; message: string }
+  // A scout is alive (sent at least every second or so while it works): a new best run if it has one, how far
+  // round it has got (0..1), its drive there if that is new, and whether it has nothing left to try.
+  | { b: 'scouted'; key: string; keys: Uint8Array | null; reached: number; lead: Uint8Array | null; over: boolean }
   // The learning worker found better weights for a task: cost (lower is better) now and before.
   | { b: 'learned'; key: string; task: string; w: Float32Array; cost: number; was: number }
   // An expert's notes on its hint run (ref) got better in practice: a run costs `cost` now, `was` before.

@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.35",
+        "changes": [
+            "Cuppa bots can race many more tracks nobody has set a time on, Better Editor tracks included",
+            "On those tracks the bots practice first, in the lobby and between rounds, and get faster the longer they practice",
+            "If the bots haven't found a way round a track yet, the round waits up to 30 seconds for them"
+        ]
+    },
+    {
         "version": "v15.34",
         "changes": [
             "Holiday Campaign: 8 Christmas and New Year tracks in a dark town, from January 1 to January 30 (UTC). It opens the moment 2027 starts",

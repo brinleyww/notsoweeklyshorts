@@ -6,6 +6,7 @@ import type { Msg } from '../protocol.ts';
 import { MAX_BOTS } from '../rules.ts';
 import type { TrackRef } from '../state.ts';
 import { toB64 } from './codec.ts';
+import { Scouts } from './scouts.ts';
 import { EXPERT_SKILL, WORKER_NAME, type BotPlan, type FromWorker, type Persona, type RefInput, type Tip, type ToWorker } from './wire.ts';
 import { BASE_BRAIN, brainFromB64, brainGroup, brainToB64, freshBrain } from './worker/brain.ts';
 import { FIELDS, notesFromB64, notesToB64 } from './worker/notes.ts';
@@ -43,6 +44,14 @@ const REFS_TTL = 24 * 3600_000;
 const REFS_EMPTY_TTL = 3600_000;
 const REFS_KEEP = 24;
 const REFS_WAIT_MS = 8000;
+// How long a round's bots wait for scouts to find a way round a track nobody has a run on.
+// Less what they had in the lobby or a break, but at least SCOUT_LEAST_MS.
+const SCOUT_WAIT_MS = 30_000;
+const SCOUT_LEAST_MS = 5000;
+// The first finish is a slow one: they go on improving it until this long after they set off.
+const SCOUT_MIN_MS = 14_000;
+// The longest GO waits for bots with a run to follow.
+export const GO_WAIT_MS = 15_000;
 const MSG_CHARS = 48_000;
 // What the bots have learned, per track: each skill group's best network weights (worker/learn.ts).
 const BRAIN_KEY = 'nsws-cuppa-brain:';
@@ -108,6 +117,8 @@ interface Plan {
   first: boolean;
   // Its bots' rounds on the track are counted (once, even if the round restarts).
   counted: boolean;
+  // Its track has no run to follow yet: scouts look for one first.
+  scouting?: boolean;
 }
 
 // Learning takes a core of its own, so only where there are cores to spare.
@@ -124,6 +135,13 @@ function poolSize() {
   const memory = (navigator as { deviceMemory?: number }).deviceMemory;
   if (cores <= 4 || (memory != null && memory < 8)) return 1;
   return cores >= 12 ? 3 : 2;
+}
+
+// Scouts while nothing else runs, and besides the planners once there is a run to plan on.
+function scoutCount(alone: boolean) {
+  const cores = navigator.hardwareConcurrency || 4;
+  const n = cores >= 12 ? 4 : cores >= 8 ? 3 : cores >= 6 ? 2 : 1;
+  return alone ? n : cores >= 12 ? 2 : cores >= 8 ? 1 : 0;
 }
 
 export class BotManager {
@@ -152,8 +170,11 @@ export class BotManager {
   // Rounds each bot (by name) has raced per track in this page's session: practice makes it better there.
   #raced = new Map<string, Map<number, number>>();
   #inputs = new Map<string, Uint16Array>();
+  #scouts: Scouts;
 
-  constructor(private host: BotHost) {}
+  constructor(private host: BotHost) {
+    this.#scouts = new Scouts(host.native);
+  }
 
   // Bots can't plan on this page (no workers, or a game without the bot hooks).
   get failed() {
@@ -168,6 +189,30 @@ export class BotManager {
   // Starts fetching a track's reference runs before it is needed.
   prefetch(trackId: string, _custom: boolean) {
     void this.#boardRefs(trackId);
+  }
+
+  // The plan waits for scouts to find a way round its track.
+  get scouting() {
+    return !!this.#plan?.scouting && !this.#plan.key;
+  }
+
+  // The longest a round's loading should wait for its bots.
+  get waitMs() {
+    return this.#plan?.scouting ? SCOUT_WAIT_MS + GO_WAIT_MS : GO_WAIT_MS;
+  }
+
+  // Scouts one of the tracks coming up that nobody has a run on, while there is time (the lobby, breaks). True if
+  // there is nothing more to do for this one.
+  async scoutAhead(trackId: string, load: () => Promise<TrackData | null>): Promise<boolean> {
+    await this.#scouts.read(trackId);
+    if (this.#failed || this.#scouts.gaveUp(trackId) || this.#scouts.runs(trackId).length) return true;
+    if (this.#scouts.on) return false;
+    if ((await this.#boardRefs(trackId)).length) return true;
+    const data = await load();
+    const payload = data && this.#start() && this.host.native.trackPayload?.(data);
+    if (!payload) return true;
+    if (!this.#scouts.on && !this.#plan?.scouting) this.#scouts.start(trackId, payload, scoutCount(!this.#plan) || 1);
+    return false;
   }
 
   // Plans round n. Called again for the same round and track it only starts jobs for bots added
@@ -199,7 +244,15 @@ export class BotManager {
     Promise.race([board, wait])
       .then((refs) => {
         if (this.#plan !== plan) return;
-        this.#loadTrack(plan, trackData, [...refs, ...cupRuns]);
+        if (refs.length) {
+          this.#scouts.stop();
+          return [...refs, ...cupRuns];
+        }
+        return this.#scout(plan, trackData, cupRuns);
+      })
+      .then((refs) => {
+        if (this.#plan !== plan || !refs) return;
+        this.#loadTrack(plan, trackData, refs);
         for (const b of plan.bots.values()) if (!b.slot && !b.over) this.#assign(plan, b);
         this.#learn(plan);
       })
@@ -209,10 +262,35 @@ export class BotManager {
       });
   }
 
+  // Nobody's run on the board: what the scouts have found, and more of it while the round isn't on yet.
+  async #scout(plan: Plan, trackData: TrackData, cupRuns: RefInput[]) {
+    const id = plan.trackId, found = () => [...cupRuns, ...this.#scouts.runs(id)];
+    const payload = this.host.native.trackPayload?.(trackData);
+    await this.#scouts.read(id);
+    if (this.#plan !== plan) return null;
+    if (!payload || this.#scouts.gaveUp(id)) return found();
+    const have = found().length > 0;
+    if (!have || scoutCount(false)) this.#scouts.start(id, payload, scoutCount(!have));
+    if (have) return found();
+    plan.scouting = true;
+    const spent = this.#scouts.spent(id);
+    const best = new Promise((resolve) => setTimeout(resolve, SCOUT_MIN_MS));
+    await this.#scouts.first(id, Math.max(SCOUT_LEAST_MS, SCOUT_WAIT_MS - spent));
+    if (found().length) await best;
+    // The planners need the cores now.
+    if (this.#plan === plan && this.#scouts.on === id && found().length) {
+      if (scoutCount(false)) this.#scouts.start(id, payload, scoutCount(false));
+      else this.#scouts.stop();
+    }
+    return found();
+  }
+
   // GO for round n (again, after a restart: the same plans replay).
   go(n: number, startAt: number, endFrame: number, ta: boolean) {
     const plan = this.#plan;
     if (!plan || plan.n !== n) return;
+    // The race gets the cores, unless its bots sit out until a way is found.
+    this.#scouts.keep(plan.bad ? scoutCount(false) : 0);
     plan.startAt = startAt;
     plan.endFrame = endFrame;
     plan.mode = ta ? 'ta' : 'run';
@@ -352,6 +430,7 @@ export class BotManager {
 
   // Forgets every plan (the cup ended or starts over). The workers stay for a while.
   drop() {
+    this.#scouts.stop();
     this.#close();
     this.#plan = null;
     if (this.#track) this.#post({ b: 'drop', key: this.#track.key });
@@ -461,7 +540,7 @@ export class BotManager {
 
   #loadTrack(plan: Plan, trackData: TrackData, refs: RefInput[]) {
     const seen = new Set<string>();
-    refs = refs.filter((r) => !seen.has(r.recording) && seen.add(r.recording));
+    refs = refs.filter((r) => !seen.has(r.recording || r.id) && seen.add(r.recording || r.id));
     const best = Math.min(...refs.map((r) => r.frames));
     const t = this.#track;
     // Same track: the workers keep it, unless the cup has since made a faster run to follow.
@@ -785,14 +864,17 @@ export class BotManager {
   #receive(slot: Slot, m: FromWorker) {
     if (!m || typeof m !== 'object') return;
     if (m.b === 'ready') return this.#init(slot);
+    if (m.b === 'scouted') return;
     if (m.b === 'learned') return this.#learned(m);
     if (m.b === 'notes') return this.#noted(m);
     if (m.b === 'plan') return this.#planned(m);
     if (m.b === 'tip') return this.#tipped(slot, m);
     if (m.b === 'track') {
+      const scouted = m.refs.filter((r) => r.id.startsWith('scout:'));
+      if (scouted.length && this.#track?.key === m.key && scouted.every((r) => !r.valid)) this.#scouts.forget(this.#track.trackId);
       if (m.ok) return;
       const why = !m.refs.length
-        ? "Bots have no run to follow on this track (nobody's time on its board, the organizer's or in this cup) and couldn't find a route on their own"
+        ? "Bots have no run to follow on this track (nobody's time on its board, the organizer's or in this cup) and haven't found a way round it on their own yet"
         : !m.refs.some((r) => r.valid)
           ? `None of the ${m.refs.length} run${m.refs.length > 1 ? 's' : ''} bots could follow replay to the finish on this track`
           : "Bots can't drive this track";
@@ -842,6 +924,7 @@ export class BotManager {
   #watchdog() {
     const now = Date.now();
     const orphan = now - this.#tickAt > ORPHAN_MS;
+    if (orphan) this.#scouts.stop();
     if (!orphan && (this.#plan || now - this.#usedAt < IDLE_MS)) return;
     if (orphan) {
       this.#close();

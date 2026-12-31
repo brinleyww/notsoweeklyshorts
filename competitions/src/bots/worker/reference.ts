@@ -1,7 +1,7 @@
 // A reference run (world record, board run, cup run) replayed once through the physics, kept frame by
 // frame: where it was, how fast, which way it pointed, what it pressed. Bots follow these.
 import { inGate, type Gate } from './gates.ts';
-import { axes, newRaw, readRaw, type Sim, type TrackLoad } from './sim.ts';
+import { axes, newRaw, readRaw, type Keys, type Sim, type TrackLoad } from './sim.ts';
 
 const CELL = 12;
 // Air time that makes a jump: the run-up has to be at the reference's speed to make it.
@@ -87,8 +87,29 @@ export class Reference {
     }
     if (!rec || !(frames > 0) || frames > 1_200_000) return null;
     const controls = new sim.I.Controls(rec);
+    try {
+      return Reference.#replay(sim, t, id, kind, rank, frames, (i) => controls.getControls(i), (rec as { rocketVersion?: number }).rocketVersion);
+    } finally {
+      (controls as { dispose?(): void }).dispose?.();
+    }
+  }
+
+  // A scouted run (scout.ts): its keys, one byte a frame.
+  static fromKeys(sim: Sim, t: TrackLoad, id: string, rank: number, keys: Uint8Array): Reference | null {
+    const k = { up: false, right: false, down: false, left: false, reset: false };
+    return Reference.#replay(sim, t, id, 'scout', rank, keys.length, (i) => {
+      const v = keys[i];
+      k.up = (v & 1) > 0;
+      k.right = (v & 2) > 0;
+      k.down = (v & 4) > 0;
+      k.left = (v & 8) > 0;
+      return k;
+    });
+  }
+
+  static #replay(sim: Sim, t: TrackLoad, id: string, kind: string, rank: number, frames: number, keyAt: (i: number) => Keys, version?: number): Reference | null {
     const ref = new Reference(id, kind, rank, frames);
-    const version = (ref.version = (rec as { rocketVersion?: number }).rocketVersion);
+    ref.version = version;
     const car = sim.newCar(t, version);
     const r = newRaw();
     const fw = new Float32Array(3), up = new Float32Array(3), vel = new Float32Array(3);
@@ -97,7 +118,7 @@ export class Reference {
     let lastCp = -1;
     try {
       for (let i = 0; i < frames; i++) {
-        const k = controls.getControls(i);
+        const k = keyAt(i);
         readRaw(sim.step(car, k), r);
         sim.velocity(car, vel);
         axes(r, fw, up);
@@ -136,7 +157,6 @@ export class Reference {
       }
     } finally {
       sim.deleteCar(car);
-      (controls as { dispose?(): void }).dispose?.();
     }
     if (finished !== frames) return null;
     (ref as { minY: number }).minY = minY;

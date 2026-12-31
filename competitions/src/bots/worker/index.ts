@@ -2,10 +2,11 @@
 // WORKER_NAME (see simulation_worker.bundle.js). Plans bot runs for the organizer's page and streams
 // them back as deflated keyframe chunks.
 import { deflate, KeyframeEncoder } from '../codec.ts';
-import type { FromWorker, RefInput, ToWorker } from '../wire.ts';
+import type { FromWorker, Payload, RefInput, ToWorker } from '../wire.ts';
 import { explore } from './explore.ts';
 import { gatesOf } from './gates.ts';
 import { Learner } from './learn.ts';
+import { Pioneer } from './pioneer.ts';
 import { Planner, routeTrack, type Job, type Out } from './planner.ts';
 import { PartMeshes, TrackRays, type PlacedPart } from './rays.ts';
 import { Reference } from './reference.ts';
@@ -154,6 +155,11 @@ function handle(m: ToWorker) {
       track?.planner?.cancel(m.id);
       return;
     }
+    case 'scout':
+      return scout(m.key, m.payload, m.seed, m.have);
+    case 'lead':
+      scouting?.follow(m.keys, m.reached);
+      return;
     case 'drop':
       if (track?.key === m.key) dropTrack();
       return;
@@ -230,7 +236,7 @@ function editorTriangles(s: Sim, load: TrackLoad): Float32Array | null {
   let all: Float32Array | null = null;
   TM.prepareCar = (...args) => {
     const r = prepareCar.apply(TM, args);
-    all = r.vertices;
+    all ??= r.vertices;
     return r;
   };
   try {
@@ -246,39 +252,21 @@ function editorTriangles(s: Sim, load: TrackLoad): Float32Array | null {
 const EDITOR_MESH = 255;
 
 // Rays for finding a route: the track's, with Better Editor's blocks as one more mesh.
-function exploreRays(s: Sim, load: TrackLoad, placed: PlacedPart[], offset: { x: number; y: number; z: number }): TrackRays | null {
-  const vertices = editorTriangles(s, load);
+function exploreRays(vertices: Float32Array | null, load: TrackLoad, placed: PlacedPart[], offset: { x: number; y: number; z: number }): TrackRays | null {
   if (!vertices || vertices.length > MAX_EXPLORE_TRIANGLES * 9) return null;
   const used = new Set(placed.map((p) => p.id));
   const world = new PartMeshes([...initParts.filter((p) => used.has(p.id)), { id: EDITOR_MESH, vertices }]);
   return new TrackRays(world, [...placed, { id: EDITOR_MESH, x: offset.x / 5, y: offset.y / 5, z: offset.z / 5, rot: 0, axis: 0 }], { vertices: load.mountain, offset });
 }
 
-function loadTrack(key: string, payload: { trackData: string; mountainVertices: Float32Array; mountainOffset: { x: number; y: number; z: number } }, inputs: RefInput[]) {
-  if (!sim) {
-    post({ b: 'track', key, ok: false, refs: [], parts: 0, ms: 0 });
-    return;
-  }
-  if (track?.key === key) return;
-  dropTrack();
-  const t0 = performance.now();
+// The track, its parts and rays over them.
+function readTrack(sim: Sim, payload: Payload) {
   const mv = payload.mountainVertices instanceof Float32Array ? payload.mountainVertices : new Float32Array(payload.mountainVertices as ArrayLike<number>);
   const load = sim.load(payload.trackData, mv, payload.mountainOffset);
-  if (!load) {
-    post({ b: 'track', key, ok: false, refs: [], parts: 0, ms: 0 });
-    return;
-  }
+  if (!load) return null;
   const placed: (PlacedPart & { cp: number | null })[] = [];
   load.track.forEachPart((x, y, z, id, rot, axis, _color, cp) => placed.push({ id, x, y, z, rot, axis, cp }));
-  const parts = placed.length;
   addGates(placed);
-  const refs: Reference[] = [];
-  const report: { id: string; valid: boolean; frames: number }[] = [];
-  for (const r of inputs) {
-    const ref = Reference.build(sim, load, r.id, r.kind, r.rank ?? 0, r.recording, r.frames);
-    report.push({ id: r.id, valid: !!ref, frames: r.frames });
-    if (ref) refs.push(ref);
-  }
   let rays: TrackRays | null = null;
   if (meshes)
     try {
@@ -286,11 +274,66 @@ function loadTrack(key: string, payload: { trackData: string; mountainVertices: 
     } catch (error) {
       post({ b: 'error', message: 'rays: ' + String(error) });
     }
+  return { load, placed, rays };
+}
+
+// A scout works until it is told to stop (its worker is ended) or has nothing left to try.
+const SCOUT_SLICE_MS = 250;
+let scouting: Pioneer | null = null;
+function scout(key: string, payload: Payload, seed: number, have: Uint8Array[]) {
+  const over = () => post({ b: 'scouted', key, keys: null, reached: 0, lead: null, over: true });
+  const t = sim && readTrack(sim, payload);
+  if (!sim || !t?.rays) return over();
+  const { groups, finish } = gatesOf(t.placed, detectors);
+  const more = editorTriangles(sim, t.load);
+  const rays = exploreRays(more, t.load, t.placed, payload.mountainOffset) ?? t.rays;
+  const pioneer = new Pioneer({ sim, load: t.load, rays, placed: t.placed, groups, finish, whole: !!more }, seed);
+  let best = Math.min(Infinity, ...have.map((k) => k.length));
+  for (const k of have) pioneer.follow(k, 1);
+  scouting = pioneer;
+  const turn = () => {
+    let more = false;
+    try {
+      more = pioneer.work(SCOUT_SLICE_MS);
+    } catch (error) {
+      post({ b: 'error', message: 'scout: ' + String((error as Error)?.message ?? error) });
+    }
+    const run = pioneer.runs[0];
+    const better = run && run.frames < best ? run.keys.slice(0, run.frames) : null;
+    if (better) best = better.length;
+    post({ b: 'scouted', key, keys: better, reached: better ? 1 : pioneer.reached, lead: better ? null : pioneer.lead(), over: !more });
+    if (more) setTimeout(turn, 0);
+  };
+  post({ b: 'scouted', key, keys: null, reached: 0, lead: null, over: false });
+  turn();
+}
+
+function loadTrack(key: string, payload: Payload, inputs: RefInput[]) {
+  if (!sim) {
+    post({ b: 'track', key, ok: false, refs: [], parts: 0, ms: 0 });
+    return;
+  }
+  if (track?.key === key) return;
+  dropTrack();
+  const t0 = performance.now();
+  const t = readTrack(sim, payload);
+  if (!t) {
+    post({ b: 'track', key, ok: false, refs: [], parts: 0, ms: 0 });
+    return;
+  }
+  const { load, placed, rays } = t, parts = placed.length;
+  const refs: Reference[] = [];
+  const report: { id: string; valid: boolean; frames: number }[] = [];
+  for (const r of inputs) {
+    const ref = r.keys ? Reference.fromKeys(sim, load, r.id, r.rank ?? 0, r.keys) : Reference.build(sim, load, r.id, r.kind, r.rank ?? 0, r.recording, r.frames);
+    report.push({ id: r.id, valid: !!ref, frames: r.frames });
+    if (ref) refs.push(ref);
+  }
   // Nobody's run to follow: find a route with rays.
   if (!refs.length && rays) {
     const { groups, finish } = gatesOf(placed, detectors);
     const start = load.start as { position: { x: number; y: number; z: number } };
-    const path = explore(exploreRays(sim, load, placed, payload.mountainOffset) ?? rays, placed, groups, finish, start.position);
+    const path = explore(exploreRays(editorTriangles(sim, load), load, placed, payload.mountainOffset) ?? rays, placed, groups, finish, start.position);
     const ref = path && Reference.fromPath('explore', path, [...groups, finish]);
     if (ref) refs.push(ref);
   }

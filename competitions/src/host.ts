@@ -2,7 +2,7 @@
 // the replay checks. Everyone else only sees the state it broadcasts.
 import type { App } from './app.ts';
 import { inputsText } from './bots/inputs.ts';
-import { BotManager } from './bots/manager.ts';
+import { BotManager, GO_WAIT_MS } from './bots/manager.ts';
 import { BOT_NAMES, botStyle, matchStep, mix, nameOrder, personas, seedOf, tierSkills } from './bots/roster.ts';
 import { EXPERT_SKILL, type RefInput } from './bots/wire.ts';
 import * as E from './engine.ts';
@@ -23,7 +23,8 @@ const STATUS_MS = 2_000;
 const OUTAGE_GRACE_MS = 10_000;
 const RECENT_TRACKS = 8;
 // GO waits at most this much longer for the bots' plans.
-const BOT_WAIT_MS = 15_000;
+// Tracks coming up are looked at for the bots' scouts this often.
+const SCOUT_EVERY_MS = 4000;
 // How far a bot's run is planned in a round without a time limit.
 const BOT_PLAN_MS = 600_000;
 // Once anyone is a finalist, after every round each other bot may secretly drive as an expert for the next
@@ -79,7 +80,7 @@ export class Organizer {
   #ready = new Map<number, number>();
   #recent: string[] = [];
   #queued: TrackRef | null = null;
-  #loading: { ref: TrackRef; at: number; from: number | undefined; track: LoadedTrack; sessionAt: number } | null = null;
+  #loading: { ref: TrackRef; at: number; from: number | undefined; track: LoadedTrack; sessionAt: number; told?: boolean } | null = null;
   // A track is being fetched; the round only changes once it arrives. The epoch drops a load
   // that finishes after the cup ended or restarted.
   #pending = false;
@@ -101,6 +102,9 @@ export class Organizer {
   #botTier = '';
   #planTrack: { ref: TrackRef; data: TrackData } | null = null;
   #cupRuns = new Map<string, RefInput[]>();
+  // Tracks that need no scouting (any more), and when the ones coming up were last looked at.
+  #scouted = new Set<string>();
+  #scoutAt = 0;
   // Bots secretly driving as experts, to the last round they do.
   #secret = new Map<number, number>();
   // The world record bot (Persona.wr): the site owner's alone, off at the start of every cup and switched on from
@@ -431,6 +435,21 @@ export class Organizer {
     if (mgr.failed && r && r.startAt == null) r.racers = r.racers.filter((u) => !isBot(player(s, u)));
   }
 
+  // While nothing is raced, the bots scout the tracks coming up that nobody has a run on.
+  #scoutAhead(now: number) {
+    const s = this.state;
+    if (now - this.#scoutAt < SCOUT_EVERY_MS || !['lobby', 'build', 'draft', 'results', 'vote'].includes(s.phase) || this.#pending || !this.#seatedBots().length) return;
+    this.#scoutAt = now;
+    const next = [this.#queued?.id, ...s.playlist.map((t) => t.id), ...(s.vote?.opts ?? []).map((t) => t.id), ...(s.custom ?? []).map((t) => t.id)];
+    const id = next.find((t) => t && !this.#scouted.has(t));
+    const entry = id && this.pool().find((t) => t.id === id);
+    if (!id) return;
+    if (!entry) return void this.#scouted.add(id);
+    this.#manager()
+      .scoutAhead(id, () => entry.load().then((t) => t?.trackData ?? null))
+      .then((over) => over && this.#scouted.add(id), () => this.#scouted.add(id));
+  }
+
   #nameIds(bots: Player[]) {
     return bots.map((p) => BOT_NAMES.indexOf(this.#realNames.get(p.u) ?? p.name));
   }
@@ -473,7 +492,7 @@ export class Organizer {
     this.#planBots(s.rounds + 1, this.#seatedBots());
   }
 
-  // GO waits a little for the bots' plans (at most BOT_WAIT_MS); bots that can't be planned at all
+  // GO waits a little for the bots' plans (at most GO_WAIT_MS); bots that can't be planned at all
   // stay out of the round.
   #botsGo(now: number) {
     const s = this.state,
@@ -487,7 +506,7 @@ export class Organizer {
       return;
     }
     const normal = r.startAt!;
-    const startAt = Math.min(normal + BOT_WAIT_MS, Math.max(normal, now + mgr.readyIn() + 600));
+    const startAt = Math.min(normal + GO_WAIT_MS, Math.max(normal, now + mgr.readyIn() + 600));
     r.startAt = startAt;
     if (r.endAt != null) r.endAt += startAt - normal;
     s.nextAt = startAt;
@@ -1159,6 +1178,7 @@ export class Organizer {
   tick(now: number) {
     const s = this.state;
     this.#syncLobby(now);
+    this.#scoutAhead(now);
     if (s.phase !== 'build') this.#clearSnaps();
     switch (s.phase) {
       case 'build':
@@ -1316,7 +1336,13 @@ export class Organizer {
     if (waiting.length && now - (l?.sessionAt ?? 0) < LOAD_WAIT_MS) return;
     // Until the bots' planners say how fast they go, GO can't be timed for them (a few seconds at most).
     const mgr = this.#bots;
-    if (mgr && !mgr.broken && this.#roundBots(true).length && mgr.readyIn() === Infinity && now - (l?.sessionAt ?? 0) < BOT_WAIT_MS) return;
+    if (mgr && !mgr.broken && this.#roundBots(true).length && mgr.readyIn() === Infinity && now - (l?.sessionAt ?? 0) < mgr.waitMs) {
+      if (mgr.scouting && l && !l.told && now - l.sessionAt > 1500) {
+        l.told = true;
+        this.notifyAll('Nobody has raced this track yet: the bots are scouting it first…', 'info');
+      }
+      return;
+    }
     this.#loading = null;
     const fresh = !this.#visited.has(r.track.id);
     this.#visited.add(r.track.id);

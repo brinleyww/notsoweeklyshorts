@@ -344,10 +344,20 @@ How a bot drives (all on the organizer's page, `src/bots/worker`, built to `mod/
   PB, and the cup's best runs on that track. Each is replayed once and kept frame by frame. On
   the week in progress the proxy hides other players' runs, so unless the owner organizes, bots there
   follow the organizer's PB and the cup's own runs (from the second round on the track).
-- With nothing to follow, `explore.ts` maps the drivable surfaces with rays, connects them (ramps,
-  ledges, short jumps), and runs A* through the checkpoints to the finish. That works on ordinary
-  roads; tracks built on walls, loops or long jumps it can't find a way through, and the bots then sit
-  the track out.
+- With nothing to follow, scouts drive the track first (`bots/scouts.ts` on the page: 1-4 more workers of the same
+  kind, by cores, which the page can end at any time). In each, `surface.ts` finds a way through the checkpoints over
+  the drivable surfaces (rays; walls, ceilings, jumps, drops), `line.ts` makes a racing line of it, and `scout.ts`
+  searches along it on the real physics, going on from exact snapshots (`snaps.ts`) of the cars that got furthest.
+  Where they can't get past a place, `pioneer.ts` looks for another way round it. Scouts pass each other their
+  furthest drive. A finished run is a reference like any other (`RefInput.kind` 'scout'), and the scouts go on
+  making it faster.
+  Snapshots hold only the memory pages a car changes, so `look` must find them all (full scans at first, then turns).
+  On Better Editor tracks scouts drive the whole track (`Course.whole`): its ground is made from the parts, and a run
+  found with parts left out doesn't replay.
+  They start in the lobby, breaks and votes for the tracks that may come next, so a round rarely waits; else its
+  loading waits up to 30 s for a first finish. Runs are kept in `nsws-cuppa-scout:<id>` (12 tracks, 3 runs each).
+  With no finish by then `explore.ts` tries its simpler route; when that fails too the bots sit the track out, and
+  the scouts keep looking during the round, for the next one.
   On tracks with Better Editor blocks its rays also get the triangles BE adds to the mountain (`editorTriangles`).
   Parts and gates turned 45 degrees are orientations 1, 3, 5... of `ORIENT`; such a gate keeps its own axes in `Gate.turn`.
 - Rocket League tracks (week 11): keys are 16 bits, the game's RL keys (jump, boost, rolls, nose) above the five

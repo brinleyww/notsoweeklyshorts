@@ -465,8 +465,9 @@ export class Job {
       const explore = b.skill >= EXPERT_SKILL && Planner.explore ? (b.wr ? WR_EXPLORE : 2) : 1;
       const notes = new Notes(this.ref, this.name, plan?.notes ?? spec.notes?.[key], lift, explore);
       if (plan && plan.notes.length === notes.v.length && plan.sin.length === notes.n) this.plan = plan;
-      // The record chaser starts as the record's own inputs and goes over them (Planner.#brute).
-      else if (b.wr && Planner.seedRecord) {
+      // The record chaser starts as the record's own inputs and goes over them (Planner.#brute); so does one expert
+      // for each scouted run, which is the bots' own.
+      else if ((b.wr && Planner.seedRecord) || (this.ref.kind === 'scout' && b.skill >= EXPERT_SKILL && (b.copy ?? 0) < sorted.length)) {
         const sin = new Int32Array(notes.n);
         for (let q = 0; q < notes.n; q++) sin[q] = Math.min(this.ref.n - 1, q * SECTION);
         this.plan = { ref: key, notes: notes.v.slice(), keys: this.ref.keys.slice(0, this.ref.n), n: this.ref.n, sin };
@@ -1017,7 +1018,7 @@ export class Planner {
   #think(job: Job, deadline: number) {
     // The record chaser mostly edits its inputs; now and then it goes over its run its own way, which finds more
     // where the record left time on the table (Anubis).
-    if (job.bot.wr && job.notes && job.plan?.ref === refKey(job.notes.ref) && job.thinkRand() >= Planner.ownShare) this.#brute(job, deadline);
+    if ((job.bot.wr || job.ref.kind === 'scout') && job.notes && job.plan?.ref === refKey(job.notes.ref) && job.thinkRand() >= Planner.ownShare) this.#brute(job, deadline);
     else this.#thinkOwn(job, deadline);
   }
 
