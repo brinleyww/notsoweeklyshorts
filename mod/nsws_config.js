@@ -8,6 +8,11 @@ window.__nswsShareBase = "https://notweeklyshorts.github.io/";
 // KLIPY app key for the chat's GIF search (partner.klipy.com). Empty = favourites only.
 window.__nswsKlipyKey = "ty7PlqUSMfD8nlV71Pni88V4Ij91GWamejhvQkwLRJtGxnfTpeqAL0vfAZhElZCd";
 
+// Phones and tablets. They close a page that uses too much memory: the browser reopens it, and after a second time shows
+// "Can't open this page" instead. So the files that check this load less there. An iPad calls itself a Mac.
+window.__nswsPhone = !!navigator.userAgentData?.mobile || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "") ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
 // Missing when the network blocks cdn.jsdelivr.net.
 window.DisableDevtool?.({
     ondevtoolopen: () => {

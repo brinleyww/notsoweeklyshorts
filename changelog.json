@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.36",
+        "changes": [
+            "Phones: the game uses much less memory, to stop the page refreshing by itself or showing \"Can't open this page\"",
+            "Phones no longer download the Better Editor blocks in the background, only when you open the editor",
+            "If the game still closes on a phone, it comes back on Low End Device graphics",
+            "Fixed Better Editor tracks sometimes loading every block instead of only their own, which was slow and used a lot of memory"
+        ]
+    },
+    {
         "version": "v15.35",
         "changes": [
             "Cuppa bots can race many more tracks nobody has set a time on, Better Editor tracks included",

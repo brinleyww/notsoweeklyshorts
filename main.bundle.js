@@ -6597,7 +6597,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     i.get(this, M, "f").updateProjectionMatrix())
                 }
                 // Render scale is a share of the window's real pixels, whatever the screen scaling or browser zoom.
-                e = window.devicePixelRatio || 1;
+                // Phones stop at 2x: at 3x the frame buffers alone took about 250 MB, and it looks nearly the same.
+                e = Math.min(window.devicePixelRatio || 1, window.__nswsPhone ? 2 : 1 / 0);
                 // Low performance mode draws at most one pixel per CSS pixel: a phone's 3x screen is 9x the GPU work.
                 const n = i.get(this, k, "f").getPixelRatio()
                   , a = Math.min(i.get(this, k, "f").capabilities.maxTextureSize / window.innerWidth, i.get(this, k, "f").capabilities.maxTextureSize / window.innerHeight, i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ? 1 : 1 / 0)
@@ -11087,6 +11088,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                             }
                             )).catch(t);
                             // The other bodies are 3 MB, so the menu doesn't wait for them; cars that need one show the default body until then.
+                            // Phones only load them once a car needs one (waitForBody).
+                            F.loadBodies = () => {
+                            F.loadBodies = null;
                             const bodiesDraco = new DRACOLoader
                               , bodiesLoader = new d.B;
                             bodiesDraco.setDecoderPath("lib/draco/"),
@@ -11115,6 +11119,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                                 console.error("Failed to load car bodies", e)
                             }
                             ))
+                            }
+                            ;
+                            window.__nswsPhone || F.loadBodies()
                         }
                         ), void 0, t)
                     }
@@ -11631,7 +11638,8 @@ window.__nswsAutoGhostNote = function(trackId) {
             VisualCar.pendingBodies = new Set,
             VisualCar.waitForBody = (e, t) => {
                 e.__bodyPending = !VisualCar.bodiesLoaded && !VisualCar.models.bodies.has(t),
-                e.__bodyPending && VisualCar.pendingBodies.add(new WeakRef(e))
+                e.__bodyPending && (VisualCar.pendingBodies.add(new WeakRef(e)),
+                VisualCar.loadBodies?.())
             };
             const ht = VisualCar
         }
@@ -43547,6 +43555,11 @@ window.__nswsAutoGhostNote = function(trackId) {
             if (t && C.get(this, A, "f").hasLoaded()) {
                 if (null == C.get(this, b, "f")) {
                     const e = this.getBuffer("music");
+                    if (null == e && null != this.musicOnDemand && "running" == this.context?.state && C.get(this, v, "f").getSettingFloat(R.A.MusicVolume) > 0 && C.get(this, v, "f").getSettingFloat(R.A.MasterVolume) > 0) {
+                        const files = this.musicOnDemand;
+                        this.musicOnDemand = null,
+                        this.loadLater("music", files)
+                    }
                     if (null != e && null != this.context && null != this.destinationMaster) {
                         const t = this.context.createBufferSource();
                         t.buffer = e,
@@ -55473,7 +55486,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const describe = () => {
                     const scale = parseFloat(pending.get(R.A.RenderScale) ?? settings.getSetting(R.A.RenderScale)) || 1
                       , lowPerformance = "true" == (pending.get(R.A.LowPerformanceMode) ?? settings.getSetting(R.A.LowPerformanceMode))
-                      , ratio = Math.min((window.devicePixelRatio || 1) * scale, lowPerformance ? 1 : 1 / 0);
+                      , ratio = Math.min(Math.min(window.devicePixelRatio || 1, window.__nswsPhone ? 2 : 1 / 0) * scale, lowPerformance ? 1 : 1 / 0);
                     null != label && (label.textContent = title + " (" + Math.round(window.innerWidth * ratio) + "x" + Math.round(window.innerHeight * ratio) + ")")
                 }
                 ;
@@ -56487,7 +56500,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         // lowers the graphics one step instead of leaving the game broken.
         const GFX_ALIVE_KEY = "_nswsGfxAlive";
         const GFX_RELOADS_KEY = "_nswsGfxReloads";
-        // A tab on Ultra rewrites its entry every 5 s while visible and holds a Web Lock for as long as it lives,
+        // A tab on Ultra (on phones, above Low End) rewrites its entry every 5 s while visible and holds a Web Lock for as long as it lives,
         // so an entry whose lock is gone belongs to a tab that died. Without Web Locks, only age can tell.
         const GFX_LOCK_PREFIX = "nsws-gfx-";
         const GFX_STALE_MS = 20000;
@@ -56595,6 +56608,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             };
             requestAnimationFrame(watchFrames);
             const tabId = Math.random().toString(36).slice(2);
+            // Phones also close a page on High End graphics, and reopen it on the same settings.
+            const guarded = () => graphicsLevel(settings) >= (window.__nswsPhone ? 1 : 2);
             (async () => {
                 let held = null;
                 try {
@@ -56613,9 +56628,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     valid && now - at < GFX_CRASH_WINDOW_MS && (crashed = !0);
                 }
                 writeGraphicsAlive(alive);
-                if (crashed && 2 == graphicsLevel(settings)) {
-                    const step = lowerGraphics(renderer, settings, meshes);
-                    step && (pendingGraphicsNote = "The game closed unexpectedly last time while using Ultra graphics, so they were lowered to " + step + ". You can change this at the top of Settings.");
+                if (crashed && guarded()) {
+                    const was = 2 == graphicsLevel(settings) ? "Ultra" : "High End"
+                      , step = lowerGraphics(renderer, settings, meshes);
+                    step && (pendingGraphicsNote = "The game closed unexpectedly last time while using " + was + " graphics, so they were lowered to " + step + ". You can change this at the top of Settings.");
                     graphicsNoteReady && flushGraphicsNote();
                 }
             }
@@ -56625,7 +56641,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             } catch (e) {}
             const beat = () => {
                 const map = readGraphicsAlive();
-                "visible" == document.visibilityState && 2 == graphicsLevel(settings) ? map[tabId] = Date.now() : delete map[tabId];
+                "visible" == document.visibilityState && guarded() ? map[tabId] = Date.now() : delete map[tabId];
                 writeGraphicsAlive(map);
             };
             setInterval(beat, 5000);
@@ -66050,7 +66066,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             const s = new bu
               , o = new kd(s)
               , l = new I(t,r);
-            t.addCompleteListener(( () => l.loadLater("music", ["audio/music.ogg", "audio/music.mp3"]))),
+            t.addCompleteListener(( () => {
+                const files = ["audio/music.ogg", "audio/music.mp3"];
+                // 51 MB once decoded, so phones wait until it is about to play.
+                window.__nswsPhone ? l.musicOnDemand = files : l.loadLater("music", files)
+            }
+            )),
             l.load("click", ["audio/click.ogg", "audio/click.mp3"]),
             l.load("engine", ["audio/engine.ogg", "audio/engine.mp3"]),
             l.load("suspension", ["audio/suspension.ogg", "audio/suspension.mp3"]),
@@ -66273,13 +66294,31 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 };
                 const RANGE_GAP = 32768
                   , RANGE_JOBS = 8;
+                // One failed request used to mean loading the whole file instead, which takes about 2 GB more memory, so each gets
+                // three tries. A server that ignores Range gets only one.
                 const rangeOf = async (url, a, e, onBytes) => {
+                    for (let tries = 1; ; tries++) {
+                        let got = 0;
+                        try {
+                            return await rangeOnce(url, a, e, (n => (got += n,
+                            onBytes(n))))
+                        } catch (err) {
+                            if (err.noRange || tries >= 3)
+                                throw err;
+                            onBytes(-got);
+                            await new Promise((r => setTimeout(r, 500 * tries)))
+                        }
+                    }
+                };
+                const rangeOnce = async (url, a, e, onBytes) => {
                     const ctrl = new AbortController;
                     let idle = setTimeout(( () => ctrl.abort()), STALL_MS);
                     try {
-                        const r = await fetch(url, { headers: { Range: "bytes=" + a + "-" + (e - 1) }, signal: ctrl.signal });
+                        // no-store: Chrome's cache can refuse requests for parts of one file that run at the same time
+                        // (ERR_CACHE_OPERATION_NOT_SUPPORTED). Cache Storage keeps the parts.
+                        const r = await fetch(url, { headers: { Range: "bytes=" + a + "-" + (e - 1) }, cache: "no-store", signal: ctrl.signal });
                         if (206 !== r.status || !r.body)
-                            throw ctrl.abort(), new Error("No Range support at " + url + " (" + r.status + ")");
+                            throw ctrl.abort(), Object.assign(new Error("No Range support at " + url + " (" + r.status + ")"), { noRange: r.status < 500 && 429 !== r.status });
                         const out = new Uint8Array(e - a)
                           , reader = r.body.getReader();
                         let o = 0;
@@ -66401,7 +66440,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         url: (self.TM_BASE || "") + "models/tm_blocks.bin",
                         store: "nsws-be-blocks",
                         keyOf: id => key + "/" + id,
-                        whole: key,
+                        // Reading it out of Cache Storage can take the whole ~100 MB in memory: phones fetch just the parts.
+                        whole: window.__nswsPhone ? null : key,
                         prune: pruned ? null : (pruned = !0,
                         k => k.startsWith(key)),
                         plan,

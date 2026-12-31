@@ -341,6 +341,9 @@
     let fails = 0;
     let nextTry = 0;
     async function tick() {
+        // Never ahead of time on phones: joining and checking the pieces takes the whole file in memory, which can close the
+        // page, and with the pieces stored it would try again after every reload. The editor still downloads it when opened.
+        if (window.__nswsPhone) return;
         if (!menuAt) {
             if (document.querySelector(".menu-ui:not(.loading-screen)")) menuAt = Date.now();
             return;
