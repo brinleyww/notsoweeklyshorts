@@ -11116,6 +11116,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                                 }
                             }
                             ), void 0, (e => {
+                                F.bodiesFailed = !0,
                                 console.error("Failed to load car bodies", e)
                             }
                             ))
@@ -45089,6 +45090,17 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 ? { position: new THREE.Vector3(0, 0, 1732.05).applyQuaternion(q).add(look), look, up: new THREE.Vector3(0, 1, 0).applyQuaternion(q), zoom }
                 : { position: new THREE.Vector3(1000.1, 1000.3, 1e3), look, zoom: .5 };
             return i(832).F(jt.A.deserializeSafe(style ?? ""), { addCancelCallback() {} }, view);
+        };
+        // True once this style's body is loaded; until then its car is drawn with the default one. Waits at most `wait` ms.
+        window.__nswsCarBodyReady = async (style, wait) => {
+            const VisualCar = i(4078).A, body = jt.A.deserializeSafe(style ?? "").body;
+            for (const end = performance.now() + wait; performance.now() < end; await new Promise(ok => setTimeout(ok, 40))) {
+                if (!VisualCar.models) continue;
+                if (VisualCar.bodiesFailed) return false;
+                if (VisualCar.bodiesLoaded || VisualCar.models.bodies.has(body)) return true;
+                VisualCar.loadBodies?.();
+            }
+            return false;
         };
         window.__nswsCountries = () => i(2970).O();
         !function(e) {

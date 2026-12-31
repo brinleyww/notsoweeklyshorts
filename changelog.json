@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.38",
+        "changes": [
+            "2026 Wrapped: fixed your own car not showing on phones and on screens with display scaling. It is now also the car on the steps, in the pile and in the parked rows",
+            "2026 Wrapped: lined up the signs, steps and posts, and fixed parts that flickered",
+            "Holiday Campaign town: lined up the loop and the bridge, moved a truck and a lamp off the road, and the frozen lake no longer ends in a straight edge on phones"
+        ]
+    },
+    {
         "version": "v15.37",
         "changes": [
             "2026 Wrapped: drive your own car through your year. Your hours, runs, most driven tracks, biggest PB, best places and your rival, then a card to copy or save. The button is on the main menu until January 31 (UTC)",

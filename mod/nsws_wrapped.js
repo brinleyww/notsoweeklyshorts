@@ -658,7 +658,7 @@ void main() {
     function pumpkin(s, r, lamp) {
         for (let i = 0; i < 7; i++) {
             const a = (i / 7) * 6.2832;
-            s.ball(Math.cos(a) * r * 0.42, r * 0.72, Math.sin(a) * r * 0.42, r * 0.66, i % 2 ? rgb(0xe8761c) : rgb(0xd9640f), 1.12, 5);
+            s.at(Math.cos(a) * r * 0.42, r * 0.72, Math.sin(a) * r * 0.42, a, () => s.ball(0, 0, 0, r * 0.66, i % 2 ? rgb(0xe8761c) : rgb(0xd9640f), 1.12, 5));
         }
         s.post(0, r * 1.35, 0, r * 0.16, r * 0.1, r * 0.4, 5, rgb(0x4b6b2a));
         const face = rgb(0xffd25a), z = r * 1.1;
@@ -679,7 +679,7 @@ void main() {
         const pts = [];
         for (let i = 0; i <= 8; i++) pts.push([0, (h * 0.72 * i) / 8, 0]);
         for (let i = 1; i <= 6; i++) pts.push([h * 0.17 * (1 - Math.cos((i / 6) * 3.3)), h * 0.72 + h * 0.19 * Math.sin((i / 6) * 3.3), 0]);
-        for (let i = 1; i < pts.length; i++) s.beam(pts[i - 1], pts[i], h * 0.085, i % 2 ? REDC : WHITE);
+        for (let i = 1; i < pts.length; i++) s.beam(pts[i - 1], pts[i], h * (i % 2 ? 0.085 : 0.075), i % 2 ? REDC : WHITE);
     }
     function snowman(s) {
         s.ball(0, 0.8, 0, 1, SNOW, 0.95, 8);
@@ -760,7 +760,7 @@ void main() {
 
     // stops: what plan() gave. tall: the screen is upright, so boards are narrower and higher. Everything the player reads is
     // made in the frame of its stop: x to the right, y up, z back towards the camera, the car at the origin.
-    function makeWorld(stops, tall, style) {
+    function makeWorld(stops, tall, car, other) {
         const road = makeRoad(Math.max(stops.length, 2)), group = new T.Group(), rnd = dice(20260621);
         const made = [], keep = (x) => (made.push(x), x);
         const lit = keep(new T.MeshLambertMaterial({ vertexColors: true }));
@@ -805,10 +805,24 @@ void main() {
             const hills = smooth(40, 150, a) * (8 + 34 * noise(px / 62 + 7, pz / 62) ** 1.6) + smooth(120, 230, a) * 26 * noise(px / 38, pz / 38 + 9);
             const lumps = smooth(13, 30, a) * (noise(px / 11, pz / 11) - 0.4) * 1.5;
             const lake = lakeAt(s, lat);
-            return { s, lat, y: mix(y + hills + lumps, level - 4.5, lake) - (a < 12 ? 0.5 : 0.12), lake };
+            return { s, lat, y: mix(y + hills + lumps, level - 4.5, lake) - (a < 12 ? 0.85 : 0.12), lake };
+        }
+        // The height of the ground as drawn, in flat pieces, with the road's own edge over it.
+        const drawn = [];
+        function landY(x, z) {
+            const j = clamp(Math.floor((z + 150) / 9), 0, drawn.length - 2), i0 = Math.floor((x + 270 - (j % 2) * 4.5) / 9), { s, lat } = road.near(x, z), edge = Math.abs(lat);
+            let y = -1e9;
+            for (let i = Math.max(0, i0 - 1); i <= Math.min(drawn[0].length - 2, i0 + 1); i++) {
+                const a = drawn[j][i], b = drawn[j][i + 1], c = drawn[j + 1][i], d = drawn[j + 1][i + 1];
+                for (const [p, q, r] of j % 2 ? [[a, d, b], [a, c, d]] : [[a, c, b], [b, c, d]]) {
+                    const k = (q[2] - r[2]) * (p[0] - r[0]) + (r[0] - q[0]) * (p[2] - r[2]), u = ((q[2] - r[2]) * (x - r[0]) + (r[0] - q[0]) * (z - r[2])) / k, v = ((r[2] - p[2]) * (x - r[0]) + (p[0] - r[0]) * (z - r[2])) / k;
+                    if (u > -1e-6 && v > -1e-6 && u + v < 1.000001) y = Math.max(y, u * p[1] + v * q[1] + (1 - u - v) * r[1]);
+                }
+            }
+            return edge < 14 ? Math.max(y, road.at(s).y + mix(0.1, -0.75, clamp((edge - HALF - 0.8) / (13.2 - HALF), 0, 1))) : y;
         }
         {
-            const C = 9, x0 = -270, zEnd = road.at(road.last).z + 340, nx = 62, nz = Math.ceil((zEnd + 150) / C), rows = [];
+            const C = 9, x0 = -270, zEnd = road.at(road.last).z + 340, nx = 62, nz = Math.ceil((zEnd + 150) / C), rows = drawn;
             for (let j = 0; j <= nz; j++) {
                 const row = [];
                 for (let i = 0; i <= nx; i++) {
@@ -877,10 +891,12 @@ void main() {
             for (let s = 0; s < road.end - STEP; s += STEP) {
                 const g = chunk(road.at(s).z), m = road.month(s), snow = snowy(m), i = Math.round(s / STEP), e = s + STEP;
                 const strip = (l, r, y, col, y2 = y) => g.quad(on(s, l, y), on(s, r, y2), on(e, r, y2), on(e, l, y), col);
-                strip(-HALF, HALF, 0, i % 2 ? TAR : TAR2);
-                strip(-HALF, -HALF + 0.32, 0.03, LINE);
-                strip(HALF - 0.32, HALF, 0.03, LINE);
-                if (i % 3 === 0) strip(-0.13, 0.13, 0.03, LINE);
+                // in halves: where the road bends and climbs at once, a whole piece would cut through the line on it
+                strip(-HALF, 0, 0, i % 2 ? TAR : TAR2);
+                strip(0, HALF, 0, i % 2 ? TAR : TAR2);
+                strip(-HALF, -HALF + 0.32, 0.04, LINE);
+                strip(HALF - 0.32, HALF, 0.04, LINE);
+                if (i % 3 === 0) strip(-0.13, 0, 0.04, LINE), strip(0, 0.13, 0.04, LINE);
                 // kerbs: red and white where the road bends
                 const bend = Math.abs(road.at(e + 6).turn - road.at(s - 6).turn), kerb = bend > 0.012 ? (i % 2 ? REDC : LINE) : blend(rgb(0xb9c0cc), SNOW, snow);
                 strip(-HALF - 0.8, -HALF, 0.12, kerb);
@@ -1125,17 +1141,31 @@ void main() {
                     group.add(m);
                     return m;
                 },
-                crowd(n) {
-                    const m = new T.InstancedMesh(little ??= keep(smallCar()), lit, n);
+                // n of one car. most: triangles for all the cars of this stop together, all: how many those are.
+                crowd(n, of, all = n) {
+                    const shape = of && oneShape(of, clamp((matchMedia("(pointer:coarse)").matches ? 90000 : 300000) / all, 700, 6000));
+                    const m = new T.InstancedMesh(shape?.geometry ?? (little ??= keep(smallCar())), shape?.materials ?? lit, n);
                     keep(m);
                     m.castShadow = m.receiveShadow = true;
                     m.frustumCulled = false;
                     m.applyMatrix4(frame);
                     group.add(m);
+                    it.crowds.push(m);
                     return m;
                 },
                 tick: (f) => ticks.push(f),
                 // corners of what has to be in the picture
+                land(x, z) {
+                    place.set(x, 0, z).applyMatrix4(frame);
+                    return landY(place.x, place.z) - p.y;
+                },
+                // a car standing on the ground there: its height, and q turned to lie on it
+                stand(x, z, turn, size, q) {
+                    const c = Math.cos(turn), d = Math.sin(turn), l = 1.25 * size, w = 0.8 * size, h = (a, b) => it.land(x + d * a + c * b, z + c * a - d * b);
+                    const [k, m, n, o] = [h(l, w), h(l, -w), h(-l, w), h(-l, -w)], front = new T.Vector3(d * 2 * l, (k + m - n - o) / 2, c * 2 * l).normalize(), side = new T.Vector3(c * 2 * w, (k + n - m - o) / 2, -d * 2 * w), up = front.clone().cross(side).normalize();
+                    q.setFromRotationMatrix(new T.Matrix4().makeBasis(up.clone().cross(front), up, front));
+                    return (k + m + n + o) / 4 + 0.02;
+                },
                 see(...pts) {
                     it.focus.push(...pts);
                 },
@@ -1147,7 +1177,7 @@ void main() {
                     for (const b of live) b.draw(k);
                     for (const f of ticks) f(t, dt, k);
                 },
-                group, keep, lit, shape, lamp: null, pool: null, tall, style, month: road.month(at),
+                group, keep, lit, shape, lamp: null, pool: null, tall, car: null, own: car, other, crowds: [], month: road.month(at),
             };
             shape.m = frame.clone();
             it.lamp = lampIn(shape);
@@ -1201,7 +1231,7 @@ void main() {
         };
     }
 
-    // A small car like the game's, for the pile, the crowd and players whose own car can't be shown.
+    // A small car like the game's, for when the player's own can't be shown.
     function smallCar(paint = [1, 1, 1]) {
         const s = new Shape(), dark = [0.07, 0.08, 0.1], grey = [0.42, 0.44, 0.5];
         const body = [[-0.5, 0.34, 1.75], [0.5, 0.34, 1.75], [0.62, 0.36, -1.7], [-0.62, 0.36, -1.7]], roof = [[-0.34, 0.62, 1.5], [0.34, 0.62, 1.5], [0.56, 0.92, -1.6], [-0.56, 0.92, -1.6]];
@@ -1245,7 +1275,7 @@ void main() {
         const n = 12, w = (HALF * 2) / n;
         for (let i = 0; i < n; i++) for (let j = 0; j < rows; j++) {
             const x = -HALF + i * w, a = z - j * w;
-            s.quad([x, 0.05, a], [x + w, 0.05, a], [x + w, 0.05, a - w], [x, 0.05, a - w], (i + j) % 2 ? WHITE : rgb(0x10131c));
+            s.quad([x, 0.08, a], [x + w, 0.08, a], [x + w, 0.08, a - w], [x, 0.08, a - w], (i + j) % 2 ? WHITE : rgb(0x10131c));
         }
     };
     function flag(s, x, z, h, col, w = 1.7) {
@@ -1292,16 +1322,18 @@ void main() {
                 checks(c, 0, 0, W, H * 0.1, 2);
                 if (tall) {
                     const parts = stop.name ? [stop.name, stop.phrase.replace(/ so far$/, ""), / so far$/.test(stop.phrase) ? "so far" : null].filter(Boolean) : [stop.phrase[0].toUpperCase() + stop.phrase.slice(1)];
-                    parts.forEach((t, i) => write(c, t, W / 2, H * (parts.length > 2 ? [0.42, 0.67, 0.88] : [0.5, 0.8])[i], H * (i ? 0.2 : 0.27), { max: W * 0.92, color: i ? "#fff" : GOLD }));
+                    parts.forEach((t, i) => write(c, t, W / 2, H * (stop.joined ? 0.88 : 1) * (parts.length > 2 ? [0.42, 0.67, 0.88] : [0.5, 0.8])[i], H * (i ? 0.2 : 0.27), { max: W * 0.92, color: i ? "#fff" : GOLD }));
+                    // no room for the green sign beside the road
+                    if (stop.joined) write(c, stop.joined, W / 2, H * 0.92, H * 0.1, { max: W * 0.92, color: "rgba(255,255,255,.8)" });
                 } else if (stop.name) {
                     write(c, stop.name, W / 2, H * 0.52, H * 0.38, { max: W * 0.92, color: GOLD });
                     write(c, stop.phrase, W / 2, H * 0.83, H * 0.24, { max: W * 0.92 });
                 } else write(c, stop.phrase[0].toUpperCase() + stop.phrase.slice(1), W / 2, H * 0.68, H * 0.34, { max: W * 0.92 });
             }, { live: false });
-            digits(s, "2026", 0, y + h + 0.3, z - 0.4, tall ? 4.7 : 4.6, GOLDC, rgb(0xa8741a), (x, a, b) => it.lamp(x, a, b, [1, 0.85, 0.5], 0.5, 0.4));
-            if (stop.joined) {
+            digits(s, "2026", 0, y + h + 0.3, z - 0.4, tall ? 4.15 : 4.6, GOLDC, rgb(0xa8741a), (x, a, b) => it.lamp(x, a, b, [1, 0.85, 0.5], 0.5, 0.4));
+            if (stop.joined && !tall) {
                 const [a, b] = [stop.joined.replace(/ since .*/, " since"), stop.joined.replace(/.* since /, "")];
-                it.sign(tall ? 5.4 : 6.4, 2.9, tall ? 8.8 : 11.2, tall ? -8 : -9, -0.3, (c, W, H) => {
+                it.sign(6.4, 2.9, 11.2, -9, -0.3, (c, W, H) => {
                     c.fillStyle = "#1f7a45";
                     c.fillRect(0, 0, W, H);
                     c.strokeStyle = "#fff";
@@ -1327,7 +1359,7 @@ void main() {
             for (const x of [-1, 1]) for (let i = 0; i < 5; i++) s.at(x * (HALF + 3.4 + (i % 2) * 0.4), -0.1, -4 - i * 2.6, 0, () => {
                 for (let j = 0; j < 3; j++) s.post(0, j * 0.42, 0, 0.72, 0.72, 0.4, 9, [REDC, WHITE, DARK][j]);
             });
-            it.see([-post - 0.6, 0, z], [post + 0.6, y + h + (tall ? 5.6 : 5.1), z], ...it.car);
+            it.see([-post - 0.6, 0, z], [post + 0.6, y + h + 5.1, z], ...it.car);
             it.pitch = 0.02;
             it.yaw = tall ? 0 : 0.06;
         },
@@ -1396,7 +1428,8 @@ void main() {
 
         runs(it, stop, s) {
             const { tall } = it, unit = perModel(stop.attempts, tall ? 80 : 170), n = Math.max(1, Math.round(stop.attempts / unit)), done = stop.finishes > 0 ? Math.max(1, Math.round(stop.finishes / unit)) : 0;
-            const X = tall ? 3.75 : 15, Z = tall ? 0 : -20, size = tall ? 1 : 1.15, up = tall ? 4.6 : 5.4, W0 = tall ? 7.1 : 18, H0 = tall ? 4.8 : 7.2, wide = tall ? 3.5 : 8.4;
+            const X = tall ? 3.75 : 15, Z = tall ? 0 : -20, size = tall ? 1 : 1.15, up = tall ? 4.6 : 5.4, W0 = tall ? 7.1 : 18, H0 = tall ? 4.8 : 7.2;
+            const [broad, height, long] = (it.own ? it.own.box.max.toArray().map((v, i) => v - (i === 1 ? 0 : it.own.box.min.getComponent(i))) : [2, 1, 4]).map((v) => v * size), wide = tall ? 3.5 - Math.max(0, long - 3.8) / 2 : 8.4;
             // On an upright screen both halves stand on one side of the road, turned to the camera together.
             const turn = tall ? 0.62 : 0, cx = tall ? -beside(14.8, turn, 2) : 0, cz = tall ? -15 : 0, cos = Math.cos(turn), sin = Math.sin(turn);
             const put = (a, b) => [cx + a * cos + b * sin, cz - a * sin + b * cos];
@@ -1414,24 +1447,25 @@ void main() {
                 }
                 floor.set(key(x, z), y + (tall ? 0.62 : 0.8));
                 const loose = y > 0 ? 0.5 : 0.06;
-                const [wx, wz] = put(x, z);
-                at.push({ x: wx, y, z: wz, q: new T.Quaternion().setFromEuler(new T.Euler((rnd() - 0.5) * loose, rnd() * 6.28, (rnd() - 0.5) * loose + (y > 0 && rnd() < 0.2 ? Math.PI : 0))), flip: 0, from: 10 + rnd() * 6, start: 0.01 + (i / n) * 0.72 });
+                const [wx, wz] = put(x, z), tip = [(rnd() - 0.5) * loose, rnd() * 6.28, (rnd() - 0.5) * loose], over = y > 0 && rnd() < 0.2;
+                at.push({ x: wx, y: y + it.land(wx, wz) + 0.02 + (over ? 0.95 * size : 0), z: wz, q: new T.Quaternion().setFromEuler(new T.Euler(tip[0], tip[1], tip[2] + (over ? Math.PI : 0))), flip: 0, from: 10 + rnd() * 6, start: 0.01 + (i / n) * 0.72 });
             }
-            const cars = it.crowd(n), park = done ? it.crowd(done) : null, m = new T.Matrix4(), v = new T.Vector3(), one = new T.Vector3(size, size, size), col = new T.Color();
-            const paint = it.style?.color ?? [0.95, 0.75, 0.2];
-            for (let i = 0; i < n; i++) cars.setColorAt(i, col.setRGB(...blend(paint, [0.45, 0.47, 0.52], 0.25 + 0.5 * rnd())));
+            const cars = it.crowd(n, it.own, n + done), park = done ? it.crowd(done, it.own, done * 3) : null, real = !!it.own?.shapes, m = new T.Matrix4(), v = new T.Vector3(), one = new T.Vector3(size, size, size), col = new T.Color();
+            const paint = it.own?.color ?? [0.95, 0.75, 0.2];
+            // the real car has its own paint: only a little darker here and there
+            for (let i = 0; i < n; i++) cars.setColorAt(i, real ? col.setScalar(0.72 + 0.28 * rnd()) : col.setRGB(...blend(paint, [0.45, 0.47, 0.52], 0.25 + 0.5 * rnd())));
             // Wide: a car park. Upright: a rack, tidy beside the heap.
-            const per = tall ? 3 : Math.max(4, Math.min(6, Math.ceil(Math.sqrt(done * 2)))), deep = Math.max(2, Math.ceil(done / 18)), floors = tall ? Math.ceil(done / (3 * deep)) : 1, storey = 1.5;
+            const per = tall ? 3 : Math.max(4, Math.min(6, Math.ceil(Math.sqrt(done * 2)))), deep = Math.max(2, Math.ceil(done / 18)), floors = tall ? Math.ceil(done / (3 * deep)) : 1, storey = Math.max(1.65, height + 0.4), lot = tall ? long + 0.25 : Math.max(4.6, long + 0.7);
             const q0 = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), turn - (tall ? 0.2 : 0.35));
             for (let i = 0; i < done; i++) {
-                park.setColorAt(i, col.setRGB(...paint));
-                const y = tall ? Math.floor(i / (3 * deep)) : 0, row = Math.floor(i / per) - y * deep, [px, pz] = put(X + ((i % per) - (per - 1) / 2) * (tall ? 2.25 : 2.7), Z + (tall ? 1.6 - row * 4 : 4 - row * 4.6));
-                m.compose(v.set(px, y * storey + (tall ? 0.3 : 0), pz), q0, one);
+                park.setColorAt(i, real ? col.setScalar(1) : col.setRGB(...paint));
+                const y = tall ? Math.floor(i / (3 * deep)) : 0, row = Math.floor(i / per) - y * deep, [px, pz] = put(X + ((i % per) - (per - 1) / 2) * (tall ? 2.3 : Math.max(2.7, broad + 0.5)), Z + (tall ? 1.6 - row * lot : 4 - row * lot));
+                m.compose(v.set(px, tall ? y * storey + 0.3 : it.stand(px, pz, turn - 0.35, size, q0), pz), q0, one);
                 park.setMatrixAt(i, m);
             }
-            if (tall && done) s.at(...((p) => [p[0], 0, p[1]])(put(X, Z + 1.6 - (deep - 1) * 2)), turn, () => {
-                for (let i = 0; i < floors; i++) s.box(0, i * storey + 0.12, 0, 7.2, 0.16, deep * 4 + 0.4, STEEL);
-                for (const e of [-1, 1]) for (const g of [-1, 1]) s.box(e * 3.6, -1, g * (deep * 2 + 0.1), 0.24, floors * storey + 1.5, 0.24, DARK);
+            if (tall && done) s.at(...((p) => [p[0], 0, p[1]])(put(X, Z + 1.6 - ((deep - 1) * lot) / 2)), turn, () => {
+                for (let i = 0; i < floors; i++) s.box(0, i * storey + 0.12, 0, 7.2, 0.16, deep * lot + 0.4, STEEL);
+                for (const e of [-1, 1]) for (const g of [-1, 1]) s.box(e * 3.74, -1, g * ((deep * lot) / 2 + 0.06), 0.24, floors * storey + 1.4, 0.24, DARK);
             });
             let settled = false;
             it.tick((t, dt, k) => {
@@ -1449,11 +1483,11 @@ void main() {
             const big = (c, W, H, n, what, small, color) => {
                 write(c, num(n), W / 2, H * (small ? 0.5 : 0.58), H * (tall ? 0.42 : 0.5), { max: W * 0.92, color });
                 write(c, what, W / 2, H * (small ? 0.73 : 0.85), H * 0.2, { max: W * 0.92 });
-                small && write(c, small, W / 2, H * 0.9, H * 0.12, { max: W * 0.92, color: "rgba(255,255,255,.8)" });
+                small && write(c, small, W / 2, H * 0.9, H * 0.12, { max: W * (tall ? 0.8 : 0.92), color: "rgba(255,255,255,.8)" });
             };
             const note = unit > 1 ? "one car = " + num(unit) + " runs" : null, few = n < 45, since = stop.since?.replace("Counted since", "since");
-            const high = Math.max(up, ...at.map((c) => c.y + 2));
-            const back = Math.max(0, Math.ceil(done / per) - 3) * 4, sign = (w, h, a, b, t, ...more) => it.sign(w, h, ...put(a, b), turn + t, ...more), rack = floors * storey + 0.9;
+            const high = Math.max(up, ...at.map((c) => c.y + 2)) + (height > 2 ? height - 1.1 : 0);
+            const back = Math.max(0, Math.ceil(done / per) - 3) * lot, sign = (w, h, a, b, t, ...more) => it.sign(w, h, ...put(a, b), turn + t, ...more), rack = floors * storey + 0.9;
             sign(W0, H0, -X, Z - (tall ? 3.6 : 7), tall ? 0 : 0.2, (c, W, H, k) => {
                 navyBoard(c, W, H, RED);
                 big(c, W, H, stop.attempts * out(k), "runs started" + (since && !done ? " " + since : ""), note, "#fff");
@@ -1463,7 +1497,7 @@ void main() {
                     navyBoard(c, W, H);
                     big(c, W, H, stop.finishes * out(clamp(k * 1.6 - 0.6, 0, 1)), "finished", stop.since, GOLD);
                 }, { legs: tall ? rack : 3.4 });
-                if (!tall) for (const e of [-1, 1]) flag(s, X + e * W0 * 0.45 + (e > 0 ? 1.6 : 0.6), Z - 5 - (e < 0 ? 4 : 0), e < 0 ? 14 : 12.4, e < 0 ? WHITE : GOLDC, 2);
+                if (!tall) for (const e of [-1, 1]) flag(s, X + e * W0 * 0.45 + (e > 0 ? 1.6 : 0.6), Z - 5 - (e < 0 ? 4 + back : 0), e < 0 ? 14 : 12.4, e < 0 ? WHITE : GOLDC, 2);
             }
             if (stop.resets > 0) sign(tall ? 6.6 : few ? 6.4 : 8.6, few || tall ? 2 : 2.7, tall ? -X : few ? -11.5 : -13.5, Z + (tall ? 4.6 : few ? 10.5 : 8), tall ? 0 : 0.24, (c, W, H) => {
                 c.fillStyle = "#e2a52a";
@@ -1486,9 +1520,10 @@ void main() {
             }, { live: false, legs: 0.7 });
             if (tall) {
                 it.seeBox(cx, cz, 15.2, Math.max(high, done ? rack : 0) + H0 + 0.6, turn);
+                if (stop.resets > 0) it.see(((p) => [p[0], 1, p[1]])(put(-X - 3.7, Z + 4.6)));
                 it.see(...it.car);
                 it.yaw = -0.66;
-            } else it.see([-X - W0 / 2, 0, Z - 6], [-X - W0 / 2, high + H0 + 0.4, Z - 6], [X + W0 * 0.42, 0, Z - 6], ...it.car);
+            } else it.see([-X - W0 / 2, 0, Z - 6], [-X - W0 / 2, high + H0 + 0.4, Z - 6], [X + W0 * 0.42, 0, Z - 6], ...(done ? [[X + (per / 2) * Math.max(2.7, broad + 0.5) + 0.4, 0, Z + 4]] : []), ...(stop.resets > 0 ? [[few ? -14.9 : -18, 0.5, Z + (few ? 10.5 : 8)]] : []), ...it.car);
             it.pitch = tall ? 0.07 : 0.09;
             it.seconds = 1.7;
         },
@@ -1631,45 +1666,58 @@ void main() {
         },
 
         climb(it, stop, s) {
-            const { tall } = it, n = clamp(stop.pbs || 2, 2, tall ? 7 : 9), turn = tall ? 0.62 : 0.28, z = tall ? -14 : -19, w = tall ? 13.6 : 21, x = -beside(w, turn, 1), hi = 7.6, lo = 2.3, sw = w / n;
+            const { tall, own } = it, n = clamp(stop.pbs || 2, 2, tall ? 7 : 9), turn = tall ? 0.62 : 0.28, z = tall ? -14 : -19, w = tall ? 13.6 : 21, x = -beside(w, turn, 1), hi = 6.4, lo = 2.3;
+            // The first and the last step are as wide as a car and carry the times. The ones between share the rest.
+            const end = Math.max(w / n, tall ? 4.9 : 5.2), mid = n > 2 ? (w - end * 2) / (n - 2) : 0;
+            const from = (i) => -w / 2 + (i ? end + (i - 1) * mid : 0), wide = (i) => (i && i < n - 1 ? mid : end), centre = (i) => from(i) + wide(i) / 2;
             lane(it, tall ? -1 : -2);
             const top = (i) => mix(hi, lo, out(i / (n - 1)) * 0.6 + (i / (n - 1)) * 0.4);
             s.at(x, 0, z, turn, () => {
-                for (let i = 0; i < n; i++) s.box(-w / 2 + (i + 0.5) * sw, -1, -1.8, sw - 0.12, top(i) + 1, 3.6, i === n - 1 ? GOLDC : i % 2 ? rgb(0x3f6fd8) : rgb(0x315bbb), i === n - 1 ? rgb(0xffd98a) : rgb(0x7ea2f0));
-                const bw = tall ? 13.6 : 15, bh = tall ? 5.4 : 5, bx = tall ? 0 : w / 2 - bw / 2, y = tall ? hi + 3.9 : 7.4;
-                for (const e of [-1, 1]) s.box(bx + e * bw * 0.4, -1, -4.4, 0.4, y + 1.4, 0.4, DARK);
+                for (let i = 0; i < n; i++) s.box(centre(i), -1, -1.8, wide(i) - 0.1, top(i) + 1, 3.6, i === n - 1 ? GOLDC : i % 2 ? rgb(0x3f6fd8) : rgb(0x315bbb), i === n - 1 ? rgb(0xffd98a) : rgb(0x7ea2f0));
+                const bw = tall ? 13.6 : 15, bh = tall ? 5.4 : 5, bx = tall ? 0 : w / 2 - bw / 2, y = tall ? hi + 3.6 : 7.8;
+                for (const e of [-1, 1]) s.box(bx + e * bw * 0.4, -1, -4.95, 0.4, y + 1.6, 0.4, DARK);
                 s.box(bx, y - 0.2, -4.4, bw + 0.5, bh + 0.4, 0.35, DARK);
-                it.board(bw, bh, bx, y, -4.2, 0, (c, W, H, p) => {
+                it.board(bw, bh, bx, y, -4.19, 0, (c, W, H, p) => {
                     navyBoard(c, W, H);
                     const d = (stop.first - stop.last) * out(p);
                     write(c, p < 1 ? faster(Math.round(d)) : faster(stop.first - stop.last), W / 2, H * 0.47, H * 0.38, { max: W * 0.92, color: GOLD });
                     write(c, "on " + plain(stop.name), W / 2, H * 0.7, H * 0.19, { max: W * 0.92 });
                     if (stop.pbs > 1) write(c, "in " + num(stop.pbs) + " PBs", W / 2, H * 0.9, H * 0.15, { max: W * 0.92, color: "rgba(255,255,255,.8)" });
                 });
-                const tag = (i, text, small, col, front) => {
-                    const tw = tall ? 4.9 : 5, cx = clamp(-w / 2 + (i + 0.5) * sw, -w / 2 + tw / 2, w / 2 - tw / 2);
-                    it.board(tw, 2.1, cx, front ? 0.1 + (i ? 0 : top(0) - 2.5) : 0, 0.05, 0, (c, W, H) => {
-                        c.fillStyle = col;
+                // the plates sit on their own step, the same gap all round
+                const plate = (i, text, small) => {
+                    const pw = Math.min(wide(i) - 0.1, 5.4) - 0.5, ph = 1.8;
+                    s.box(centre(i), top(i) - 0.25 - ph - 0.1, 0.02, pw + 0.2, ph + 0.2, 0.1, DARK);
+                    it.board(pw, ph, centre(i), top(i) - 0.25 - ph, 0.09, 0, (c, W, H) => {
+                        c.fillStyle = NAVY;
                         c.fillRect(0, 0, W, H);
-                        write(c, small, W / 2, H * 0.33, H * 0.26, { color: i ? ink : "#fff" });
-                        write(c, text, W / 2, H * 0.82, H * 0.5, { max: W * 0.92, color: i ? ink : "#fff" });
+                        write(c, small, W / 2, H * 0.33, H * 0.26, { color: "rgba(255,255,255,.8)" });
+                        write(c, text, W / 2, H * 0.84, H * 0.52, { max: W * 0.92, color: i ? GOLD : "#fff" });
                     }, { live: false });
                 };
-                tag(0, lap(stop.first), "First", "#253c86", true);
-                tag(n - 1, lap(stop.last), "Now", GOLD, true);
+                plate(0, lap(stop.first), "First");
+                plate(n - 1, lap(stop.last), "Now");
                 topLamps(s, it, bw, y + bh + 0.2, -4.2);
-                // a car hops down the steps
-                const car = it.mesh(smallCar(it.style?.color ?? [0.95, 0.75, 0.2])), base = s.m.clone(), m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler();
+                // The player's car jumps from the first time to the last.
+                const box = own?.box ?? new T.Box3(new T.Vector3(-1, 0, -1.9), new T.Vector3(1, 1, 1.9)), long = box.max.z - box.min.z, size = Math.min(1.15, (end - 0.5) / long, 3.3 / (box.max.x - box.min.x));
+                const car = own?.group ? twin(own) : null, body = car?.group ?? it.mesh(smallCar([0.95, 0.75, 0.2]));
+                if (car) it.group.add(body);
+                const base = s.m.clone(), m = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(), v = new T.Vector3(), k3 = new T.Vector3(size, size, size), off = ((box.max.z + box.min.z) / 2) * size;
+                const X = centre(n - 1) - centre(0), drop = top(n - 1) - top(0), up = tall ? 2.6 : 2.4, spin = new T.Quaternion(), roll = new T.Euler();
                 it.tick((t, dt, k) => {
-                    const f = clamp((k - 0.05) / 0.95, 0, 1) * (n - 1), i = Math.min(n - 2, Math.floor(f)), a = f - i, y0 = top(i), y1 = top(i + 1);
-                    const y = mix(y0, y1, a) + 4 * a * (1 - a) * 1.5;
-                    m.compose(new T.Vector3(-w / 2 + (i + 0.5 + a) * sw, y, -1.2), q.setFromEuler(e.set(0, Math.PI / 2, 0)), new T.Vector3(1.15, 1.15, 1.15)).premultiply(base);
-                    m.decompose(car.position, car.quaternion, car.scale);
+                    const u = clamp((k - 0.14) / 0.66, 0, 1), land = clamp((k - 0.8) / 0.2, 0, 1), back = clamp(k / 0.14, 0, 1);
+                    const y = top(0) + drop * u + 4 * up * u * (1 - u) + (land > 0 ? Math.abs(Math.sin(land * Math.PI * 2)) * 0.3 * (1 - land) : 0) + 0.02;
+                    const nose = Math.atan2(drop + 4 * up * (1 - 2 * u), X) * smooth(0, 0.16, u) * smooth(1, 0.8, u) - 0.05 * Math.sin(back * Math.PI);
+                    // turned about its middle, so its low end would go into the step
+                    const tip = (Math.abs(Math.sin(nose)) * long * size) / 2 * smooth(0.45, 0.15, u);
+                    m.compose(v.set(centre(0) + X * u - off * Math.cos(nose), y + tip - off * Math.sin(nose), -1.8), q.setFromEuler(e.set(-nose, Math.PI / 2, 0, "YXZ")), k3).premultiply(base);
+                    m.decompose(body.position, body.quaternion, body.scale);
+                    car?.wheels.forEach((o) => o.mesh.quaternion.copy(spin.setFromEuler(roll.set(((X * u) / (0.33 * size)) % 6.2832, 0, 0))).multiply(o.q));
                 });
                 it.see(...[[-w / 2, 0], [w / 2, 0], [-w / 2, tall ? y + bh + 1 : hi + 2], [w / 2, y + bh + 1]].map(([a, b]) => [x + a * Math.cos(turn), b, z - a * Math.sin(turn)]), ...it.car);
             });
             it.yaw = tall ? -0.66 : -0.18;
-            it.seconds = 1.6;
+            it.seconds = 1.7;
         },
 
         places(it, stop, s) {
@@ -1729,7 +1777,7 @@ void main() {
                 }, { live: false });
                 for (const [side, n, name, a, b, css] of [[-1, stop.won, stop.you, rgb(0xf0b232), rgb(0xd3941c), GOLD], [1, stop.lost, stop.rival, rgb(0xd8323c), rgb(0xb3242e), RED]]) {
                     const h = Math.max(0.25, n * unit), tower = new Shape(), cx = (side * gap) / 2;
-                    for (let i = 0; i < Math.max(1, n); i++) tower.box(0, i * unit, 0, tw - (i % 2) * 0.16, Math.max(0.06, unit - Math.min(0.1, unit * 0.22)), 3.2 - (i % 2) * 0.16, n ? (i % 2 ? b : a) : STEEL);
+                    for (let i = 0; i < Math.max(1, n); i++) tower.box(0, i * unit, 0, tw, Math.max(0.06, unit < 0.4 ? unit : unit - 0.1), 3.2, n ? (i % 2 ? b : a) : STEEL);
                     const mesh = it.mesh(tower.geometry());
                     s.m.clone().multiply(new T.Matrix4().makeTranslation(cx, base, -1.2)).decompose(mesh.position, mesh.quaternion, mesh.scale);
                     const board = it.board(bw, bh, cx, base + h + 0.35, 0.3, 0, (c, W, H, p) => {
@@ -1829,20 +1877,21 @@ void main() {
                     });
                 }, { glow: 0.97 });
             });
-            const rnd = dice(41), n = tall ? 34 : 54, cars = it.crowd(n), m = new T.Matrix4(), col = new T.Color(), q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI + turn), v = new T.Vector3(), one = new T.Vector3(1.1, 1.1, 1.1), per = tall ? 6 : 10;
+            const rnd = dice(41), n = tall ? 34 : 54, cars = it.crowd(n, it.other), m = new T.Matrix4(), col = new T.Color(), q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 1, 0), Math.PI + turn), v = new T.Vector3(), one = new T.Vector3(1.1, 1.1, 1.1), per = tall ? 6 : 10;
             const colors = [[0.9, 0.24, 0.26], [0.95, 0.76, 0.22], [0.28, 0.5, 0.95], [0.25, 0.72, 0.4], [0.94, 0.95, 0.98], [0.62, 0.36, 0.86], [0.95, 0.5, 0.18]], c = Math.cos(turn), d = Math.sin(turn);
             for (let i = 0; i < n; i++) {
-                const a = ((i % per) - (per - 1) / 2) * 2.9 + (Math.floor(i / per) % 2) * 1.1, b = 5 + Math.floor(i / per) * 4.3, px = x + a * c + b * d, pz = z - a * d + b * c;
+                const a = ((i % per) - (per - 1) / 2) * 2.9 + (Math.floor(i / per) % 2) * 1.1, b = 5 + Math.floor(i / per) * 4.6, px = x + a * c + b * d, pz = z - a * d + b * c;
                 if (px > -HALF - 2.4) {
                     m.makeScale(0, 0, 0);
                     cars.setMatrixAt(i, m);
                     cars.setColorAt(i, col.setRGB(1, 1, 1));
                     continue;
                 }
-                m.compose(v.set(px, 0, pz), q, one);
+                m.compose(v.set(px, it.stand(px, pz, Math.PI + turn, 1.1, q), pz), q, one);
                 cars.setMatrixAt(i, m);
                 cars.setColorAt(i, col.setRGB(...colors[Math.floor(rnd() * 7)]));
-                for (const e of [-0.45, 0.45]) it.lamp(px + e * c + 1.9 * d, 0.9, pz - e * d + 1.9 * c, [1, 0.12, 0.08], 0.75, 0);
+                const t = it.other?.tail;
+                for (const e of [-1, 1]) it.lamp(...v.set(e * (t?.x ?? 0.45), t?.y ?? 0.8, (t?.z ?? -1.7) - 0.06).applyMatrix4(m).toArray(), [1, 0.12, 0.08], t ? 0.55 : 0.75, 0);
             }
             it.pool(x + 6 * d, 0.14, z + 6 * c, w * 0.75, [0.34, 0.36, 0.42]);
             it.seeBox(x, z, w + 1, legs + h + 0.8, turn);
@@ -1867,7 +1916,7 @@ void main() {
             }, { live: false });
             digits(s, "2027", 0, y + 2.9, z - 0.4, tall ? 5.5 : 7.4, rgb(0xff9a3c, 1.9), rgb(0xa8501c), (x, a, b) => it.lamp(x, a, b, [1, 0.86, 0.5], 2, 0.35, 1));
             checkLine(s, -3, 4);
-            for (const e of [-1, 1]) for (let i = 0; i < 3; i++) s.at(e * (HALF + 3 + i * 1.6), 0, -9 - i * 1.4, i, () => i < 2 ? present(s, 1.9 - i * 0.3, [REDC, rgb(0x3f6fd8)][i], GOLDC) : cane(s, 4.6));
+            for (const e of [-1, 1]) for (let i = 0; i < 3; i++) s.at(e * (HALF + 3 + i * 1.9), 0, -9 - i * 2, i, () => i < 2 ? present(s, 1.9 - i * 0.3, [REDC, rgb(0x3f6fd8)][i], GOLDC) : cane(s, 4.6));
             it.pool(0, 0.1, z + 5, 15, [0.5, 0.38, 0.18]);
             it.see([-post - 0.4, 0, z], [post + 0.4, y + (tall ? 8.8 : 10.8), z], ...it.car);
             it.pitch = -0.02;
@@ -1877,16 +1926,20 @@ void main() {
     // ---------- the player's own car ----------
 
     let Renderer = null;
+    const WHITE_CAR = "AAAAAP_______xMTE2ZmZg"; // the default car with white paint, for everybody else's
     // The game draws every car for its lists in a small scene of its own. Asked for one, it lets us look at that scene through
     // the snow's hook, and the car in it is copied: shape, paint and all. Nothing of the game's is changed.
     async function borrowCar(style) {
-        const snow = window.NswsSnow, was = snow?.frame;
+        const snow = window.NswsSnow;
+        // Until its body is loaded the game draws a car with the default one.
+        await window.__nswsCarBodyReady?.(style, 15000);
+        const was = snow?.frame;
         if (!was) return null;
         let found = null, image = "";
         const look = function (m, renderer, scene) {
             T ??= window.__nswsTHREE ?? null;
             Renderer ??= renderer?.constructor ?? null;
-            if (renderer?.domElement?.width === 200) found = scene;
+            if (renderer?.domElement && !renderer.domElement.isConnected) found = scene; // the picture's canvas is never in the page, the game's is
             return was.apply(this, arguments);
         };
         snow.frame = look;
@@ -1924,6 +1977,7 @@ void main() {
         function material(m) {
             const c = m.clone();
             made.push(c);
+            c.name = m.name;
             for (const k of ["map", "alphaMap", "emissiveMap"]) if (c[k]) c[k] = copyTexture(c[k]);
             if (Object.prototype.hasOwnProperty.call(m, "onBeforeCompile")) {
                 // The paint sits in uniforms the next car drawn there will change: this car keeps the values of now.
@@ -1936,6 +1990,12 @@ void main() {
                 };
                 c.customProgramCacheKey = () => "wrapped " + m.name + m.customProgramCacheKey();
                 if (kept.carColorSecondary && !car.userData.color) car.userData.color = [m.color, kept.carColorSecondary.value].map((v) => [v.r, v.g, v.b]).sort((a, b) => Math.max(...b) - Math.max(...a))[0];
+            } else {
+                // Many of one car in different paints: only the paint takes the colour, not the tyres.
+                c.onBeforeCompile = (shader) => {
+                    shader.fragmentShader = shader.fragmentShader.replace("#include <color_fragment>", "");
+                };
+                c.customProgramCacheKey = () => "wrapped plain";
             }
             if (m.name === "BrakeLight") brakes.push(c);
             return c;
@@ -1971,15 +2031,156 @@ void main() {
             return w.mesh.position.y - Math.max(b.max.y, b.max.z);
         }), 1e9);
         for (const o of car.children) o.position.y -= low < 5 ? low : 0;
+        const box = new T.Box3().setFromObject(car), tail = { x: 0, y: 0, z: 0 }, v = [new T.Vector3(), new T.Vector3(), new T.Vector3()], n = new T.Vector3();
+        let area = 0;
+        // where its brake lights are, for the glow: the middle of what faces back
+        car.traverse((o) => {
+            const g = o.geometry, all = [].concat(o.material ?? []);
+            for (const q of g?.groups ?? []) if (all[q.materialIndex]?.name === "BrakeLight") for (let i = q.start; i + 2 < q.start + q.count; i += 3) {
+                v.forEach((p, k) => p.fromBufferAttribute(g.attributes.position, g.index ? g.index.getX(i + k) : i + k).applyMatrix4(o.matrixWorld));
+                const [a, b, c] = v, x = (Math.abs(a.x) + Math.abs(b.x) + Math.abs(c.x)) / 3, y = (a.y + b.y + c.y) / 3, z = Math.min(a.z, b.z, c.z);
+                const k = z < 0 ? Math.max(0, -n.copy(b).sub(a).cross(c.clone().sub(a)).z) : 0;
+                area += k;
+                tail.x += x * k;
+                tail.y += y * k;
+                if (k) tail.z = Math.min(tail.z, z);
+            }
+        });
         const c = car.userData.color ?? [0.7, 0.7, 0.7], top = Math.max(...c, 0.05);
-        return { group: car, wheels, brakes, image, color: c.map((v) => clamp((v / top) ** 0.7 * 0.92, 0.08, 0.95)), dispose: () => made.forEach((x) => x.dispose()) };
+        return { group: car, wheels, brakes, image, box, tail: area ? { x: Math.max(0.2, tail.x / area), y: tail.y / area, z: tail.z } : null, made, shapes: new Map(), color: c.map((v) => clamp((v / top) ** 0.7 * 0.92, 0.08, 0.95)), dispose: () => made.forEach((x) => x.dispose()) };
+    }
+    // Another of the same car, sharing its shape and paint.
+    function twin(car) {
+        const group = car.group.clone();
+        return { group, wheels: car.wheels.map((w) => ({ ...w, mesh: group.children[car.group.children.indexOf(w.mesh)], turn: null, e: null })) };
+    }
+    // The car as one shape with a list of materials, to draw a lot of it. Some bodies have 200,000 triangles: above `most`,
+    // near points are joined until it fits, and the wheels become ten-sided.
+    function oneShape(car, most) {
+        if (!car.shapes) return null;
+        most = Math.round(most);
+        if (car.shapes.has(most)) return car.shapes.get(most);
+        const parts = new Map(), v = new T.Vector3(), n = new T.Vector3(), nm = new T.Matrix3();
+        const into = (m) => {
+            const key = m.name + (m.color?.getHex() ?? "");
+            if (!parts.has(key)) parts.set(key, { m, p: [], n: [], u: [] });
+            return parts.get(key);
+        };
+        const count = (g) => (g.index ?? g.attributes.position).count / 3;
+        const wheels = new Map(car.wheels.map((w) => [w.mesh, w])), rolling = car.wheels.reduce((a, w) => a + count(w.mesh.geometry), 0);
+        const low = rolling > most * 0.3, SIDES = 10;
+        let body = 0;
+        car.group.traverse((o) => (body += o.isMesh && !wheels.has(o) ? count(o.geometry) : 0));
+        const room = Math.max(300, most - (low ? car.wheels.length * SIDES * 12 : rolling));
+        const tris = body > room ? [] : null;
+        function wheel(o, at, mats) {
+            const g = o.geometry;
+            g.boundingBox ?? g.computeBoundingBox();
+            const b = g.boundingBox, R = Math.max(b.max.y - b.min.y, b.max.z - b.min.z) / 2, cy = (b.max.y + b.min.y) / 2, cz = (b.max.z + b.min.z) / 2;
+            const ring = (r, x) => Array.from({ length: SIDES }, (_, i) => [x, cy + r * R * Math.cos((i / SIDES) * 6.2832), cz + r * R * Math.sin((i / SIDES) * 6.2832)]);
+            const mat = (re) => mats.find((m) => re.test(m.name)) ?? mats[0], tri = (m, ...p) => {
+                if (at.determinant() > 0) p.reverse();
+                const q = into(m), [a, b2, c] = p.map((k) => new T.Vector3(...k).applyMatrix4(at));
+                n.copy(b2).sub(a).cross(v.copy(c).sub(a)).normalize();
+                for (const k of [a, b2, c]) q.p.push(k.x, k.y, k.z), q.n.push(n.x, n.y, n.z), q.u.push(0, 0);
+            };
+            const quad = (m, a, b2, c, d) => (tri(m, a, b2, c), tri(m, a, c, d)), tyre = mat(/tire/i), rim = mat(/rim/i), hub = mat(/metal/i);
+            const [L, R1, l, r1, hl, hr] = [ring(1, b.min.x), ring(1, b.max.x), ring(0.64, mix(b.min.x, b.max.x, 0.05)), ring(0.64, mix(b.min.x, b.max.x, 0.95)), ring(0.18, mix(b.min.x, b.max.x, 0.02)), ring(0.18, mix(b.min.x, b.max.x, 0.98))];
+            for (let i = 0; i < SIDES; i++) {
+                const j = (i + 1) % SIDES;
+                quad(tyre, L[i], R1[i], R1[j], L[j]);
+                quad(tyre, R1[i], r1[i], r1[j], R1[j]);
+                quad(tyre, L[j], l[j], l[i], L[i]);
+                quad(rim, r1[i], hr[i], hr[j], r1[j]);
+                quad(rim, l[j], hl[j], hl[i], l[i]);
+                tri(hub, hr[i], [b.max.x, cy, cz], hr[j]);
+                tri(hub, hl[j], [b.min.x, cy, cz], hl[i]);
+            }
+        }
+        (function each(o, up) {
+            o.updateMatrix();
+            const at = up.clone().multiply(o === car.group ? new T.Matrix4() : o.matrix);
+            if (o.isMesh) {
+                const g = o.geometry, mats = [].concat(o.material), { position, normal, uv } = g.attributes, all = count(g) * 3;
+                if (low && wheels.has(o)) wheel(o, at, mats);
+                else {
+                    nm.getNormalMatrix(at);
+                    for (const q of g.groups.length ? g.groups : [{ start: 0, count: all, materialIndex: 0 }]) {
+                        const to = into(mats[q.materialIndex] ?? mats[0]);
+                        const few = tris && !wheels.has(o), p = few ? [] : to.p, u = few ? [] : to.u;
+                        for (let i = q.start; i < Math.min(all, q.start + q.count); i++) {
+                            const k = g.index ? g.index.getX(i) : i;
+                            v.fromBufferAttribute(position, k).applyMatrix4(at);
+                            p.push(v.x, v.y, v.z);
+                            uv ? u.push(uv.getX(k), uv.getY(k)) : u.push(0, 0);
+                            if (few) continue;
+                            normal ? n.fromBufferAttribute(normal, k).applyMatrix3(nm).normalize() : n.set(0, 1, 0);
+                            to.n.push(n.x, n.y, n.z);
+                        }
+                        few && tris.push({ to, p, u });
+                    }
+                }
+            }
+            for (const c of o.children) each(c, at);
+        })(car.group, new T.Matrix4());
+        const no = new Map();
+        for (const { to } of tris ?? []) no.has(to) || no.set(to, no.size * 2 ** 31); // each material's points by themselves, or paint and trim tear each other
+        if (tris) next: for (let cell = Math.max(0.05, 0.012 * Math.sqrt(body / room)); ; cell *= 1.3) {
+            const spots = new Map(), id = (p, i) => (Math.round(p[i] / cell) + 512) * 1048576 + (Math.round(p[i + 1] / cell) + 512) * 1024 + Math.round(p[i + 2] / cell) + 512;
+            for (const { to, p } of tris) for (let i = 0; i < p.length; i += 3) {
+                const k = id(p, i) + no.get(to), s = spots.get(k);
+                s ? (s[0] += p[i], s[1] += p[i + 1], s[2] += p[i + 2], s[3]++) : spots.set(k, [p[i], p[i + 1], p[i + 2], 1, spots.size]);
+            }
+            const seen = new Set(), left = [];
+            for (const { to, p, u } of tris) for (let i = 0; i < p.length; i += 9) {
+                const k = [0, 3, 6].map((j) => spots.get(id(p, i + j) + no.get(to)));
+                if (k[0] === k[1] || k[1] === k[2] || k[0] === k[2]) continue;
+                const [a, b, c] = k.map((s) => s[4]).sort((a, b) => a - b), same = (a * spots.size + b) * spots.size + c;
+                if (seen.has(same)) continue;
+                seen.add(same);
+                left.push([to, k, u, (i / 3) * 2]);
+                if (left.length > room && cell < 0.5) continue next;
+            }
+            const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3();
+            for (const [to, k, u, i] of left) {
+                [a, b, c].forEach((q, j) => {
+                    const s = k[j];
+                    q.set(s[0] / s[3], s[1] / s[3], s[2] / s[3]);
+                });
+                n.copy(b).sub(a).cross(v.copy(c).sub(a)).normalize();
+                for (const q of [a, b, c]) to.p.push(q.x, q.y, q.z), to.n.push(n.x, n.y, n.z);
+                for (let j = 0; j < 6; j++) to.u.push(u[i + j]);
+            }
+            break;
+        }
+        const geometry = new T.BufferGeometry(), used = [...parts.values()].filter((q) => q.p.length), join = (k) => {
+            const out = new Float32Array(used.reduce((a, q) => a + q[k].length, 0));
+            let at = 0;
+            for (const q of used) out.set(q[k], at), (at += q[k].length);
+            return out;
+        };
+        let start = 0;
+        used.forEach((q, i) => (geometry.addGroup(start, q.p.length / 3, i), (start += q.p.length / 3)));
+        geometry.setAttribute("position", new T.BufferAttribute(join("p"), 3));
+        geometry.setAttribute("normal", new T.BufferAttribute(join("n"), 3));
+        geometry.setAttribute("uv", new T.BufferAttribute(join("u"), 2));
+        // Their own materials: one shared with the single car would be set up again every time the two take turns.
+        const materials = used.map(({ m }) => {
+            const c = m.clone();
+            c.onBeforeCompile = m.onBeforeCompile;
+            c.customProgramCacheKey = m.customProgramCacheKey;
+            return c;
+        }), shape = { geometry, materials, tris: start / 3 };
+        car.made.push(geometry, ...materials);
+        car.shapes.set(most, shape);
+        return shape;
     }
     function plainCar(color) {
         const group = new T.Group(), g = smallCar(color), m = new T.MeshLambertMaterial({ vertexColors: true }), mesh = new T.Mesh(g, m);
         mesh.castShadow = true;
         mesh.scale.setScalar(1.05);
         group.add(mesh);
-        return { group, wheels: [], brakes: [], image: "", color, dispose: () => (g.dispose(), m.dispose()) };
+        return { group, wheels: [], brakes: [], image: "", box: new T.Box3().setFromObject(group), tail: null, color, dispose: () => (g.dispose(), m.dispose()) };
     }
 
     // ---------- the drive ----------
@@ -2071,7 +2272,9 @@ void main() {
         seat.add(lean);
         scene.add(seat);
         // the car's own lamps, and their light on the road
-        const carLampU = { uTime: { value: 0 }, uScale: { value: 700 }, uNight: { value: 0 } }, spots = [[-0.45, 0.62, -2, [1, 0.1, 0.06], 1], [0.45, 0.62, -2, [1, 0.1, 0.06], 1], [-0.42, 0.5, 2, [1, 0.94, 0.8], 1.5], [0.42, 0.5, 2, [1, 0.94, 0.8], 1.5]];
+        const carLampU = { uTime: { value: 0 }, uScale: { value: 700 }, uNight: { value: 0 } }, rear = car.tail, wide = rear?.x ?? 0.45, back = [rear?.y ?? 0.62, rear ? rear.z - 0.06 : -2], nose = Math.min(2.4, car.box.max.z + 0.04);
+        const open = car.box.max.z > 2.25 && car.box.max.y < 1.1; // only a low wing there, nothing to hold a lamp
+        const spots = [[-wide, ...back, [1, 0.1, 0.06], 1], [wide, ...back, [1, 0.1, 0.06], 1], [-0.34, 0.42, nose, [1, 0.94, 0.8], 1.5], [0.34, 0.42, nose, [1, 0.94, 0.8], 1.5]];
         const carLamps = points(4, [["position", 3, (i) => spots[i].slice(0, 3)], ["tint", 3, (i) => spots[i][3]], ["kind", 3, (i) => [spots[i][4], 0, i < 2 ? 0 : 1]]], POINT_VERT, POINT_FRAG, carLampU, { blending: T.AdditiveBlending });
         seat.add(carLamps);
         const beamGeo = keep(new T.BufferGeometry());
@@ -2083,7 +2286,16 @@ void main() {
         seat.add(beam);
         const rivalSeat = new T.Group();
         rivalSeat.visible = false;
-        rival && rivalSeat.add(rival.group);
+        // A car in red, as on the other player's side of the sign.
+        const red = rival && oneShape(rival, 6000), shown = red && new T.InstancedMesh(red.geometry, red.materials, 1);
+        if (shown) {
+            own.push(shown);
+            shown.setMatrixAt(0, new T.Matrix4());
+            shown.setColorAt(0, new T.Color(0.86, 0.13, 0.16));
+            shown.castShadow = true;
+            shown.frustumCulled = false;
+            rivalSeat.add(shown);
+        }
         scene.add(rivalSeat);
 
         // ---- state ----
@@ -2202,7 +2414,10 @@ void main() {
             const braking = !drive || a < -8 && v > 0;
             for (const m of car.brakes) m.emissive?.setRGB(braking ? 0.9 : 0.12, 0, 0);
             const kind = carLamps.geometry.attributes.kind;
-            for (const i of [0, 1]) kind.setX(i, braking ? 1.3 : 0.55);
+            for (const i of [0, 1]) {
+                kind.setX(i, braking ? 1.3 : 0.55);
+                kind.setX(i + 2, open ? 0 : 1.5 * smooth(0.25, 0.7, lv[16] ?? 0));
+            }
             kind.needsUpdate = true;
             // dust behind the wheels
             const fast = Math.abs(v), m = world.road.month(s);
@@ -2247,6 +2462,7 @@ void main() {
                 world.places[j].reset = true;
             }
             near.reset = false;
+            for (const p of world.places) for (const m of p.crowds) m.visible = Math.abs(p.at - s) < world.road.GAP * 1.6;
             const r = world.places.find((x) => x.rivalAt);
             rivalSeat.visible = !!(rival && r);
             if (rivalSeat.visible) {
@@ -2734,11 +2950,12 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         const style = profile()?.carStyle?.serialize?.() ?? "";
         const car = await borrowCar(style);
         if (view !== v) return void car?.dispose?.();
-        const rival = car && (await borrowCar(""));
+        const rival = car && (await borrowCar(WHITE_CAR));
         if (view !== v) return void [car, rival].forEach((c) => c?.dispose?.());
         await document.fonts?.load?.("italic 20px ForcedSquare").catch(() => {});
         if (view !== v) return void [car, rival].forEach((c) => c?.dispose?.());
         v.car = car;
+        v.other = rival;
         try {
             v.scene = makeScene(canvas, car, rival, {
                 arrive: () => {
@@ -2791,7 +3008,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         if (!v?.scene) return;
         v.tall = v.scene.tall();
         try {
-            v.scene.show(makeWorld(v.stops.length > 1 ? v.stops : [v.stops[0], { kind: "finish", title: "", lines: [], facts: [], final: false }], v.tall, v.car), v.at);
+            v.scene.show(makeWorld(v.stops.length > 1 ? v.stops : [v.stops[0], { kind: "finish", title: "", lines: [], facts: [], final: false }], v.tall, v.car, v.other), v.at);
         } catch (e) {
             // The game shows its error screen for anything thrown. Slides say the same.
             console.warn("[Wrapped] world:", e);
@@ -2956,7 +3173,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         const again = button("Watch again", () => {
             endPanel(false);
             v.at = 0;
-            v.scene?.show(makeWorld(v.stops, v.tall, v.car), 0);
+            v.scene?.show(makeWorld(v.stops, v.tall, v.car, v.other), 0);
             v.scene?.intro();
             paint();
             v.next.focus({ preventScroll: true });

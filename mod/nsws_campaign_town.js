@@ -215,6 +215,7 @@
                 const a = (i + (o.turn || 0) + (o.twist || 0) * k) / seg * TAU, j = o.rough ? 1 + (R() - 0.5) * o.rough : 1;
                 return [x + Math.cos(a) * r * j, y + h * (o.rough ? 1 + (R() - 0.5) * o.rough * 0.5 : 1), z + Math.sin(a) * r * j];
             }));
+            prof.forEach(([r], k) => r < 0.01 && ring[k].fill(ring[k][0])); // one tip, not one a side
             for (let k = 0; k + 1 < prof.length; k++) for (let i = 0; i < seg; i++) {
                 const j = (i + 1) % seg, a = ring[k][i], b = ring[k][j], c = ring[k + 1][j], d = ring[k + 1][i];
                 let q = Array.isArray(col) ? col[k % col.length] : col;
@@ -277,9 +278,15 @@
                         tri(t[0], t[1], t[2], steep < 0.72 ? 0x707c96 : [0xe4ecff, 0xdde7fb, 0xe9f0ff][hash(i, j) * 3 | 0]); // no R() here: low must give the same town
                     }
                 }
+                // the front edge slopes into the lake, which goes on under the camera
+                for (let i = 0, j = zs.length - 1; i + 1 < xs.length; i++) {
+                    const a = at2(i, j), b = at2(i + 1, j), c = [b[0], ICE - 0.6, 105 + 9 * noise(b[0] * 0.07, 3)], d = [a[0], ICE - 0.6, 105 + 9 * noise(a[0] * 0.07, 3)];
+                    if (Math.max(a[1], b[1]) > ICE - 0.1) quad(a, d, c, b, 0xdde7fb);
+                }
                 into = ice;
-                for (let x = -60; x < 68; x += 8) for (let z = -138; z < 106; z += 8) {
-                    if (Math.min(river(x, z), river(x + 8, z), river(x, z + 8), river(x + 8, z + 8), river(x + 4, z + 4)) > 3) continue;
+                for (let x = -204; x < 204; x += 8) for (let z = -138; z < 230; z += 8) {
+                    if (z < 94 && (x < -60 || x > 67)) continue;
+                    if (z < 94 && Math.min(river(x, z), river(x + 8, z), river(x, z + 8), river(x + 8, z + 8), river(x + 4, z + 4)) > 3) continue;
                     quad([x, ICE, z], [x, ICE, z + 8], [x + 8, ICE, z + 8], [x + 8, ICE, z], 0xffffff);
                 }
                 into = far;
@@ -315,30 +322,33 @@
             }
             const N = line.length;
             for (let r = 0; r < 10; r++) { const y = line.map((p, i) => (line[(i + N - 1) % N][1] + p[1] * 2 + line[(i + 1) % N][1]) / 4); line.forEach((p, i) => { p[1] = Math.max(y[i], ground(p[0], p[2]) + 0.3); }); }
-            let loop = -1;
+            let loop = -1, out = null; // out: how far to the side the loop comes down
             for (let i = 0; i < N; i++) {
-                const p = line[i], t = norm(sub(line[(i + 1) % N], line[(i + N - 1) % N])), s = norm(cross(t, [0, 1, 0])), u = cross(s, t);
-                const t2 = norm(sub(line[(i + 5) % N], p)), t1 = norm(sub(p, line[(i + N - 5) % N]));
+                const back = (k) => { const q = line[(i + N - k) % N]; return out && i - k <= loop ? mad(q, out, 1) : q; };
+                const p = line[i], t = norm(sub(line[(i + 1) % N], back(1))), s = norm(cross(t, [0, 1, 0])), u = cross(s, t);
+                const t2 = norm(sub(line[(i + 5) % N], p)), t1 = norm(sub(p, back(5)));
                 road.push({ p, t, s, u, bend: Math.abs(t1[0] * t2[2] - t1[2] * t2[0]) });
                 if (loop < 0 && p[2] > 14 && p[0] > -23) {
                     loop = i;
-                    const r = 6.2, n = 26, side = 7.4;
+                    const r = 6.2, n = 26, side = 8.2;
                     for (let k = 1; k <= n; k++) {
-                        const a = k / n * TAU, w = side * smooth(0, 1, k / n);
+                        const a = k / n * TAU, w = side * smooth(0.14, 0.86, k / n);
                         const c = mad(mad(mad(p, t, Math.sin(a) * r), [0, 1, 0], (1 - Math.cos(a)) * r), s, w);
                         const tt = mad([t[0] * Math.cos(a), Math.sin(a), t[2] * Math.cos(a)], [0, 0, 0], 0);
                         road.push({ p: c, t: tt, s, u: cross(s, tt), bend: 1, loop: true });
                     }
                     // The rest of the lap eases back from the sideways step the loop makes.
+                    out = mad([0, 0, 0], s, side);
                     for (let k = 1; k < 26; k++) { const q = line[(i + k) % N], f = side * (1 - smooth(0, 1, k / 25)); q[0] += s[0] * f; q[2] += s[2] * f; }
                 }
             }
             const L = road.length, H = 3.1, DECK = 0x4c5c84;
+            const bends = (k) => road.slice(Math.max(0, k - 4), k + 5).some((q) => q.bend > 0.16);
             let run = 0;
             for (let i = 0; i < L; i++) {
                 const a = road[i], b = road[(i + 1) % L], c = (f, s, u) => mad(mad(f.p, f.s, s), f.u, u);
                 a.d = run; run += Math.hypot(...sub(b.p, a.p));
-                const kerb = a.bend > 0.16 ? (i >> 1 & 1 ? 0xe5484d : 0xf4f6ff) : 0xd7e0f5;
+                const kerb = bends(i) ? (i >> 1 & 1 ? 0xe5484d : 0xf4f6ff) : 0xd7e0f5;
                 const across = (s0, s1, u, col, e) => quad(c(a, s0, u), c(a, s1, u), c(b, s1, u), c(b, s0, u), col, e);
                 const start = i > 20 && i < 25;
                 if (start) for (let k = 0; k < 8; k++) across(mix(-H, H, k / 8), mix(-H, H, (k + 1) / 8), 0, (k + i) & 1 ? 0xf4f6ff : 0x1a2136);
@@ -351,12 +361,12 @@
                 across(-H - 0.65, H + 0.65, -0.9, 0x55648c);
                 if (i % 7 === 0 && !a.loop) {
                     const y = Math.max(ground(a.p[0], a.p[2]), -3);
-                    if (a.p[1] - y > 2.2 && river(a.p[0], a.p[2]) > -3) { box(a.p[0], y - 1, a.p[2], 1.6, a.p[1] - y, 1.6, 0x7f90b8); box(a.p[0], a.p[1] - 1.7, a.p[2], 4.6, 0.8, 2.2, 0x92a3ca); }
+                    if (a.p[1] - y > 2.2 && river(a.p[0], a.p[2]) > -3) put(a.p[0], 0, a.p[2], Math.atan2(-a.s[2], a.s[0]), () => { box(0, y - 1, 0, 2.2, a.p[1] - y, 1.6, 0x7f90b8); box(0, a.p[1] - 1.7, 0, 5.6, 0.86, 2.2, 0x92a3ca); });
                 }
                 if (i % 11 === 5 && !a.loop && Math.abs(a.p[0] - 19) > 14) {
-                    const s = i % 22 === 5 ? 1 : -1, q = mad(a.p, a.s, s * 4.4), y = a.p[1] > 2.4 ? a.p[1] - 0.8 : ground(q[0], q[2]) - 0.3;
+                    const s = i % 22 === 5 ? 1 : -1, high = a.p[1] > 2.4, off = high ? 3.88 : 4.4, clear = (q) => road.every((o) => Math.hypot(o.p[0] - q[0], o.p[2] - q[2]) > 3.8), q = [mad(a.p, a.s, s * off), mad(a.p, a.s, -s * off)].find(clear) ?? mad(a.p, a.s, s * off), y = high ? a.p[1] - 0.8 : ground(q[0], q[2]) - 0.3;
                     thing({ x: q[0], z: q[2], tree: true }, () => pen({ g: nearest(q[0], q[2]) }, () => {
-                        const top = a.p[1] + 4.6, e = mad(q, a.s, -s * 1.5);
+                        const top = a.p[1] + 4.6, e = mix3(q, a.p, 1.5 / off);
                         beam([q[0], y, q[2]], [q[0], top, q[2]], 0.26, 0x2c3858);
                         beam([q[0], top, q[2]], [e[0], top, e[2]], 0.22, 0x2c3858);
                         box(e[0], top - 0.45, e[2], 0.9, 0.36, 0.9, 0xffd9a0, 0.9);
@@ -458,11 +468,11 @@
                 lathe(0, -0.6, 0, [[5.4, 0], [5.4, 1.2]], 14, 0x7a4b2c); lathe(0, 0.6, 0, [[5.4, 0], [4.3, 0]], 14, orange); lathe(0, -0.6, 0, [[4.3, 0], [5.4, 0]], 14, orange); lathe(0, -0.8, 0, [[1.2, 0], [1.2, 1.6], [0, 1.7]], 8, orange);
                 for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI; beam([Math.cos(a) * 4.6, 0, Math.sin(a) * 4.6], [-Math.cos(a) * 4.6, 0, -Math.sin(a) * 4.6], 0.6, 0x8d5a36); }
             });
-            box(2, -1, 0, 16, 2.2, 15, 0x55648c); snow(2, 1.2, 0, 16, 15, 0.4, 0.05); box(2, 1.4, 0, 8, 4, 7.6, 0x45537c);
+            box(0.5, -1, 0, 13, 2.2, 15, 0x55648c); snow(0.5, 1.2, 0, 13, 15, 0.4, 0.05); box(2, 1.4, 0, 8, 4, 7.6, 0x45537c);
             // feed pipe
-            beam([9, 3.4, 2], [14.5, 3.4, 2], 2.2, steel); beam([14.5, 4.5, 2], [14.5, -1, 2], 2.4, steel); box(11.5, 2.1, 2, 0.8, 2.6, 2.8, orange); box(14.5, 4.4, 2, 2.9, 0.7, 2.9, orange);
+            beam([5.8, 3.4, 2], [8.5, 3.4, 2], 2.2, steel); beam([8.5, 4.5, 2], [8.5, -1, 2], 2.4, steel); box(6.6, 2.1, 2, 0.8, 2.6, 2.8, orange); box(8.5, 4.4, 2, 2.9, 0.7, 2.9, orange);
             light(-2, 1, 8, 0.01, 0xff9a3c, 0, 21, 0.9);
-            for (let i = 0; i < 5; i++) bulb(-5.6 + i * 3.8, 1.9, 7.6, 0xff9a3c, 0.5, 5, 5);
+            for (let i = 0; i < 5; i++) bulb(-5.6 + i * 3.05, 1.9, 7.6, 0xff9a3c, 0.5, 5, 5);
         }));
 
         yield;
@@ -566,11 +576,11 @@
                 }
                 lathe(X, -2, Z, [[9, 0], [0, 15]], 9, 0x8a6236);
                 light(X, 1, Z + 9, 0.01, 0xffc861, 0, 18, 0.95);
-                for (const [x, z] of [[X + 9, Z + 7], [X - 7.5, Z + 9.4]]) { beam([x, -1, z], [x, 9.5, z], 0.35, 0x2c3858); at(mul(move(x, 9.5, z), rotZ(x > X ? 0.4 : -0.4)), () => box(0, 0, 0, 1.7, 1, 0.8, 0xfff0c4, 1)); light(x, 9.9, z, 8, 0xffe0a0, 0.6); }
+                for (const [x, z] of [[X + 9.4, Z + 2.4], [X - 7.5, Z + 9.4]]) { beam([x, -1, z], [x, 9.5, z], 0.35, 0x2c3858); at(mul(move(x, 9.5, z), rotZ(x > X ? 0.4 : -0.4)), () => box(0, 0, 0, 1.7, 1, 0.8, 0xfff0c4, 1)); light(x, 9.9, z, 8, 0xffe0a0, 0.6); }
             });
             beam([W / 2 - 1, 5, 2.5], [20.6, 13.8, 1.7], 2.6, 0x3a4a72, 0, 0.5); for (const z of [-1.2, 1.2]) beam([W / 2 - 1, 5.5, 2.5 + z], [20.6, 14.3, 1.7 + z], 0.3, 0xe0b03c); beam([17.6, 9.8, 2.2], [17.6, 0, 2.2], 0.6, 0x7888b0);
             // delivery truck
-            put(-16.5, 0, 11.5, 0.15, () => { box(0, 0.7, 0, 3, 3.4, 5.6, 0xe9f0ff); box(0, 0.5, 3.9, 2.8, 2.2, 2, 0xd8434a); box(0, 1.6, 4.95, 2.3, 0.9, 0.1, 0x232b48); snow(0, 4.1, 0, 3, 5.6, 0.35, 0.05); for (const x of [-1.4, 1.4]) for (const z of [-1.6, 3.6]) box(x, 0, z, 0.5, 1.1, 1.1, 0x10141f); for (const x of [-0.9, 0.9]) { box(x, 0.9, 4.95, 0.5, 0.35, 0.1, 0xfff0cc, 1); light(x, 1, 5.3, 3, 0xfff0cc, 0.6); } light(0, 0, 9, 0.01, 0xfff0cc, 0, 7, 0.8); });
+            put(-16.5, 0, 5, 0.15, () => { box(0, 0.7, 0, 3, 3.4, 5.6, 0xe9f0ff); box(0, 0.5, 3.9, 2.8, 2.2, 2, 0xd8434a); box(0, 1.6, 4.95, 2.3, 0.9, 0.1, 0x232b48); snow(0, 4.1, 0, 3, 5.6, 0.35, 0.05); for (const x of [-1.4, 1.4]) for (const z of [-1.6, 3.6]) box(x, 0, z, 0.5, 1.1, 1.1, 0x10141f); for (const x of [-0.9, 0.9]) { box(x, 0.9, 4.95, 0.5, 0.35, 0.1, 0xfff0cc, 1); light(x, 1, 5.3, 3, 0xfff0cc, 0.6); } light(0, 0, 9, 0.01, 0xfff0cc, 0, 7, 0.8); });
         }));
         pen({ g: 6 }, () => { for (let i = 0; i < 7; i++) bone(B_PARCEL + i, () => { box(0, 0, 0, 1.6, 1.3, 1.6, [0xc89a62, 0xd8434a, 0xd6ab74, 0x3f86d8][i % 4]); box(0, 0.01, 0, 0.3, 1.32, 1.64, 0xeedfae); }); });
 
@@ -605,19 +615,24 @@
                 const q = road.reduce((a, b) => Math.hypot(b.p[0] - x, b.p[2] - 8) < Math.hypot(a.p[0] - x, a.p[2] - 8) ? b : a), top = 17;
                 const L = mad(q.p, q.s, 4.6), Q = mad(q.p, q.s, -4.6);
                 for (const s of [L, Q]) { beam([s[0], -4, s[2]], [s[0], top, s[2]], 1.2, 0x8fa2cc); box(s[0], top, s[2], 2, 0.8, 2, 0xb9c6e6, 0, SNOW); bulb(s[0], top + 1.4, s[2], 0xffe0a0, 0.8, 6, 7); }
-                for (const y of [top - 1.6, 10.5]) beam([L[0], y, L[2]], [Q[0], y, Q[2]], 0.8, 0x8fa2cc);
+                for (const y of [top - 1.6, 10.5, q.p[1] - 1.35]) beam([L[0], y, L[2]], [Q[0], y, Q[2]], 0.8, 0x8fa2cc);
                 q.pyl = [L, Q]; (road.pylons = road.pylons || []).push(q);
             }
             const [a, b] = road.pylons;
             for (const s of [0, 1]) {
                 const A = a.pyl[s], B = b.pyl[s], sg = s ? -1 : 1, n = 12;
-                const deck = (x) => road.reduce((m, q) => !q.loop && q.p[2] > 0 && Math.abs(q.p[0] - x) < Math.abs(m.p[0] - x) ? q : m, a);
+                // the middle of the kerb at x
+                const edge = (x) => {
+                    const j = road.findIndex((q, k) => !q.loop && q.p[2] > 0 && q.p[2] < 25 && q.p[0] <= x && road[k + 1]?.p[0] > x), q = road[j], n = road[j + 1];
+                    return mix3(mad(q.p, q.s, sg * 3.42), mad(n.p, n.s, sg * 3.42), (x - q.p[0]) / (n.p[0] - q.p[0]));
+                };
                 let last = null;
                 for (let i = -5; i <= n + 5; i++) {
-                    const t = i / n, x = mix(A[0], B[0], t), d = mad(deck(x).p, deck(x).s, sg * 4.2), u = t < 0 ? -t * n / 5 : t > 1 ? (t - 1) * n / 5 : 0;
-                    const y = u ? mix(17, d[1] + 0.6, smooth(0, 1, u) * 0.4 + u * 0.6) : 17 - Math.sin(t * Math.PI) * 9.4, p = [x, Math.max(y, d[1] + 0.6), u ? d[2] : mix(A[2], B[2], t)];
+                    const t = i / n, x = mix(A[0], B[0], t), d = edge(x), u = t < 0 ? -t * n / 5 : t > 1 ? (t - 1) * n / 5 : 0;
+                    const foot = u === 1, y = u ? mix(17, d[1] + 0.5, smooth(0, 1, u) * 0.4 + u * 0.6) : 17 - Math.sin(t * Math.PI) * 9.4, p = [x, Math.max(y, d[1] + 0.5), u ? mix(t < 0 ? A[2] : B[2], d[2], u) : mix(A[2], B[2], t)];
+                    if (foot) box(p[0], d[1] - 0.1, p[2], 1.1, 0.7, 0.62, 0x8fa2cc);
                     if (last) beam(last, p, 0.34, 0xb9c6e6);
-                    if (i % 2 === 0 && i >= 0 && i <= n) beam(p, [p[0], d[1], d[2]], 0.12, 0xb9c6e6);
+                    if (i % 2 === 0 && i > 0 && i < n) beam(p, [p[0], d[1] + 0.1, d[2]], 0.12, 0xb9c6e6);
                     pen({ mode: 2, ph: (i + 5) / 22 }, () => bulb(p[0], p[1] + 0.3, p[2], 0xffd08a, 0.42, 5));
                     last = p;
                 }
