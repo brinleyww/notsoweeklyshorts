@@ -5,7 +5,7 @@ import { lineOf, type Line } from './line.ts';
 import type { PlacedPart, TrackRays } from './rays.ts';
 import { Scout, type ScoutRun } from './scout.ts';
 import type { Sim, TrackLoad } from './sim.ts';
-import { findWay, Surface, type WayInfo } from './surface.ts';
+import { findWay, Surface, type WayInfo, type WayOptions } from './surface.ts';
 
 export interface Course {
   sim: Sim;
@@ -23,6 +23,17 @@ const PATIENCE = 70;
 // How far round a place that couldn't be driven the next way pays more, units, and how much more per node.
 const ROUND = 7;
 const DEARER = 30;
+// Longest a way may take to plan, ms.
+const PLAN_MS = 12_000;
+// Ways that get stuck within this far of each other are stuck at the same place.
+const SAME = 40;
+// What scouts of one track price differently, so they don't all plan the same way.
+const TASTES: WayOptions[] = [
+  { jumpCost: 30, fast: 1, guess: 0.6, off: 600 },
+  { jumpCost: 60, fast: 0.5, guess: 0.8, off: 1200 },
+  { jumpCost: 15, fast: 1, guess: 0.6, off: 250 },
+  { jumpCost: 30, fast: 0.5, guess: 0.8, off: 60 },
+];
 // How much further round, of the whole way, makes a drive worth handing to the other scouts.
 const LEAD = 0.03;
 // Times it starts over after broken physics.
@@ -58,6 +69,8 @@ export class Pioneer {
   #next: Uint8Array | null = null;
   #told = 0;
   #broken = 0;
+  // Where its ways got stuck.
+  readonly #stuck: [number, number, number][] = [];
   // Why there is no way at all.
   lost = '';
   readonly info: WayInfo = {};
@@ -89,7 +102,7 @@ export class Pioneer {
     const c = this.#c, s = c.load.start as { position: { x: number; y: number; z: number }; quaternion: { x: number; y: number; z: number; w: number } };
     const q = s.quaternion;
     const heading: [number, number, number] = [2 * (q.x * q.z + q.y * q.w), 2 * (q.y * q.z - q.x * q.w), 1 - 2 * (q.x * q.x + q.y * q.y)];
-    const way = findWay(this.#surface, c.groups, c.finish, s.position, heading, this.info, { avoid: this.#avoid, jumpCost: [30, 60, 15][this.#seed % 3] });
+    const way = findWay(this.#surface, c.groups, c.finish, s.position, heading, this.info, { avoid: this.#avoid, ms: PLAN_MS, ...TASTES[(this.#seed + this.#ways) % TASTES.length] });
     const line = way && lineOf(c.rays, way, this.#goals);
     this.#ways++;
     if (!way || !line) return false;
@@ -113,6 +126,11 @@ export class Pioneer {
   // Makes the place where the drives end dearer: from just before it to where the way next touches down.
   #shun() {
     const L = this.#scout!.line, S = this.#surface, f = this.#scout!.front;
+    // Stuck about where it was before: a wider bend round it than last time.
+    const x = L.p[f * 3], y = L.p[f * 3 + 1], z = L.p[f * 3 + 2];
+    const again = this.#stuck.filter((s) => Math.hypot(s[0] - x, s[1] - y, s[2] - z) < SAME).length;
+    this.#stuck.push([x, y, z]);
+    const round = ROUND * (1 + 0.6 * again), dearer = DEARER * (1 + again);
     let e = f;
     while (e < L.n - 1 && !L.air[e] && e < f + 16) e++;
     while (e < L.n - 1 && L.air[e]) e++;
@@ -125,8 +143,8 @@ export class Pioneer {
     for (let i = 0; i < S.size; i++)
       for (const k of at) {
         const dx = S.p[i * 6] - L.p[k * 3], dy = S.p[i * 6 + 1] - L.p[k * 3 + 1], dz = S.p[i * 6 + 2] - L.p[k * 3 + 2];
-        if (dx * dx + dy * dy + dz * dz < ROUND * ROUND) {
-          this.#avoid[i] += DEARER;
+        if (dx * dx + dy * dy + dz * dz < round * round) {
+          this.#avoid[i] += dearer;
           break;
         }
       }
@@ -154,7 +172,7 @@ export class Pioneer {
     while (performance.now() < until) {
       if (!this.#scout) {
         if (this.lost) return false;
-        if (!this.#plan()) {
+        if (!this.#plan() && this.#ways >= TASTES.length) {
           this.lost = this.info.why ?? 'no line';
           return false;
         }

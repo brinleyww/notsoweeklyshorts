@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.39",
+        "changes": [
+            "Cuppa bots finish more hard tracks that nobody has set a time on",
+            "Cuppa bots are faster on tracks with no records",
+            "Rounds give the bots a bit longer to find a way round a new track, so they sit out less often"
+        ]
+    },
+    {
         "version": "v15.38",
         "changes": [
             "2026 Wrapped: fixed your own car not showing on phones and on screens with display scaling. It is now also the car on the steps, in the pile and in the parked rows",

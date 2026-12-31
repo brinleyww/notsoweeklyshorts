@@ -3,16 +3,18 @@
 import { HALF_WIDTH } from './clearance.ts';
 import type { Gate } from './gates.ts';
 import type { TrackRays } from './rays.ts';
-import { crosses, holds, type WayPoint } from './surface.ts';
+import { crosses, DRAG, FALL, GRAVITY, holds, THRUST, type WayPoint } from './surface.ts';
 
 const TOP = 160;
 const SIDE = 12;
 const BODY = 0.5;
 // Kept from walls and edges, units (half the car's width comes off besides).
 const MARGIN = 0.35;
-const BRAKE = 26;
-// Acceleration on full throttle, units/s^2.
-export const thrust = (v: number) => Math.max(0, 19.3 - 0.099 * v);
+const BRAKE = 30;
+// Records go through bends about this much faster than a car holds them on full throttle.
+const PUSH = 1.08;
+// Over the speed a jump was planned with, a car still about lands where it should.
+const OVER = 1.12;
 
 export class Line {
   readonly n: number;
@@ -354,15 +356,24 @@ export function lineOf(rays: TrackRays, way: WayPoint[], gates: Gate[][], racing
     const cx = D[a + 1] * D[b + 2] - D[a + 2] * D[b + 1], cy = D[a + 2] * D[b] - D[a] * D[b + 2], cz = D[a] * D[b + 1] - D[a + 1] * D[b];
     L.curv[i] = Math.atan2(cx * U[u] + cy * U[u + 1] + cz * U[u + 2], D[a] * D[b] + D[a + 1] * D[b + 1] + D[a + 2] * D[b + 2]) / ds;
   }
+  // A car takes a kink over its own length and more, the more so the faster: the bend that counts is the mean over that.
+  const turned = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) turned[i + 1] = turned[i] + L.curv[i];
+  const mean = (i: number, w: number) => {
+    let a = i, b = i;
+    while (a > Math.max(0, i - w) && !L.air[a - 1]) a--;
+    while (b < Math.min(n - 1, i + w) && !L.air[b + 1]) b++;
+    return (turned[b + 1] - turned[a]) / (b + 1 - a);
+  };
   for (let i = n - 1; i >= 0; i--) {
-    let c = L.air[i] ? TOP : holds(L.curv[i]);
-    if (takeoff[i] > 0) c = Math.min(Math.max(c, takeoff[i]), takeoff[i] * 1.5);
+    let c = L.air[i] ? TOP : Math.min(1.4 * holds(mean(i, 3)), PUSH * holds(mean(i, Math.round(4 + holds(mean(i, 4)) * 0.16))));
+    if (takeoff[i] > 0) c = Math.min(Math.max(c, takeoff[i]), takeoff[i] * OVER);
     if (i < n - 1) c = Math.min(c, L.air[i] ? TOP : (L.cap[i + 1] ** 2 + 2 * BRAKE * (L.arc[i + 1] - L.arc[i])) ** 0.5);
     L.cap[i] = c;
   }
   for (let i = 1; i < n; i++) {
     const ds = L.arc[i] - L.arc[i - 1], v = L.v[i - 1];
-    const a = (L.air[i] ? 0 : thrust(v)) - 21 * L.dir[i * 3 + 1];
+    const a = (L.air[i] ? 0 : THRUST) - DRAG * v - (L.air[i] ? FALL : GRAVITY) * L.dir[i * 3 + 1];
     L.v[i] = Math.min(L.cap[i], Math.max(4, Math.max(0, v * v + 2 * a * ds) ** 0.5));
     L.time[i] = L.time[i - 1] + (1000 * ds) / Math.max(2, (L.v[i] + v) / 2);
   }

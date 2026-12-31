@@ -348,7 +348,8 @@ How a bot drives (all on the organizer's page, `src/bots/worker`, built to `mod/
   kind, by cores, which the page can end at any time). In each, `surface.ts` finds a way through the checkpoints over
   the drivable surfaces (rays; walls, ceilings, jumps, drops), `line.ts` makes a racing line of it, and `scout.ts`
   searches along it on the real physics, going on from exact snapshots (`snaps.ts`) of the cars that got furthest.
-  Where they can't get past a place, `pioneer.ts` looks for another way round it. Scouts pass each other their
+  Where they can't get past a place, `pioneer.ts` looks for another way round it, each scout with its own taste in
+  jumps and shortcuts. Scouts pass each other their
   furthest drive. A finished run is a reference like any other (`RefInput.kind` 'scout'), and the scouts go on
   making it faster.
   Snapshots hold only the memory pages a car changes, so `look` must find them all (full scans at first, then turns).

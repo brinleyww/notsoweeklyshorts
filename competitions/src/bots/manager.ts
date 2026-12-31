@@ -47,7 +47,7 @@ const REFS_WAIT_MS = 8000;
 // How long a round's bots wait for scouts to find a way round a track nobody has a run on.
 // Less what they had in the lobby or a break, but at least SCOUT_LEAST_MS.
 const SCOUT_WAIT_MS = 30_000;
-const SCOUT_LEAST_MS = 5000;
+const SCOUT_LEAST_MS = 15_000;
 // The first finish is a slow one: they go on improving it until this long after they set off.
 const SCOUT_MIN_MS = 14_000;
 // The longest GO waits for bots with a run to follow.

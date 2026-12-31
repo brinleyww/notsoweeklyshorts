@@ -3,7 +3,7 @@
 // back the longer the front doesn't move), after the first finish everywhere.
 import type { Line } from './line.ts';
 import { axes, newRaw, readRaw, type Keys, type Raw, type Sim, type TrackLoad } from './sim.ts';
-import { tightest } from './surface.ts';
+import { DRAG, tightest } from './surface.ts';
 import { ROUND, Snaps, type Snap } from './snaps.ts';
 
 const CELL = 8;
@@ -19,9 +19,19 @@ const ON_LINE = 11;
 const STALL_MS = 700;
 const FALL_MS = 4000;
 const SETTLE_MS = 3000;
+// Frames between snapshots along a drive: a place between two is driven to again from the one before.
+const SNAP_EVERY = 220;
+// Once there is a finish, a drive that is this much behind the best run is given up, ms.
+const BEHIND = 350;
+// Losing this much speed (units/s) that the line keeps is a crash: before the first finish a drive ends there, and the
+// search only goes on from behind it after this many drives without a clean way through.
+const CRASH = 11;
+const CLEAN = 24;
+// A place is ahead of the best run from this much on, ms; and drives from the furthest one that don't get it on before
+// it is let go.
+const AHEAD = 25;
+const PUSHES = 45;
 const TAIL_MS = 2500;
-// How speed fades toward the top speed, 1/s.
-const DRAG = 0.099;
 
 interface Genes {
   pace: number;
@@ -33,14 +43,17 @@ interface Genes {
   lead: number;
   // Share of the car's own direction (rather than where it slides) in the heading it corrects.
   nose: number;
-  // Keys held from a frame of the drive on, for a while: 0 none, 1 brake, 2 lift, 3 left, 4 right.
+  // Keys held from a frame of the drive on, for a while: 0 none, 1 brake, 2 lift, 3 left, 4 right,
+  // 5 and 6 full throttle whatever the line's speed.
   key: number;
   from: number;
   long: number;
-  // In the air: 0 throttle, 1 nothing, 2 brake.
+  // Which of AIR's keys it holds in the air.
   air: number;
 }
 
+// Gas, nothing, brake, both: they turn the car's nose.
+const AIR = [1, 0, 4, 5];
 const PLAIN: Genes = { pace: 1, side: 0, tau: 0.4, lead: 0.12, nose: 0.4, key: 0, from: 0, long: 0, air: 0 };
 
 interface Node {
@@ -55,6 +68,8 @@ interface Node {
   cost: number;
   snap: Snap | null;
   genes: Genes;
+  // How long those had been driven by when its own keys began, frames.
+  off: number;
   tries: number;
   // Drives from here that ended soon after.
   dead: number;
@@ -105,11 +120,20 @@ export class Scout {
   #up = new Float32Array(3);
   #keys: Keys = { up: false, right: false, down: false, left: false, reset: false, rocket: 0 };
   #log = new Uint8Array(4096);
-  #hot: Node[] = [];
   runs: ScoutRun[] = [];
   // A faster finish not made sure of yet, and when that was last done.
   #found: (ScoutRun & { at: Node }) | null = null;
   #settled = 0;
+  #checkMs = 0;
+  // Where the fastest run made sure of ends.
+  #best: Node | null = null;
+  // The best run's node in each cell, and how much each place on it is worth another go.
+  #path: (Node | undefined)[] = [];
+  #worth: { n: Node; w: number; tried: number }[] = [];
+  // What a place must cost less than to be ahead, by cell; the furthest one that does, and drives since it moved.
+  #bar = new Float64Array(0);
+  #lead = -1;
+  #pushes = 0;
   readonly stats = { drives: 0, frames: 0, snaps: 0, replays: 0, again: 0, traps: 0, late: 0, unsound: 0 };
 
   constructor(sim: Sim, track: TrackLoad, line: Line, seed: number) {
@@ -120,7 +144,7 @@ export class Scout {
     this.#car = sim.newCar(track);
     this.#snaps = new Snaps(sim, this.#car, before);
     this.#cells = Array.from({ length: Math.ceil((line.arc[line.n - 1] + 1) / CELL) + 1 }, () => []);
-    this.#root = { from: null, keys: new Uint8Array(0), t: 0, i: 0, lat: 0, v: 0, cost: 0, snap: this.#snaps.save(null), genes: PLAIN, tries: 0, dead: 0, used: 0, x: 0, y: 0, z: 0, bad: false };
+    this.#root = { from: null, keys: new Uint8Array(0), t: 0, i: 0, lat: 0, v: 0, cost: 0, snap: this.#snaps.save(null), genes: PLAIN, off: 0, tries: 0, dead: 0, used: 0, x: 0, y: 0, z: 0, bad: false };
     this.#cells[0].push(this.#root);
     this.#last = this.#root;
     // Below any place the line goes soon.
@@ -200,7 +224,9 @@ export class Scout {
   #hold(n: Node) {
     this.#lost = this.#look();
     this.#fresh.push({ n, look: this.#looks });
-    n.snap = this.#snaps.save(n.from?.snap ?? null);
+    let a = n.from;
+    while (a && !a.snap) a = a.from;
+    n.snap = this.#snaps.save(a?.snap ?? null);
     n.used = ++this.#clock;
     this.stats.snaps++;
     if (n === this.#root) return;
@@ -220,6 +246,11 @@ export class Scout {
     return this.#sim.step(this.#car, keys);
   }
 
+  // The plain way to drive; once a run is in, up to a fifth faster through bends than the line's cautious speeds.
+  #plain(): Genes {
+    return this.runs.length ? { ...PLAIN, pace: 1 + this.#rand() * 0.2 } : PLAIN;
+  }
+
   #vary(g: Genes, wild: number): Genes {
     const r = this.#rand, o = { ...g, key: 0 };
     if (r() < 0.5) o.pace = Math.max(0.5, Math.min(1.5, o.pace + (r() + r() - 1) * 0.35 * wild));
@@ -227,11 +258,11 @@ export class Scout {
     if (r() < 0.3) o.tau = 0.2 + r() * 0.6;
     if (r() < 0.3) o.lead = r() * 0.35;
     if (r() < 0.3) o.nose = r();
-    if (r() < 0.3) o.air = Math.floor(r() * 3);
+    if (r() < 0.3) o.air = Math.floor(r() * 4);
     if (r() < 0.4 * wild) {
-      o.key = 1 + Math.floor(r() * 4);
+      o.key = 1 + Math.floor(r() * 6);
       o.from = Math.floor(r() * 500);
-      o.long = 30 + Math.floor(r() * r() * 500);
+      o.long = o.key > 4 ? 200 + Math.floor(r() * 900) : 30 + Math.floor(r() * r() * 500);
     }
     return o;
   }
@@ -253,20 +284,34 @@ export class Scout {
   }
 
   // Keeps the state the car is in (reached from `from` with the logged keys) as cell c's, if it is good enough.
-  #arrive(from: Node, genes: Genes, len: number, t: number, i: number, lat: number, v: number, c: number): Node | null {
-    const n: Node = { from, keys: this.#log.slice(0, len), t, i, lat, v, cost: t - this.#credit[i] * (Math.min(v, this.line.cap[i] * 1.05) - this.line.v[i]), snap: null, genes, tries: 0, dead: 0, used: 0, x: this.#raw.x, y: this.#raw.y, z: this.#raw.z, bad: false };
+  #arrive(from: Node, genes: Genes, off: number, len: number, t: number, i: number, lat: number, v: number, c: number): Node | null {
+    const n: Node = { from, keys: this.#log.slice(0, len), t, i, lat, v, cost: t - this.#credit[i] * (Math.min(v, this.line.cap[i] * 1.05) - this.line.v[i]), snap: null, genes, off, tries: 0, dead: 0, used: 0, x: this.#raw.x, y: this.#raw.y, z: this.#raw.z, bad: false };
     if (!this.#keep(c, n)) return null;
-    this.#hold(n);
+    let a = from;
+    while (!a.snap) a = a.from!;
+    this.#lost = false;
+    if (t - a.t >= SNAP_EVERY) this.#hold(n);
     if (this.#lost) {
       n.snap = null;
       this.#cells[c].splice(this.#cells[c].indexOf(n), 1);
       return null;
     }
-    if (c > this.#front) {
+    if (c > this.#front && !this.#crashed(n)) {
       this.#front = c;
       this.#since = 0;
     }
     return n;
+  }
+
+  #crashed(n: Node) {
+    if (this.runs.length) return false;
+    const L = this.line;
+    let a = n;
+    for (let k = 0; k < 4 && a.from; k++) {
+      a = a.from;
+      if (Math.min(a.v, L.cap[a.i]) - n.v - Math.max(0, L.v[a.i] - L.v[n.i]) > CRASH) return true;
+    }
+    return false;
   }
 
   // The keys that lead to the furthest place reached.
@@ -302,7 +347,7 @@ export class Scout {
       if (c <= cell || r.wheels < 2 || this.#dist > ON_LINE) continue;
       cell = c;
       this.#sim.velocity(this.#car, vel);
-      const next = this.#arrive(at, PLAIN, len, t, i, (r.x - L.p[o]) * L.left[o] + (r.y - L.p[o + 1]) * L.left[o + 1] + (r.z - L.p[o + 2]) * L.left[o + 2], Math.hypot(vel[0], vel[1], vel[2]), c);
+      const next = this.#arrive(at, PLAIN, 0, len, t, i, (r.x - L.p[o]) * L.left[o] + (r.y - L.p[o + 1]) * L.left[o + 1] + (r.z - L.p[o + 2]) * L.left[o + 2], Math.hypot(vel[0], vel[1], vel[2]), c);
       if (this.#lost) return;
       if (next) {
         at = next;
@@ -318,7 +363,8 @@ export class Scout {
   }
 
   // Drives on from a node until the run ends or leads nowhere new. Returns how far it got (index into the line).
-  #drive(node: Node, genes: Genes, patience: number): number {
+  // own: cells after which it does what the best run did from there on.
+  #drive(node: Node, genes: Genes, patience: number, own = Infinity): number {
     const L = this.line, r = this.#raw, vel = this.#vel, fw = this.#fw, up = this.#up;
     this.stats.drives++;
     node.tries++;
@@ -352,13 +398,24 @@ export class Scout {
       const c = Math.floor(L.arc[i] / CELL);
       if (c > cell && !last && r.wheels >= 2 && this.#dist < ON_LINE && Math.abs(ex * L.up[i * 3] + ey * L.up[i * 3 + 1] + ez * L.up[i * 3 + 2]) < 1.5) {
         cell = c;
-        const next = this.#arrive(at, g, len, t, i, lat, v, c);
+        const next = this.#arrive(at, g, t - len - start, len, t, i, lat, v, c);
         if (next) {
           at = next;
           len = 0;
           useless = 0;
+          if (this.#since < CLEAN && c > this.#front) break;
         } else if (this.#lost || ++useless > patience) break;
-        if (this.#rand() < 0.12) g = this.#vary(g, 0.6);
+        const best = this.#path[c];
+        if (own < Infinity && best && t - best.t > BEHIND + (v - best.v) * 20) break;
+        if (--own < 0) {
+          let k = c + 1;
+          while (k < c + 12 && !this.#path[k]) k++;
+          const to = this.#path[k];
+          if (to) {
+            g = to.genes;
+            start = t - to.off;
+          }
+        } else if (this.#rand() < 0.12) g = this.#vary(g, 0.6);
       }
       const behind = Math.max(0, i - 8);
       if (
@@ -387,12 +444,13 @@ export class Scout {
       if (v > cap + 3.5) keys = 4;
       else if (v > cap + 0.4) keys = 0;
       if (Math.abs(target) > 1.6 && r.wheels >= 2 && v > 15 && Math.abs(err) > 1 && err * target < 0) keys = 0;
-      if (r.wheels === 0) keys = g.air === 0 ? 1 : g.air === 1 ? 0 : 4;
+      if (r.wheels === 0) keys = AIR[g.air];
       const since = t - start;
       if (g.key && since >= g.from && since < g.from + g.long) {
         if (g.key === 1) keys = 4;
         else if (g.key === 2) keys = 0;
-        else target = g.key === 3 ? 1 : -1;
+        else if (g.key < 5) target = g.key === 3 ? 1 : -1;
+        else if (r.wheels) keys = 1;
       }
       target = target > 1 ? 1 : target < -1 ? -1 : target;
       if (len + HOLD > this.#log.length) this.#grow();
@@ -425,7 +483,13 @@ export class Scout {
     const best = Math.min(this.#found?.frames ?? Infinity, this.runs[0]?.frames ?? Infinity);
     if (best <= frames) return;
     this.#found = { keys: this.#join(at, len).slice(0, frames), frames, at };
-    if (!this.runs.length || performance.now() - this.#settled > SETTLE_MS) this.settle();
+    this.#follow(at);
+    if (!this.runs.length || performance.now() - this.#settled > this.#rest()) this.settle();
+  }
+
+  // Between two checks of a finish: they take a small part of the time.
+  #rest() {
+    return Math.max(SETTLE_MS, this.#checkMs * 8);
   }
 
   // Makes sure of the fastest finish found by driving it again from the start.
@@ -433,14 +497,74 @@ export class Scout {
     const f = this.#found;
     this.#found = null;
     if (!f) return;
+    const t0 = performance.now(), ok = this.check(f);
     this.#settled = performance.now();
-    if (!this.check(f)) {
+    this.#checkMs = this.#settled - t0;
+    if (!ok) {
       this.#sound(f.at);
+      if (this.#best) this.#follow(this.#best);
       return;
     }
+    this.#best = f.at;
     this.#front = this.#cells.length - 1;
     this.runs.unshift({ keys: f.keys, frames: f.frames });
     this.runs.length = Math.min(this.runs.length, 6);
+  }
+
+  // Takes the drive to this node as the best run: its places, and what each costs over the line's own time. The time
+  // it takes to get back up to speed counts where the speed was lost: that is where to do something else.
+  #follow(at: Node) {
+    const L = this.line;
+    this.#path = [];
+    this.#worth = [];
+    this.#bar = new Float64Array(this.#cells.length).fill(-Infinity);
+    this.#lead = -1;
+    const chain: Node[] = [];
+    for (let n: Node = at; n.from; n = n.from) chain.push(n);
+    let cause: { n: Node; w: number; tried: number } | null = null;
+    for (const n of chain.reverse()) {
+      const a = n.from!, c = Math.floor(L.arc[n.i] / CELL);
+      this.#path[c] = n;
+      this.#bar[c] = n.cost;
+      const lost = Math.min(a.v, L.cap[a.i]) - n.v - Math.max(0, L.v[a.i] - L.v[n.i]);
+      const late = Math.max(0, n.t - a.t - (L.time[n.i] - L.time[a.i]));
+      const own = { n, w: 12 + 40 * Math.max(0, lost - 1), tried: 0 };
+      this.#worth.push(own);
+      if (lost > 4) cause = own;
+      (cause ?? own).w += late;
+      if (n.v > L.v[n.i] * 0.92) cause = null;
+    }
+  }
+
+  // The furthest place ahead of the best run, or -1.
+  #ahead() {
+    let c = this.#cells.length - 1;
+    while (c > 0 && !(this.#cells[c].length && this.#cells[c][0].cost < this.#bar[c] - AHEAD)) c--;
+    if (c <= 0) return (this.#lead = -1);
+    if (c !== this.#lead) {
+      this.#lead = c;
+      this.#pushes = 0;
+    } else if (++this.#pushes > PUSHES) {
+      for (let k = 0; k <= c; k++) if (this.#cells[k].length) this.#bar[k] = Math.min(this.#bar[k], this.#cells[k][0].cost);
+      return (this.#lead = -1);
+    }
+    return c;
+  }
+
+  // A place on the best run some way before one where it loses time.
+  #weak(): Node {
+    const r = this.#rand;
+    let sum = 0, pick = this.#worth[0];
+    for (const p of this.#worth) {
+      const w = p.w / (1 + 0.1 * p.tried);
+      sum += w;
+      if (r() * sum < w) pick = p;
+    }
+    pick.tried++;
+    // Back from there by time on the ground: what a flight comes to is decided before it.
+    let n = pick.n.from!, left = r() * 2000;
+    while (n.from && (left -= Math.min(300, n.t - n.from.t)) > 0) n = n.from;
+    return n;
   }
 
   // Drives a node's whole chain again from the start. A snapshot that missed a page shows as a different place:
@@ -465,7 +589,6 @@ export class Scout {
           }
         }
       while (this.#front > 0 && !this.#cells[this.#front].length) this.#front--;
-      this.#hot = [];
       return false;
     }
     return true;
@@ -487,10 +610,6 @@ export class Scout {
       cell[worst] = n;
     }
     cell.sort((a, b) => rank(a) - rank(b));
-    if (this.runs.length && cell[0] === n) {
-      this.#hot.push(n);
-      if (this.#hot.length > 40) this.#hot.shift();
-    }
     return true;
   }
 
@@ -510,11 +629,19 @@ export class Scout {
   // One drive.
   turn() {
     const r = this.#rand;
-    if (this.#found && performance.now() - this.#settled > SETTLE_MS) this.settle();
+    if (this.#found && performance.now() - this.#settled > this.#rest()) this.settle();
     try {
       if (!this.runs.length) {
-        const back = 1.5 + this.#since * 0.35;
-        let c = this.#front - Math.floor(-Math.log(1 - r() * 0.98) * back * 0.5);
+        if (this.#since === CLEAN) {
+          let far = this.#cells.length - 1;
+          while (far > this.#front && !this.#cells[far].length) far--;
+          if (far > this.#front) {
+            this.#front = far;
+            this.#since = 0;
+          }
+        }
+        const back = (0.75 + this.#since * 0.175) * Math.max(1, (this.#cells[this.#front][0]?.v ?? 0) / 25);
+        let c = this.#front - Math.floor(-Math.log(1 - r() * 0.98) * back);
         c = Math.max(0, c);
         while (c > 0 && !this.#cells[c].length) c--;
         this.#since++;
@@ -522,14 +649,24 @@ export class Scout {
         this.#drive(n, n.tries === 0 ? { ...n.genes, key: 0 } : r() < 0.2 ? PLAIN : this.#vary(r() < 0.5 ? n.genes : PLAIN, Math.min(1.6, 0.6 + this.#since * 0.02)), 5);
         return;
       }
-      let n: Node | undefined;
-      if (this.#hot.length && r() < 0.6) n = this.#hot.splice(Math.floor(r() * this.#hot.length), 1)[0];
+      const u = r(), lead = this.#ahead();
+      if (lead > 0 && u < 0.75) {
+        // Ahead of the best run: on from there like the first time, with what it did there as often as not.
+        let c = Math.max(0, lead - Math.floor(-Math.log(1 - r() * 0.98) * (0.75 + this.#pushes * 0.12) * Math.max(1, this.#cells[lead][0].v / 25)));
+        while (c > 0 && !this.#cells[c].length) c--;
+        const n = this.#pick(this.#cells[c]);
+        if (n.tries === 0) this.#drive(n, { ...n.genes, key: 0 }, 6, r() < 0.5 ? 0 : Infinity);
+        else this.#drive(n, r() < 0.15 ? this.#plain() : this.#vary(r() < 0.5 ? n.genes : this.#plain(), Math.min(1.4, 0.6 + this.#pushes * 0.03)), 6, r() < 0.5 ? 1 + Math.floor(r() * 12) : Infinity);
+        return;
+      }
+      let n: Node;
+      if (this.#worth.length && u < 0.93) n = this.#weak();
       else {
         let c = Math.floor(r() * this.#cells.length);
         while (c > 0 && !this.#cells[c].length) c--;
         n = this.#pick(this.#cells[c]);
       }
-      this.#drive(n, n.tries === 0 ? { ...n.genes, key: 0 } : this.#vary(n.genes, 0.4 + r() * 0.8), 3);
+      this.#drive(n, this.#vary(r() < 0.6 ? n.genes : this.#plain(), 0.4 + r() * 0.9), 6, 1 + Math.floor(r() * r() * 24));
     } catch (error) {
       // Broken physics from a snapshot that missed a page: a trap, or an exception of the module's own (a number).
       if (!(error instanceof WebAssembly.RuntimeError) && typeof error !== 'number') throw error;

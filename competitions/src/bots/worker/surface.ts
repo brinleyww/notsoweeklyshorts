@@ -5,12 +5,21 @@
 import type { Gate } from './gates.ts';
 import type { PlacedPart, TrackRays } from './rays.ts';
 
-export const GRAVITY = 21.3;
+// Full throttle on the ground, fitted to the records: units/s2 less this share of the speed, and the pull on a slope.
+export const THRUST = 20.5;
+export const DRAG = 0.116;
+export const GRAVITY = 10;
 const STEP = 2;
 // Room a car needs above the surface, and the heights that must be clear on the way to the next point.
 const ROOM = 1.05;
 const BODY = 0.6;
 const LOW = 0.3;
+// A rail's top may look like a ramp's end: its side shows this low above the surface before it.
+const RAIL = 0.25;
+// Parts have hairline cracks between them, often right on the grid: a drop of this much is looked at again this far
+// to the side.
+const CRACK = 0.1;
+const BESIDE = 0.06;
 // The next surface is looked for from this far above to this far below where the current one would go on.
 const REACH_UP = 1.5;
 const REACH_DOWN = 1.6;
@@ -20,9 +29,16 @@ const CURB = 0.35;
 const FLAT = 0.995;
 const MAX_NODES = 500_000;
 const JUMP_COST = 30;
-const JUMP_SPEEDS = [15, 25, 35, 47, 60, 75, 92, 110];
-const FINE_SPEEDS = [12, 18, 21, 28, 31, 38, 41, 44, 50, 54, 57, 63, 67, 71, 79, 83, 87, 97, 103, 117, 125, 135];
+const JUMP_SPEEDS = [12, 15, 18, 21, 25, 29, 33, 38, 43, 48, 54, 60, 67, 75, 83, 92, 102, 113, 125, 138];
+// Of the speed a car gets to a takeoff with: more than that it has not, much less it would have to brake for.
+const JUMP_MOST = 1.03;
+const JUMP_LEAST = 0.6;
+// Cost of a jump that lands nowhere when it is a little slower.
+const BARELY = 80;
 const JUMP_TIME = 7;
+// In the air (from the records' flights) the pull down grows with the square of the speed; DRAG is the same.
+export const FALL = 14;
+const DOWNFORCE = 0.0008;
 // Flights are followed in pieces of about this many units.
 const JUMP_PIECE = 3;
 // Speed into the surface a landing may have, units/s: at most, and before it costs more.
@@ -35,6 +51,8 @@ const SCENERY_COST = 2;
 // Blocks, pillars, plane walls and signs: runs on the community tracks rarely drive on them for how many there are.
 const SCENERY = new Set([19, 20, 21, 22, 26, 27, 28, 29, 45, 46, 47, 48, 53, 54, 58, 59, 61, 62, 63, 64, 68, 69, 70, 71, 72, 73, 85, 86, 87, 88, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 130, 131, 132, 133, 140, 141, 144, 151, 152, 153, 154, 155, 168, 169, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188]);
 const LAUNCH = 3.5;
+// A road is at most this wide: one that reaches further than this from a takeoff does not end there.
+const GOES_ON = 26;
 // How much the straight-line distance left counts: above 1 looks at fewer places, for a way at most this much dearer.
 const GREED = 1.5;
 // Nodes back a car's direction is taken over (one step is only ever along one of eight ways).
@@ -47,14 +65,20 @@ const BACKS = 24;
 // Places on the ground a leg looks at (twice as many on scenery): big flat areas would take all the time.
 const OFF_ROAD = 15_000;
 const TURN_COST = 12;
+// The way leaves the start line the way the car faces: within this far of it, other directions cost up to this much.
+const START_RUN = 12;
+const START_TURN = 60;
 const RAD = Math.PI / 180;
 // Costs are units of road at this speed (units/s).
 const PACE = 40;
 // Speed a car needs to stay on a wall and on a ceiling, units/s.
 const WALL_SPEED = 12;
 const CEILING_SPEED = 17;
-// Steps back a bend is measured over.
-const BEND_BACK = 5;
+// A bend is measured over this many steps back and as many before them. How far (units) a car may cut it: the steps
+// only go eight ways, and more by the room beside it.
+const BENDS = [8,20];
+const CUT = 1.8;
+const CUT_ROOM = 1;
 
 const TOP = 160;
 // Tightest circle (units) a car holds on full throttle, by speed (every 50 km/h), from the community tracks' records.
@@ -169,6 +193,7 @@ export function crosses(g: Gate, ax: number, ay: number, az: number, bx: number,
 
 interface Jump {
   to: number;
+  barely: boolean;
   cost: number;
   v: number;
   path: number[];
@@ -218,8 +243,10 @@ export class Surface {
   #chain = new Int32Array(4096);
   readonly #n = new Float32Array(3);
   readonly #m = new Float32Array(3);
+  readonly #side = new Float32Array(3);
   readonly #part = new Int32Array(1);
-  readonly jumps = new Map<number, Jump[] & { tried?: number }>();
+  // By place, direction and speed: undefined where not looked at yet, null where there is no landing.
+  readonly jumps = new Map<number, (Jump | null | undefined)[]>();
 
   readonly #ids: number[];
 
@@ -320,7 +347,15 @@ export class Surface {
     const tx = x + dx, ty = y + dy, tz = z + dz;
     // Up from the surface as far as nothing hangs over it.
     let up = REACH_UP;
-    const t = rays.cast(tx + sx * up, ty + sy * up, tz + sz * up, -sx, -sy, -sz, up + REACH_DOWN, n, this.#part);
+    let t = rays.cast(tx + sx * up, ty + sy * up, tz + sz * up, -sx, -sy, -sz, up + REACH_DOWN, n, this.#part);
+    if (t > up + CRACK) {
+      const gx = sx ? 0 : BESIDE, gy = sy ? 0 : BESIDE, gz = sz ? 0 : BESIDE, m = this.#side, was = this.#part[0];
+      const t2 = rays.cast(tx + gx + sx * up, ty + gy + sy * up, tz + gz + sz * up, -sx, -sy, -sz, up + REACH_DOWN, m, this.#part);
+      if (t2 < t - CRACK) {
+        t = t2;
+        n.set(m);
+      } else this.#part[0] = was;
+    }
     if (!(t < Infinity)) return this.#wall(x, y, z, nx, ny, nz, dx, dy, dz) ? -2 : -1;
     up -= t;
     const mx = n[0], my = n[1], mz = n[2], part = this.#part[0];
@@ -332,7 +367,7 @@ export class Surface {
     const gap = Math.min(Math.abs(off), Math.abs(back));
     if (gap > CURB && off > 0) return -2;
     if (gap > CURB) return -1;
-    if (this.#blocked(x, y, z, nx, ny, nz, qx, qy, qz, mx, my, mz)) return -2;
+    if (this.#rail(i, dx, dy, dz) || this.#blocked(x, y, z, nx, ny, nz, qx, qy, qz, mx, my, mz)) return -2;
     const j = this.node(qx, qy, qz, mx, my, mz, part);
     const b = j * 6;
     this.#plain = j >= 0 && Math.abs(P[b] - qx) + Math.abs(P[b + 1] - qy) + Math.abs(P[b + 2] - qz) < 0.1 && nx * mx + ny * my + nz * mz > 0.99;
@@ -353,6 +388,35 @@ export class Surface {
     return (x * d[0] + y * d[1] + z * d[2]) / Math.hypot(x, y, z);
   }
 
+  // Whether there is no surface beside node i, going in direction d.
+  narrow(i: number, d: readonly number[]) {
+    for (let k = 0; k < 8; k++) if (Math.abs(this.along(i, k, d)) < 0.75 && this.step(i, k) >= 0) return false;
+    return true;
+  }
+
+  // Whether the road goes on past node i rather than ending there: further ahead or to the side than it is wide.
+  goesOn(i: number, d: readonly number[]) {
+    const P = this.p, o = i * 6, seen = new Set([i]);
+    let edge = [i];
+    while (edge.length && seen.size < 1200) {
+      const more: number[] = [];
+      for (const a of edge)
+        for (let k = 0; k < 4; k++) {
+          const j = this.step(a, k);
+          if (j < 0 || seen.has(j)) continue;
+          seen.add(j);
+          const x = P[j * 6] - P[o], y = P[j * 6 + 1] - P[o + 1], z = P[j * 6 + 2] - P[o + 2];
+          // Round a corner of it means a little back first.
+          const ahead = x * d[0] + y * d[1] + z * d[2];
+          if (ahead < -14) continue;
+          if (ahead > -4 && x * x + y * y + z * z > GOES_ON * GOES_ON) return true;
+          more.push(j);
+        }
+      edge = more;
+    }
+    return false;
+  }
+
   #wall(x: number, y: number, z: number, nx: number, ny: number, nz: number, dx: number, dy: number, dz: number) {
     return this.rays.cast(x + nx * BODY, y + ny * BODY, z + nz * BODY, dx, dy, dz, 1) < 1;
   }
@@ -364,6 +428,12 @@ export class Surface {
       if (rays.cast(ax, ay, az, qx + mx * h - ax, qy + my * h - ay, qz + mz * h - az, 1) < 1) return true;
     }
     return false;
+  }
+
+  // Whether the side of a rail (or anything as steep) is in the way along the surface from node i.
+  #rail(i: number, dx: number, dy: number, dz: number) {
+    const n = this.#side, P = this.p, o = i * 6;
+    return this.rays.cast(P[o] + P[o + 3] * RAIL, P[o + 1] + P[o + 4] * RAIL, P[o + 2] + P[o + 5] * RAIL, dx, dy, dz, 1, n) < 1 && n[0] * dx + n[1] * dy + n[2] * dz < -0.3 * Math.hypot(dx, dy, dz) && n[0] * P[o + 3] + n[1] * P[o + 4] + n[2] * P[o + 5] < 0.45;
   }
 
   // Whether a car, not just its middle, gets along a flight: its sides all the way, its wheels just after takeoff.
@@ -383,47 +453,49 @@ export class Surface {
 
   // Where flights off node i in direction (dx, dy, dz) (a unit vector along the surface) land: the landing node and
   // the points on the way (3 each).
-  // fine: at speeds in between, too.
-  flights(i: number, dx: number, dy: number, dz: number, fastest: number, fine: boolean): Jump[] {
-    const jumps = this.#flights(i, dx, dy, dz, fastest, JUMP_SPEEDS, 0);
-    return fine ? [...jumps, ...this.#flights(i, dx, dy, dz, fastest, FINE_SPEEDS, 0.5)] : jumps;
-  }
-
-  #flights(i: number, dx: number, dy: number, dz: number, fastest: number, speeds: number[], set: number): Jump[] {
-    const key = set + i * 512 + Math.round((dx + 1) * 3.5) * 64 + Math.round((dy + 1) * 3.5) * 8 + Math.round((dz + 1) * 3.5);
+  flights(i: number, dx: number, dy: number, dz: number, slowest: number, fastest: number): Jump[] {
+    const key = i * 512 + Math.round((dx + 1) * 3.5) * 64 + Math.round((dy + 1) * 3.5) * 8 + Math.round((dz + 1) * 3.5);
     let list = this.jumps.get(key);
     if (!list) this.jumps.set(key, (list = []));
     const P = this.p, o = i * 6, n = this.#m, rays = this.rays;
-    // The slower ones are done already where it got here before.
-    for (let q = list.tried ?? 0; q < speeds.length && speeds[q] <= fastest; q++) {
-      const v = speeds[q];
-      list.tried = q + 1;
+    const found: Jump[] = [];
+    for (let q = 0; q < JUMP_SPEEDS.length && JUMP_SPEEDS[q] <= fastest; q++) {
+      const v = JUMP_SPEEDS[q];
+      if (v < slowest) continue;
+      if (list[q] !== undefined) {
+        if (list[q]) found.push(list[q]!);
+        continue;
+      }
+      list[q] = null;
       let x = P[o] + P[o + 3] * 0.4, y = P[o + 1] + P[o + 4] * 0.4, z = P[o + 2] + P[o + 5] * 0.4;
-      const vx = dx * v, vz = dz * v;
-      let vy = dy * v;
+      let vx = dx * v, vy = dy * v, vz = dz * v;
       const path: number[] = [];
       for (let t = 0, dt = 0; t < JUMP_TIME; t += dt) {
         dt = JUMP_PIECE / (v + Math.abs(vy));
-        const hx = vx * dt, hy = vy * dt - 0.5 * GRAVITY * dt * dt, hz = vz * dt;
+        const slow = 1 - DRAG * dt, wy = vy * slow - (FALL + DOWNFORCE * (vx * vx + vy * vy + vz * vz)) * dt;
+        const hx = vx * dt, hy = 0.5 * (vy + wy) * dt, hz = vz * dt;
         const s = rays.cast(x, y, z, hx, hy, hz, 1, n, this.#part);
         if (s <= 1) {
           const hard = -(vx * n[0] + vy * n[1] + vz * n[2]);
           // Straight back down beside the takeoff, a wall, or too hard: no landing.
           if (hard > LAND_HARD || t < 0.1 || (n[1] < 0.35 && hard > 0.35 * v)) break;
           const qx = x + hx * s, qy = y + hy * s, qz = z + hz * s;
+          if (path.length < 6 && this.#rail(i, dx * STEP, dy * STEP, dz * STEP)) break;
           const j = this.node(qx, qy, qz, n[0], n[1], n[2], this.#part[0]);
-          if (j >= 0 && j !== i && this.#fits(P[o], P[o + 1], P[o + 2], P[o + 3], P[o + 4], P[o + 5], dx, dy, dz, path)) list.push({ to: j, cost: Math.hypot(qx - P[o], qy - P[o + 1], qz - P[o + 2]) * 1.15 + JUMP_COST + 2 * Math.max(0, hard - LAND_SOFT), v, path });
+          if (j >= 0 && j !== i && this.#fits(P[o], P[o + 1], P[o + 2], P[o + 3], P[o + 4], P[o + 5], dx, dy, dz, path)) found.push((list[q] = { to: j, barely: q > 0 && list[q - 1] === null, cost: Math.hypot(qx - P[o], qy - P[o + 1], qz - P[o + 2]) * 1.15 + JUMP_COST + 2 * Math.max(0, hard - LAND_SOFT), v, path }));
           break;
         }
         x += hx;
         y += hy;
         z += hz;
-        vy -= GRAVITY * dt;
+        vx *= slow;
+        vy = wy;
+        vz *= slow;
         path.push(x, y, z);
         if (y < -5) break;
       }
     }
-    return list;
+    return found;
   }
 }
 
@@ -487,11 +559,16 @@ export interface WayOptions {
   avoid?: Float32Array;
   jumpCost?: number;
   ground?: number;
+  // How much less a fast stretch costs than its length (0 not, 1 its time), and the straight-line guess with it.
+  fast?: number;
+  // Cost of a jump off a road that goes on.
+  off?: number;
+  guess?: number;
 }
 
 // The way from the start through each group's gates to the finish, or null (info.why says what stopped it).
 export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x: number; y: number; z: number }, heading: [number, number, number], info: WayInfo = {}, opt: WayOptions = {}): WayPoint[] | null {
-  const t0 = performance.now(), ms = opt.ms ?? 20_000, extraJump = (opt.jumpCost ?? JUMP_COST) - JUMP_COST, groundCost = opt.ground ?? GROUND_COST;
+  const t0 = performance.now(), ms = opt.ms ?? 20_000, extraJump = (opt.jumpCost ?? JUMP_COST) - JUMP_COST, groundCost = opt.ground ?? GROUND_COST, fast = opt.fast ?? 0, guess = opt.guess ?? 1, off = opt.off ?? 0;
   info.legs = info.jumps = 0;
   if (!finish.length) return (info.why = 'no finish'), null;
   const n = new Float32Array(3), part = new Int32Array(1);
@@ -525,12 +602,13 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
     from = starts[l];
     const gates = targets[l], blocks = clusters(gates), left = ms - (performance.now() - t0);
     let found: Map<number, number> | null = null, count = 0;
-    // The best way first; failing that in time, any way, and then one that is only possible on paper.
-    for (const [greed, loose, share] of [[GREED, false, 0.4], [GREED * 2, false, 0.6], [GREED * 2, true, 1]] as const) {
+    // The best way first; failing that, one with jumps that take a little more speed than a car should have there, and
+    // more off the road; and then one that is only possible on paper.
+    for (const [greed, loose, share, faster, wide] of [[GREED, false, 0.4, 1, 1], [GREED * 2, false, 0.6, 1.25, 3], [GREED * 2, true, 1, 1, 3]] as const) {
     const t1 = performance.now(), most = Math.max(LEG_MS, (left * share) / Math.max(1, (targets.length - l) * 0.5));
     count = 0;
     // Places and takeoffs off the road left to look at.
-    let ground = loose ? OFF_ROAD * 3 : OFF_ROAD, scenery = ground * 2, leaps = ground / 6;
+    let ground = OFF_ROAD * wide, scenery = ground * 2, leaps = ground / 6;
     const leg: Leg = { cost: new Float32Array(0), v: new Float32Array(0), prev: new Int32Array(0), done: new Uint8Array(0), flight: new Map(), ends: new Map() };
     grow(leg, s.size + 4096);
     legs[l] = leg;
@@ -542,13 +620,13 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
     const h = (i: number) => {
       let m = Infinity;
       for (const b of blocks) m = Math.min(m, away(b, i));
-      return greed * m ** 0.5;
+      return greed * guess * m ** 0.5;
     };
     const heap = new Heap();
     for (const [i, c] of from) {
       leg.cost[i] = c;
       leg.prev[i] = -1;
-      leg.v[i] = l > 0 ? legs[l - 1].ends.get(i)!.v : fall > 3 ? Math.min(60, (2 * GRAVITY * fall) ** 0.5) : 0;
+      leg.v[i] = l > 0 ? legs[l - 1].ends.get(i)!.v : fall > 3 ? Math.min(60, (2 * FALL * fall) ** 0.5) : 0;
       heap.push(c + h(i), i);
     }
     // The search ends a little after the cheapest way through a gate: the next leg goes on from every way found.
@@ -559,7 +637,7 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
       if (q < 0) {
         // Across a gate, or at the start line.
         const end = l > 0 ? legs[l - 1].ends.get(i) : undefined;
-        if (!end) return i === first ? heading : null;
+        if (!end) return i === first ? [...heading] : null;
         q = end.prev;
         fl = end.flight ?? undefined;
       }
@@ -613,16 +691,24 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
         const o6 = i * 6, spot = `${Math.floor(P[o6] / LAUNCH)},${Math.floor(P[o6 + 1] / LAUNCH)},${Math.floor(P[o6 + 2] / LAUNCH)},${Math.round(Math.atan2(dir[0], dir[2]) / (30 * RAD))}`;
         if (launched.has(spot)) continue;
         launched.add(spot);
-        const fastest = loose ? Math.max(30, Math.min(130, (28 * (c0 + 5)) ** 0.5)) : Math.max(18, leg.v[i] * 1.12);
+        // The top of a rail or a wall is no takeoff, and a car gets little further off a wall it runs up.
+        if (!loose && s.narrow(i, dir)) continue;
+        const leaves = off && (dir[1] > 0.8 || s.goesOn(i, dir)) ? off : 0;
+        const fastest = loose ? Math.max(30, Math.min(130, (28 * (c0 + 5)) ** 0.5)) : Math.max(18, leg.v[i] * JUMP_MOST * faster);
         const o = i * 6, nx = P[o + 3], ny = P[o + 4], nz = P[o + 5];
+        // A car leaves a ramp along its very end, which is steeper than the last few points of it together.
+        const sink = nx * dir[0] + ny * dir[1] + nz * dir[2], flat = Math.sqrt(1 - Math.min(0.99, sink * sink));
+        dir[0] = (dir[0] - nx * sink) / flat;
+        dir[1] = (dir[1] - ny * sink) / flat;
+        dir[2] = (dir[2] - nz * sink) / flat;
         for (const turn of s.kind[i] ? [0] : [0, -20 * RAD, 20 * RAD]) {
           const cs = Math.cos(turn), sn = Math.sin(turn);
           // Turned about the surface's normal.
           const wx = ny * dir[2] - nz * dir[1], wy = nz * dir[0] - nx * dir[2], wz = nx * dir[1] - ny * dir[0];
-          for (const f of s.flights(i, dir[0] * cs + wx * sn, dir[1] * cs + wy * sn, dir[2] * cs + wz * sn, fastest, loose)) {
+          for (const f of s.flights(i, dir[0] * cs + wx * sn, dir[1] * cs + wy * sn, dir[2] * cs + wz * sn, loose ? 0 : leg.v[i] * JUMP_LEAST, fastest)) {
             const av = opt.avoid?.[f.to] ?? 0;
             // Slower than it gets there: braked for.
-            reach(i, f.to, c0 + f.cost + extraJump + av + (turn ? 6 : 0) + slowed(leg.v[i], f.v), Math.min(leg.v[i], f.v), f);
+            reach(i, f.to, c0 + f.cost + (f.barely ? BARELY : 0) + extraJump + leaves + av + (turn ? 6 : 0) + slowed(leg.v[i], f.v), Math.min(leg.v[i], f.v), f);
           }
         }
         continue;
@@ -631,14 +717,16 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
       leg.done[i] = 1;
       if (s.kind[i] === 2 ? --ground < 0 : s.kind[i] === 1 && --scenery < 0) continue;
       let edge = false, ahead = -1;
-      const m1 = before(l, i, BEND_BACK), m2 = before(l, m1, BEND_BACK), v0 = leg.v[i];
+      const v0 = leg.v[i], back = BENDS.map((m) => before(l, i, m)), mids = back.map((m, q) => before(l, m, BENDS[q]));
+      // Close enough to a gate that a step may go through it (a way into a place that is done already may, too).
+      const gate = blocks.some((b) => away(b, i) < 40);
       for (let k = 0; k < 8; k++) {
         const j = s.step(i, k);
         if (j === -1) {
           edge = true;
           if (dir) ahead = Math.max(ahead, s.along(i, k, dir));
         }
-        if (j < 0) continue;
+        if (j < 0 || (leg.done[j] && !gate)) continue;
         const a = i * 6, b = j * 6;
         const dx = P[b] - P[a], dy = P[b + 1] - P[a + 1], dz = P[b + 2] - P[a + 2], d = Math.hypot(dx, dy, dz) || 1e-3;
         const ny = P[b + 4];
@@ -647,24 +735,32 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
           const cos = (dx * dir[0] + dy * dir[1] + dz * dir[2]) / d;
           if (cos < 0.3) c += TURN_COST * (0.3 - cos);
         }
+        if (l === 0) {
+          const f = first * 6, ox = P[b] - P[f], oy = P[b + 1] - P[f + 1], oz = P[b + 2] - P[f + 2], out = Math.hypot(ox, oy, oz);
+          if (out < START_RUN) c += START_TURN * Math.max(0, 0.75 - (ox * heading[0] + oy * heading[1] + oz * heading[2]) / (out || 1));
+        }
         c += opt.avoid?.[j] ?? 0;
         // How fast a car gets there, and what the bend so far takes off that.
-        let v = Math.sqrt(Math.max(9, v0 * v0 + 2 * (19.3 - 0.099 * v0 - (GRAVITY * dy) / d) * d));
-        if (m2 !== m1) {
-          const e = m1 * 6, f = m2 * 6;
+        let v = Math.sqrt(Math.max(9, v0 * v0 + 2 * (THRUST - DRAG * v0 - (GRAVITY * dy) / d) * d));
+        const cut = CUT + CUT_ROOM * roomAt(s, j, room);
+        let most = TOP;
+        for (let q = 0; q < BENDS.length; q++) {
+          const e = back[q] * 6, f = mids[q] * 6;
+          if (e === f) break;
           const px = P[e] - P[f], py = P[e + 1] - P[f + 1], pz = P[e + 2] - P[f + 2], qx = P[b] - P[e], qy = P[b + 1] - P[e + 1], qz = P[b + 2] - P[e + 2];
-          const lp = Math.hypot(px, py, pz) || 1, lq = Math.hypot(qx, qy, qz) || 1;
+          const lp = Math.hypot(px, py, pz) || 1, lq = Math.hypot(qx, qy, qz) || 1, len = (lp + lq) / 2;
           const turned = Math.acos(Math.max(-1, Math.min(1, (px * qx + py * qy + pz * qz) / (lp * lq))));
           // Bends out of the surface's plane (a loop, a dip) take no grip.
           const up = Math.abs((qx / lq - px / lp) * P[b + 3] + (qy / lq - py / lp) * ny + (qz / lq - pz / lp) * P[b + 5]);
-          const most = holds(Math.max(0, turned - up - 0.12) / ((lp + lq) / 2));
-          if (v > most) {
-            c += slowed(v, most);
-            v = most;
-          }
+          most = Math.min(most, holds(Math.max(0, turned - up - (2 * cut) / len) / len));
+        }
+        if (v > most) {
+          c += slowed(v, most);
+          v = most;
         }
         if (!loose && ny < 0.3 && v < (ny < -0.3 ? CEILING_SPEED : WALL_SPEED)) continue;
         if (v < PACE) c += 0.5 * d * (PACE / Math.max(8, v) - 1);
+        else if (fast) c -= (c - c0 > d ? d : c - c0) * (1 - (PACE / v) ** fast);
         reach(i, j, c, v, null);
       }
       if (edge && ahead > 0.85) heap.push(c0 + JUMP_COST + extraJump + h(i), -i - 1);
@@ -718,5 +814,3 @@ export function findWay(s: Surface, groups: Gate[][], finish: Gate[], start: { x
   if (fall > 3) for (let y = 0; y < fall; y += JUMP_PIECE) rev.push({ x: start.x, y: start.y - fall + Math.max(0.1, y), z: start.z, nx: 0, ny: 1, nz: 0, air: true, v: 0, gate: -1, node: -1 });
   return rev.reverse();
 }
-
-
