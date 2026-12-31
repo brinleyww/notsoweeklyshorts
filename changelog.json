@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.43",
+        "changes": [
+            "2027 now begins at exactly 1:01 of the New Year song"
+        ]
+    },
+    {
         "version": "v15.42",
         "changes": [
             "New limited role: FRONT ROW, for everyone who is on the site at the moment the Holiday Campaign opens. It comes by itself, and nobody can earn it later",

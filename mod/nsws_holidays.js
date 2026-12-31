@@ -7,7 +7,7 @@
     const SONG = "2Ax_EIb1zks";
     const SONG_NAME = "TheFatRat - Xenogenesis";
     const NAME_MS = 7000; // how long the song's name shows
-    const SONG_MARK = 60; // the second of the song that lands on midnight
+    const SONG_MARK = 61; // the second of the song that lands on midnight
     const YEAR = 2027;
     const KEY = "nsws_holidays";
     const CARD_MS = 24 * 3600e3 * 40;
@@ -299,7 +299,7 @@ body:has(.track-info-ui,.game-ui,.settings-menu-ui,.customization-ui,.track-sele
         view.time = time;
         row.append(when, time);
         body.appendChild(row);
-        body.appendChild(toggle("Play the New Year song", SONG_NAME + " starts one minute before midnight, so 1:00 of the song is " + YEAR + ". It needs the game's music on.", "song"));
+        body.appendChild(toggle("Play the New Year song", SONG_NAME + " starts 61 seconds before midnight, so 1:01 of the song is " + YEAR + ". It needs the game's music on.", "song"));
         body.appendChild(el("h2", null, "While driving"));
         body.appendChild(toggle("Holiday effects while driving", "Off leaves races as they always were: no snow, ice, Santa hat or countdown.", "drive"));
         if (state.drive) {

@@ -50,7 +50,7 @@
         [15, 12.4167, "HolyDay", "December"],
     ];
     const MONTHS = ["December", "November", "October", "September", "August", "July", "June"];
-    const DARK_MS = 60e3; // the countdown takes over an idle main menu from here
+    const DARK_MS = 61e3; // the countdown takes over an idle main menu from here
     const SEEN = "nsws_campaign_drop", TOWN = "nsws_campaign_town";
     const calm = matchMedia("(prefers-reduced-motion:reduce)");
 
