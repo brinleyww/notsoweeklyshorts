@@ -10777,6 +10777,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     const n = l.get(this, ie, "f");
                     l.set(this, ie, e, "f"),
                     self.TM?.hud?.state(this, e),
+                    window.__nswsGps?.state(this, e),
                     (e.rocket || e.rocketFx || this.__rocketFx) && window.__nswsRocketFx?.state(this, e, n, t);
                     if (this.__pracCam) {
                         const p = this.__pracCam
@@ -31773,7 +31774,13 @@ window.__nswsAutoGhostNote = function(trackId) {
                     const s = TrackDataImporterLegacy.withoutMetadata(e);
                     return null != s ? s : null
                 }
+                // A track's GPS triggers sit behind the end of its code (mod/nsws_gps.js).
                 static fromExportString(exportString) {
+                    const loaded = TrackData.fromCode(exportString);
+                    return loaded && window.__nswsGps?.read(loaded.trackData, exportString, (e => Base62.decode(e))),
+                    loaded
+                }
+                static fromCode(exportString) {
                     const exportStringWithoutWhitespace = exportString.replace(/\s+/g, "");
                     if (null != self.TM && exportStringWithoutWhitespace.startsWith(self.TM.EXPORT_PREFIX))
                         return self.TM.fromExport(exportStringWithoutWhitespace, tmCtx());
@@ -47238,6 +47245,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ,
         Ja = function() {
+            window.__nswsGps?.stop();
             const e = C.get(this, zr, "f").camera == C.get(this, wa, "f").cameraCockpit;
             C.get(this, wa, "f").dispose(),
             C.set(this, wa, C.get(this, _r, "m", Xa).call(this, e), "f")
@@ -48691,6 +48699,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 e && C.get(this, Pr, "f").clear(),
                 C.get(this, Ir, "f").clearMountains(),
                 C.get(this, ya, "f").dispose(),
+                window.__nswsGps?.close(),
                 C.get(this, wa, "f").dispose();
                 for (const e of C.get(this, xa, "f"))
                     e.car?.dispose(),
@@ -49006,6 +49015,15 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.get(this, ma, "f").setResetCheckpointAvailable(C.get(this, _r, "m", ja).call(this)),
                 C.get(this, Ga, "f")?.update(),
                 cupFrameHook?.(this, n),
+                // Solo races only: a session's cameras and cars are Cuppa's.
+                null == C.get(this, Sa, "f") && window.__nswsGps?.frame({
+                    car: C.get(this, wa, "f"),
+                    view: C.get(this, zr, "f"),
+                    data: C.get(this, Yr, "f"),
+                    dt: n,
+                    paused: !t,
+                    make: () => new VisualCar(null,C.get(this, Pr, "f").getStartTransform(),null,null,C.get(this, zr, "f"),C.get(this, Nr, "f"),C.get(this, Ir, "f"),C.get(this, Pr, "f"),C.get(this, Yr, "f"),C.get(this, Gr, "f"),null)
+                }),
                 n > 0 && "practice" != C.get(this, Zr, "f") && C.get(this, wa, "f").hasStarted() && !C.get(this, wa, "f").hasFinished() && window.__nswsTraffic?.drive?.(C.get(this, Yr, "f").getId()),
                 C.get(this, Ir, "f").update(C.get(this, Pr, "f")),
                 C.get(this, Lr, "f").update(n, C.get(this, zr, "f").camera, C.get(this, Pr, "f").sunDirection),

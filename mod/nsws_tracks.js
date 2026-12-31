@@ -535,8 +535,9 @@
 
     async function readBeHeader(code) {
         const b62 = base62();
-        const outer = b62.decode(code.slice(BE_PREFIX.length));
+        let outer = b62.decode(code.slice(BE_PREFIX.length));
         if (!outer) throw new Error("bad base62");
+        outer = window.__nswsGps?.strip(outer) ?? outer;
         const inner = b62.decode(utf8(await inflate(outer, 4 * MAX_PACK_BYTES)));
         if (!inner) throw new Error("bad base62");
         // Name, author and environment sit in the first ~520 bytes.

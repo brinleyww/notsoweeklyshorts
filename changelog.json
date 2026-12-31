@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.41",
+        "changes": [
+            "Tracks with GPS triggers made in Better Editor now play their GPS when you race them",
+            "Fixed tracks with a GPS not saving to My Tracks (it said the code was damaged)"
+        ]
+    },
+    {
         "version": "v15.40",
         "changes": [
             "2026 Wrapped: fixed the red discs on the back of your car. The glow now has the shape of your car's own brake lights",
