@@ -30,6 +30,8 @@ const VOTE_STAR_MIN = 3;
 const FAN_FAVORITE_MIN = 10;
 // How long the list of FAN FAVORITE holders is kept when no vote comes in (a builder may claim their name meanwhile).
 const FANS_TTL_MS = 5 * 60_000;
+// The rows of `lists` are worked out from their tables again after this long.
+const LIST_TTL_MS = 86_400_000;
 const MAX_AUTHOR = 200;
 const MAX_KEPT_TRACKS = 5000;
 const TAG_COUNTS_MS = 6 * 3600_000;
@@ -436,8 +438,14 @@ export class Accounts extends DurableObject {
         }
         // id 0: the last scan of everybody (wrappedSite). id 1: { userId: WRs held } as 2026 ended (keepWrs2026).
         this.sql.exec("CREATE TABLE IF NOT EXISTS wrapped_site (id INTEGER PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL)");
+        // Ready-made copies of what several whole tables hold (wrs, votes, authors, recruits, fans). This object leaves memory
+        // after a few idle seconds, so the tables would be read again a couple of thousand times a day.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS lists (k TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL) WITHOUT ROWID");
         this.wrs2026 = null;
         this.fans = null;
+        this.votes = null;
+        this.authors = null;
+        this.recruits = null;
         this.tally = null;
         this.top = null;
         this.wrs = null;
@@ -472,17 +480,45 @@ export class Accounts extends DurableObject {
         return { grind: stats };
     }
 
+    // A ready-made list, or null when there is none or it is due to be worked out again.
+    list(k, ttl = LIST_TTL_MS) {
+        const row = this.sql.exec("SELECT at, data FROM lists WHERE k = ?", k).toArray()[0];
+        return row && Date.now() - row.at < ttl ? { at: row.at, data: JSON.parse(row.data) } : null;
+    }
+
+    // rebuilt: worked out from the tables just now, not only brought up to date.
+    saveList(k, data, rebuilt = false) {
+        this.sql.exec(`INSERT INTO lists (k, at, data) VALUES (?, ?, ?)
+            ON CONFLICT(k) DO UPDATE SET data = excluded.data${rebuilt ? ", at = excluded.at" : ""}`, k, Date.now(), JSON.stringify(data));
+    }
+
+    dropList(k) {
+        this.sql.exec("DELETE FROM lists WHERE k = ?", k);
+    }
+
     // Every WR row, kept in memory: boards are read all the time and almost never change their leader.
+    // Anything that changes wrs, wr_king, wr_dropped or wr_kept calls saveWrs after.
     wrTable() {
-        if (!this.wrs) {
+        const saved = this.wrs ? null : this.list("wrs")?.data;
+        if (saved) {
+            this.wrs = new Map(saved.wrs.map((r) => [r.track, r]));
+            this.king = saved.king;
+            this.dropped = new Set(saved.dropped);
+            this.kept = saved.kept && new Set(saved.kept);
+        } else if (!this.wrs) {
             this.wrs = new Map();
             for (const r of this.sql.exec("SELECT track, week, user_id, nickname, frames, at FROM wrs")) this.wrs.set(r.track, r);
             this.king = this.sql.exec("SELECT user_id, since, before FROM wr_king WHERE id = 0").toArray()[0] ?? null;
             this.dropped = new Set(this.sql.exec("SELECT track FROM wr_dropped").toArray().map((r) => r.track));
             const kept = this.sql.exec("SELECT track FROM wr_kept").toArray().map((r) => r.track);
             this.kept = kept.length ? new Set(kept) : null;
+            this.saveWrs(true);
         }
         return this.wrs;
+    }
+
+    saveWrs(rebuilt = false) {
+        this.saveList("wrs", { wrs: [...this.wrs.values()], king: this.king, dropped: [...this.dropped], kept: this.kept && [...this.kept] }, rebuilt);
     }
 
     wrCount(userId) {
@@ -518,6 +554,7 @@ export class Accounts extends DurableObject {
         const table = this.wrTable();
         const touched = new Set();
         const now = Date.now();
+        let changed = false;
         this.ctx.storage.transactionSync(() => {
             for (const e of entries) {
                 if (!HEX64.test(e?.track ?? "") || !Number.isSafeInteger(e.week) || this.dropped.has(e.track)) continue;
@@ -528,6 +565,7 @@ export class Accounts extends DurableObject {
                     this.sql.exec("DELETE FROM wrs WHERE track = ?", e.track);
                     table.delete(e.track);
                     touched.add(old.user_id);
+                    changed = true;
                     continue;
                 }
                 const nickname = text(e.nickname, MAX_NICK);
@@ -541,13 +579,16 @@ export class Accounts extends DurableObject {
                         frames = excluded.frames, at = excluded.at`,
                     row.track, row.week, row.user_id, row.nickname, row.frames, row.at);
                 table.set(e.track, row);
+                changed = true;
                 if (old?.user_id !== e.userId) {
                     touched.add(e.userId);
                     if (old) touched.add(old.user_id);
                 }
             }
         });
-        return { retags: touched.size ? this.crown(touched) : [] };
+        const retags = touched.size ? this.crown(touched) : [];
+        if (changed) this.saveWrs();
+        return { retags };
     }
 
     // tracks: every board still in a week, from the owner's page. WRs on any other board stop counting and
@@ -568,6 +609,8 @@ export class Accounts extends DurableObject {
             });
             this.kept = keep;
             this.tally = null;
+            this.dropList("fans");
+            this.saveWrs();
         }
         const back = [...this.dropped].filter((t) => keep.has(t));
         const gone = [...table.values()].filter((w) => !keep.has(w.track));
@@ -588,7 +631,9 @@ export class Accounts extends DurableObject {
                 touched.add(w.user_id);
             }
         });
-        return { dropped: gone.length, retags: [...(touched.size ? this.crown(touched) : []), ...this.fanRetags(fans)] };
+        const retags = touched.size ? this.crown(touched) : [];
+        this.saveWrs();
+        return { dropped: gone.length, retags: [...retags, ...this.fanRetags(fans)] };
     }
 
     // Saves the author lines if they differ from the stored ones; true when they did.
@@ -599,21 +644,35 @@ export class Accounts extends DurableObject {
             const line = text(author, MAX_AUTHOR).trim();
             if (keep.has(track) && line) lines.set(track, line);
         }
-        const stored = this.sql.exec("SELECT track, author FROM track_authors").toArray();
-        if (stored.length === lines.size && stored.every((r) => lines.get(r.track) === r.author)) return false;
+        const stored = this.trackAuthors();
+        if (stored.size === lines.size && [...stored].every(([track, author]) => lines.get(track) === author)) return false;
         this.ctx.storage.transactionSync(() => {
             this.sql.exec("DELETE FROM track_authors");
             for (const [track, author] of lines) this.sql.exec("INSERT INTO track_authors (track, author) VALUES (?, ?)", track, author);
         });
+        this.authors = lines;
+        this.saveList("authors", [...lines]);
         return true;
+    }
+
+    trackAuthors() {
+        if (this.authors) return this.authors;
+        const saved = this.list("authors")?.data;
+        this.authors = new Map(saved ?? this.sql.exec("SELECT track, author FROM track_authors").toArray().map((r) => [r.track, r.author]));
+        if (!saved) this.saveList("authors", [...this.authors], true);
+        return this.authors;
     }
 
     // Accounts wearing FAN FAVORITE: whoever built the most voted track of any week, once that track has
     // FAN_FAVORITE_MIN votes. Tracks tied at the top all count, and the role goes when the track is passed.
     fanFavorites() {
         const tally = this.voteResults();
+        if (!this.fans) {
+            const saved = this.list("fans", FANS_TTL_MS);
+            if (saved) this.fans = { tally, at: saved.at, ids: new Set(saved.data) };
+        }
         if (this.fans?.tally === tally && Date.now() - this.fans.at < FANS_TTL_MS) return this.fans.ids;
-        const authors = new Map(this.sql.exec("SELECT track, author FROM track_authors").toArray().map((r) => [r.track, r.author]));
+        const authors = this.trackAuthors();
         const ids = new Set();
         for (const w of Object.values(tally)) {
             const top = Math.max(0, ...Object.values(w.votes));
@@ -623,6 +682,7 @@ export class Accounts extends DurableObject {
             }
         }
         this.fans = { tally, at: Date.now(), ids };
+        this.saveList("fans", [...ids], true);
         return ids;
     }
 
@@ -646,6 +706,7 @@ export class Accounts extends DurableObject {
     // Chat retags for accounts that got or lost FAN FAVORITE since before. One who lost it takes it off.
     fanRetags(before) {
         this.fans = null;
+        this.dropList("fans");
         const after = this.fanFavorites();
         const moved = [...before].filter((id) => !after.has(id)).concat([...after].filter((id) => !before.has(id)));
         for (const id of moved) if (!after.has(id) && this.tagProfile(id).equipped === "favorite") this.setEquipped(id, null);
@@ -656,6 +717,19 @@ export class Accounts extends DurableObject {
         return Object.fromEntries(this.sql.exec("SELECT week, track FROM track_votes WHERE user_id = ?", userId).toArray().map((r) => [r.week, r.track]));
     }
 
+    // { week: { track: [votes, when the last one came] } } over every vote, also for boards no longer in a week.
+    voteCounts() {
+        this.votes ??= this.list("votes")?.data;
+        if (!this.votes) {
+            this.votes = {};
+            for (const r of this.sql.exec("SELECT week, track, COUNT(*) AS n, MAX(at) AS last FROM track_votes GROUP BY week, track")) {
+                (this.votes[r.week] ??= {})[r.track] = [r.n, r.last];
+            }
+            this.saveList("votes", this.votes, true);
+        }
+        return this.votes;
+    }
+
     // { week: { votes: { track: n }, total, star, stars } }. Once the week has VOTE_STAR_MIN votes, every track tied
     // for the most votes is in stars. star is one of them (the first to get there) for pages from before stars.
     voteResults() {
@@ -663,12 +737,14 @@ export class Accounts extends DurableObject {
         this.wrTable();
         const weeks = {};
         const last = {};
-        for (const r of this.sql.exec("SELECT week, track, COUNT(*) AS n, MAX(at) AS last FROM track_votes GROUP BY week, track")) {
-            if (this.dropped.has(r.track) || (this.kept && !this.kept.has(r.track))) continue;
-            const w = weeks[r.week] ??= { votes: {}, total: 0, star: null };
-            w.votes[r.track] = r.n;
-            w.total += r.n;
-            last[r.track] = r.last;
+        for (const [week, tracks] of Object.entries(this.voteCounts())) {
+            for (const [track, [n, at]] of Object.entries(tracks)) {
+                if (this.dropped.has(track) || (this.kept && !this.kept.has(track))) continue;
+                const w = weeks[week] ??= { votes: {}, total: 0, star: null };
+                w.votes[track] = n;
+                w.total += n;
+                last[track] = at;
+            }
         }
         for (const w of Object.values(weeks)) {
             if (w.total < VOTE_STAR_MIN) continue;
@@ -694,7 +770,19 @@ export class Accounts extends DurableObject {
             if (played !== true) return { check: live };
             this.sql.exec("INSERT OR IGNORE INTO vote_played (user_id, week) VALUES (?, ?)", userId, week);
         }
-        this.sql.exec("INSERT OR REPLACE INTO track_votes (user_id, week, track, at) VALUES (?, ?, ?, ?)", userId, week, track, Date.now());
+        const counts = this.voteCounts();
+        const before = this.sql.exec("SELECT track FROM track_votes WHERE user_id = ? AND week = ?", userId, week).toArray()[0]?.track;
+        const now = Date.now();
+        this.sql.exec("INSERT OR REPLACE INTO track_votes (user_id, week, track, at) VALUES (?, ?, ?, ?)", userId, week, track, now);
+        if (before && before !== track) {
+            // When the track left behind got its last vote is only in the table.
+            this.votes = null;
+            this.dropList("votes");
+        } else {
+            const board = counts[week] ??= {};
+            board[track] = [(board[track]?.[0] ?? 0) + (before ? 0 : 1), now];
+            this.saveList("votes", counts);
+        }
         this.tally = null;
         return { votes: this.votesOf(userId), weeks: this.voteResults(), retags: this.fanRetags(fans) };
     }
@@ -1034,10 +1122,15 @@ export class Accounts extends DurableObject {
 
     topRecruiters() {
         if (this.top && Date.now() - this.top.at < TOP_TTL_MS) return this.top.list;
-        const list = this.sql.exec(
-            `SELECT referrer, COUNT(*) AS n, MIN(confirmed) AS first FROM referrals WHERE confirmed IS NOT NULL
-            GROUP BY referrer ORDER BY n DESC, first LIMIT ?`, TOP_RECRUITERS,
-        ).toArray().map((r) => ({ nickname: this.nicknameOf(r.referrer) || "Unknown", referrals: r.n }));
+        this.recruits ??= this.list("recruits")?.data;
+        if (!this.recruits) {
+            this.recruits = this.sql.exec(
+                `SELECT referrer, COUNT(*) AS n, MIN(confirmed) AS first FROM referrals WHERE confirmed IS NOT NULL
+                GROUP BY referrer ORDER BY n DESC, first LIMIT ?`, TOP_RECRUITERS,
+            ).toArray().map((r) => [r.referrer, r.n]);
+            this.saveList("recruits", this.recruits, true);
+        }
+        const list = this.recruits.map(([referrer, n]) => ({ nickname: this.nicknameOf(referrer) || "Unknown", referrals: n }));
         this.top = { at: Date.now(), list };
         return list;
     }
@@ -1180,7 +1273,11 @@ export class Accounts extends DurableObject {
     // Called by the Worker after an upload to an NSWS board: the upload confirms a referral.
     uploaded(userId) {
         const cursor = this.sql.exec("UPDATE referrals SET confirmed = ? WHERE referred = ? AND confirmed IS NULL", Date.now(), userId);
-        if (cursor.rowsWritten > 0) this.top = null;
+        if (cursor.rowsWritten > 0) {
+            this.top = null;
+            this.recruits = null;
+            this.dropList("recruits");
+        }
         return Math.round(this.hoursOf(userId) * 3600);
     }
 

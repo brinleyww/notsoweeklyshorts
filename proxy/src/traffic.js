@@ -60,7 +60,7 @@ const STATES = new Set(["menu", "race", "editor", "watch", "garage"]);
 const DRIVER_STATS = ["runtime", "driving", "opens", "attempts", "finishes", "lastSeen"];
 const DRIVER_TOP = 25;
 
-// The free plan allows 5M SQLite rows read a day, and every stats query scans its whole range, so
+// The free plan allows 5M SQLite rows read a day, and a stats query reads every session of the open days, so
 // Race Control keeps what it fetched in the owner's browser and only asks again on Refresh.
 const RANGES = {
     day: { ms: DAY_MS, step: 600 },
@@ -79,6 +79,25 @@ const OPEN_INDEX_FROM = Date.UTC(2026, 9, 30);
 // holds at most 2 MB; past this the list is left out and a wake reads the sessions instead.
 const LIVE_FIELDS = ["id", "visitor", "account", "start", "last", "nickname", "country", "device", "os", "browser", "site"];
 const LIVE_MAX_CHARS = 500_000;
+
+// A day that ended this long ago is over: RESTORE_MS is the furthest back a beat still writes buckets. What Race Control reads
+// of it is then packed into one row of `packed` (see daysFrom), so its charts don't scan the tables each time.
+const SETTLE_MS = 4 * 60 * 60_000;
+const PACK_MAX_CHARS = 400_000;
+// What is packed: key is the column a day is found by, unit that column in milliseconds.
+const PACKS = {
+    buckets: {
+        key: "t", unit: BUCKET_S * 1000, order: "t",
+        fields: ["t", "runtime", "focus", "driving", "opens", "new_visitors", "peak", "attempts", "finishes", "uploads",
+            "replays", "clips", "editor", "garage", "standings", "online_s"],
+    },
+    sessions: {
+        key: "start", unit: 1, order: "start, rowid",
+        fields: ["visitor", "account", "start", "runtime", "focus", "driving", "attempts", "finishes", "repeat_visit",
+            "nickname", "country", "device", "os", "browser", "referrer", "site"],
+    },
+    track_days: { key: "day", unit: DAY_MS, order: "track", fields: ["day", "track", "attempts", "finishes", "uploads"] },
+};
 
 const SESSION_LENGTHS = [60, 300, 900, 1800, 3600, 7200];
 
@@ -237,6 +256,9 @@ export class TrafficStats extends DurableObject {
             ann INTEGER NOT NULL, voter TEXT NOT NULL, at INTEGER NOT NULL,
             PRIMARY KEY (ann, voter)) WITHOUT ROWID`);
         this.sql.exec("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS packed (
+            kind TEXT NOT NULL, day INTEGER NOT NULL, part INTEGER NOT NULL, data TEXT NOT NULL,
+            PRIMARY KEY (kind, day, part)) WITHOUT ROWID`);
         this.sql.exec("CREATE TABLE IF NOT EXISTS play_due (visitor TEXT PRIMARY KEY, seconds REAL NOT NULL) WITHOUT ROWID");
         // Visitors who were here when the Holiday Campaign opened, until Accounts has them.
         this.sql.exec("CREATE TABLE IF NOT EXISTS drop_due (visitor TEXT PRIMARY KEY) WITHOUT ROWID");
@@ -455,7 +477,7 @@ export class TrafficStats extends DurableObject {
     creditOnline(now) {
         const c = this.onlineCredit;
         if (c.people) {
-            for (let from = c.at; from < now;) {
+            for (let from = Math.max(c.at, now - SETTLE_MS); from < now;) {
                 const t = Math.floor(from / 1000 / BUCKET_S);
                 const to = Math.min(now, (t + 1) * BUCKET_S * 1000);
                 c.owed.set(t, (c.owed.get(t) ?? 0) + c.people * (to - from) / 1000);
@@ -662,6 +684,9 @@ export class TrafficStats extends DurableObject {
             attempts = attempts + ?, finishes = finishes + ?, nickname = COALESCE(?, nickname),
             account = COALESCE(?, account) WHERE id = ?`,
             now, runtime, focus, driving, ev.attempts, ev.finishes, b.nick, b.a, b.s);
+        // A tab still open from a day already packed: that day is packed again when Race Control next reads it.
+        const startDay = Math.floor(s.start / DAY_MS);
+        if (startDay < this.openDay(now)) this.sql.exec("DELETE FROM packed WHERE kind = 'sessions' AND day = ?", startDay);
 
         const counts = this.liveCounts(now);
         const online = counts.people;
@@ -908,18 +933,105 @@ export class TrafficStats extends DurableObject {
         return { online: sessions.length, away, pending, sessions, ring, now };
     }
 
+    // The first UTC day that can still change.
+    openDay(now) {
+        return Math.floor((now - SETTLE_MS) / DAY_MS);
+    }
+
+    // The rows of a PACKS table from `fromMs` on, in order. Each day that is over costs one row to read, and is packed the
+    // first time it is asked for; the days still open are read as they are.
+    *daysFrom(kind, fromMs) {
+        const { key, unit, order, fields } = PACKS[kind];
+        const open = this.openDay(Date.now());
+        const read = (from, to) => this.sql.exec(`SELECT ${fields.join(", ")} FROM ${kind} WHERE ${key} >= ? AND ${key} < ? ORDER BY ${order}`,
+            from * DAY_MS / unit, to * DAY_MS / unit).toArray();
+        const first = this.sql.exec(`SELECT MIN(${key}) AS k FROM ${kind}`).one().k;
+        if (first == null) return;
+        for (let day = Math.floor(Math.max(fromMs, first * unit) / DAY_MS); day < open; day++) {
+            const parts = this.sql.exec("SELECT data FROM packed WHERE kind = ? AND day = ? ORDER BY part", kind, day).toArray();
+            let rows = [];
+            if (parts.length) {
+                for (const part of parts) for (const values of JSON.parse(part.data)) rows.push(Object.fromEntries(fields.map((f, i) => [f, values[i]])));
+            } else {
+                rows = read(day, day + 1);
+                this.packDay(kind, day, rows);
+            }
+            for (const row of rows) if (row[key] * unit >= fromMs) yield row;
+        }
+        for (const row of read(open, Number.MAX_SAFE_INTEGER / DAY_MS)) if (row[key] * unit >= fromMs) yield row;
+    }
+
+    packDay(kind, day, rows) {
+        let part = 0;
+        let list = [];
+        let size = 0;
+        const save = () => this.sql.exec("INSERT INTO packed (kind, day, part, data) VALUES (?, ?, ?, ?)", kind, day, part++, `[${list.join(",")}]`);
+        for (const row of rows) {
+            const text = JSON.stringify(PACKS[kind].fields.map((f) => row[f]));
+            if (size + text.length > PACK_MAX_CHARS) {
+                save();
+                list = [];
+                size = 0;
+            }
+            list.push(text);
+            size += text.length + 1;
+        }
+        if (list.length) save();
+    }
+
+    readMeta(k) {
+        const row = this.sql.exec("SELECT v FROM meta WHERE k = ?", k).toArray()[0];
+        return row ? JSON.parse(row.v) : null;
+    }
+
+    saveMeta(k, value) {
+        this.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", k, JSON.stringify(value));
+    }
+
+    // The sums over every day before `next` are saved, so only the days since are added up.
     loadTotals() {
         if (this.totals) return this.totals;
-        const sums = this.sql.exec(
-            "SELECT COALESCE(SUM(COALESCE(online_s, runtime)), 0) AS online, COALESCE(SUM(opens), 0) AS opens FROM buckets WHERE t < ? OR t >= ?", ...SKIP_T).one();
-        const peak = this.sql.exec("SELECT t, peak FROM buckets WHERE t < ? OR t >= ? ORDER BY peak DESC, t ASC LIMIT 1", ...SKIP_T).toArray()[0];
-        this.totals = {
-            onlineTime: sums.online,
-            opens: sums.opens,
-            visitors: this.sql.exec("SELECT COUNT(*) AS n FROM visitors WHERE first < ? OR first >= ?", ...SKIP_MS).one().n,
-            peak: peak ? { online: peak.peak, t: peak.t } : null,
+        const skipped = (t) => t >= SKIP_T[0] && t < SKIP_T[1];
+        const sums = this.readMeta("totals") ?? {
+            next: 0, onlineTime: 0, opens: 0, peak: null,
+            // Each new visitor is also counted on its bucket; these are the ones who weren't.
+            visitors: this.sql.exec("SELECT COUNT(*) AS n FROM visitors WHERE first < ? OR first >= ?", ...SKIP_MS).one().n
+                - this.sql.exec("SELECT COALESCE(SUM(new_visitors), 0) AS n FROM buckets WHERE t < ? OR t >= ?", ...SKIP_T).one().n,
         };
-        return this.totals;
+        const open = this.openDay(Date.now());
+        let keep = null;
+        for (const b of this.daysFrom("buckets", sums.next * DAY_MS)) {
+            if (!keep && b.t * BUCKET_S * 1000 >= open * DAY_MS) keep = { ...sums, next: open };
+            if (skipped(b.t)) continue;
+            sums.onlineTime += b.online_s ?? b.runtime;
+            sums.opens += b.opens;
+            sums.visitors += b.new_visitors;
+            if (!sums.peak || b.peak > sums.peak.online) sums.peak = { online: b.peak, t: b.t };
+        }
+        keep ??= { ...sums, next: open };
+        if (open > sums.next) this.saveMeta("totals", keep);
+        const { next, ...totals } = sums;
+        return this.totals = totals;
+    }
+
+    // The local day with the most runtime. Like loadTotals, the best of the days that are over is saved.
+    busiestDay(tz) {
+        const key = "busiest:" + tz;
+        const saved = this.readMeta(key) ?? { next: 0, best: null };
+        const open = Math.floor(((Date.now() - SETTLE_MS) / 1000 + tz) / 86400);
+        const days = new Map();
+        for (const b of this.daysFrom("buckets", (saved.next * 86400 - tz) * 1000)) {
+            if (b.t >= SKIP_T[0] && b.t < SKIP_T[1]) continue;
+            const d = Math.floor((b.t * BUCKET_S + tz) / 86400);
+            const row = days.get(d) ?? { d, runtime: 0, opens: 0 };
+            row.runtime += b.runtime;
+            row.opens += b.opens;
+            days.set(d, row);
+        }
+        const best = (rows, from) => rows.reduce((top, r) => (top && top.runtime >= r.runtime ? top : r), from);
+        const over = best([...days.values()].filter((r) => r.d < open), saved.best);
+        if (open > saved.next) this.saveMeta(key, { next: open, best: over });
+        return best([...days.values()].filter((r) => r.d >= open), over);
     }
 
     async liveStats() {
@@ -946,7 +1058,8 @@ export class TrafficStats extends DurableObject {
         totals.peak = 0;
         const series = [];
         const heatCells = new Map();
-        for (const b of this.sql.exec("SELECT * FROM buckets WHERE t >= ? AND (t < ? OR t >= ?) ORDER BY t", startT, ...SKIP_T)) {
+        for (const b of this.daysFrom("buckets", startT * BUCKET_S * 1000)) {
+            if (b.t >= SKIP_T[0] && b.t < SKIP_T[1]) continue;
             b.newVisitors = b.new_visitors;
             for (const k of SUMMED) totals[k] += b[k];
             totals.peak = Math.max(totals.peak, b.peak);
@@ -971,8 +1084,7 @@ export class TrafficStats extends DurableObject {
 
         const firstBucket = this.sql.exec("SELECT MIN(t) AS t FROM buckets").one().t;
         const { peak: peakEver, visitors: visitorsEver } = this.loadTotals();
-        const busiestDay = this.sql.exec(`SELECT CAST((t * ${BUCKET_S} + ?) / 86400 AS INTEGER) AS d, SUM(runtime) AS runtime, SUM(opens) AS opens
-            FROM buckets WHERE t < ? OR t >= ? GROUP BY d ORDER BY runtime DESC LIMIT 1`, tz, ...SKIP_T).toArray()[0] ?? null;
+        const busiestDay = this.busiestDay(tz);
 
         const countries = new Map();
         const devices = new Map();
@@ -988,8 +1100,8 @@ export class TrafficStats extends DurableObject {
         let sessionCount = 0;
         let longest = null;
 
-        for (const s of this.sql.exec(`SELECT visitor, start, runtime, focus, driving, attempts, finishes, repeat_visit,
-                nickname, country, device, os, browser, referrer, site FROM sessions WHERE start >= ? AND (start < ? OR start >= ?)`, startMs, ...SKIP_MS)) {
+        for (const s of this.daysFrom("sessions", startMs)) {
+            if (s.start >= SKIP_MS[0] && s.start < SKIP_MS[1]) continue;
             sessionCount++;
             visitors.add(s.visitor);
             if (s.repeat_visit) returningOpens++;
@@ -1028,9 +1140,15 @@ export class TrafficStats extends DurableObject {
             set.add(s.visitor);
         }
 
-        const tracks = this.sql.exec(`SELECT track, SUM(attempts) AS attempts, SUM(finishes) AS finishes, SUM(uploads) AS uploads
-            FROM track_days WHERE day >= ? AND day <> ? GROUP BY track ORDER BY attempts DESC, finishes DESC LIMIT 20`,
-            Math.floor(startMs / DAY_MS), SKIP_DAY).toArray();
+        const perTrack = new Map();
+        for (const r of this.daysFrom("track_days", Math.floor(startMs / DAY_MS) * DAY_MS)) {
+            if (r.day === SKIP_DAY) continue;
+            const row = perTrack.get(r.track) ?? { track: r.track, attempts: 0, finishes: 0, uploads: 0 };
+            for (const k of ["attempts", "finishes", "uploads"]) row[k] += r[k];
+            perTrack.set(r.track, row);
+        }
+        const tracks = [...perTrack.values()]
+            .sort((a, b) => b.attempts - a.attempts || b.finishes - a.finishes || (a.track < b.track ? -1 : 1)).slice(0, 20);
 
         const nowG = Math.floor((now / 1000 + tz) / step);
         let firstG;
@@ -1074,13 +1192,8 @@ export class TrafficStats extends DurableObject {
         const thisFrom = Date.UTC(y, m, 1) - tz * 1000;
         const lastFrom = Date.UTC(y, m - 1, 1) - tz * 1000;
         const key = "mau:" + lastFrom;
-        const saved = this.sql.exec("SELECT v FROM meta WHERE k = ?", key).toArray()[0];
-        let lastMonth;
-        if (saved) lastMonth = JSON.parse(saved.v);
-        else {
-            lastMonth = this.activePeople(lastFrom, thisFrom);
-            this.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES (?, ?)", key, JSON.stringify(lastMonth));
-        }
+        let lastMonth = this.readMeta(key);
+        if (!lastMonth) this.saveMeta(key, lastMonth = this.activePeople(lastFrom, thisFrom));
         return { thisMonth: this.activePeople(thisFrom, now + 1), lastMonth };
     }
 
@@ -1103,7 +1216,8 @@ export class TrafficStats extends DurableObject {
             if (ra !== rb) parent.set(rb, ra);
         };
         const sites = new Set();
-        for (const s of this.sql.exec("SELECT visitor, account, site FROM sessions WHERE start >= ? AND start < ?", from, to)) {
+        for (const s of this.daysFrom("sessions", from)) {
+            if (s.start >= to) break;
             const v = "v" + s.visitor;
             if (!parent.has(v)) parent.set(v, v);
             if (s.account) {

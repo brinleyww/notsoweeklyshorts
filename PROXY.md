@@ -247,6 +247,13 @@ chat window shows "n online".
   18 -> 3 at 60 tabs. A beat itself still writes the same rows. Opens and goodbyes write
   one index row more, and the first beat in a new bucket writes up to two extra rows
   (at most 288 a day).
+- **What Race Control's charts cost.** A UTC day that ended over 4 hours ago (`SETTLE_MS`) is packed into the table `packed`
+  the first time a chart needs it: one row (more past 400,000 characters) for its buckets, one for its sessions, one
+  for its track counts. All-time totals and the busiest day are saved in `meta` up to the last finished day. So a load
+  reads the open days and a row or so for each older day. Before, every load scanned all buckets
+  several times and counted every visitor (about 88,000 rows on 2027-01-01). A beat from a tab opened on a packed day
+  drops that day's sessions, and the next load packs them again. The first load after the deploy packs every
+  bucket day and the sessions in its range, so it costs about as much as one load did before.
 
 `/nsws/stats`, `/nsws/live` and `/nsws/anticheat*` answer only the owner: the request
 body must hold the owner key (see "Owner access"). The page checks the same hash
@@ -834,6 +841,12 @@ belong to the account, not the device. `mod/nsws_tags.js` draws them; `TAGS` in
   only) on the first hover. `Accounts.tagCounts` applies `ownedTags`'s rules to whole
   tables, so it runs at most every 6 hours and is saved in `tag_counts`; the Worker
   keeps the reply in the colo cache and the browser for an hour.
+- **Ready-made lists.** Production drops `Accounts` from memory after about 10 idle seconds, and until 2027-01-01 each
+  wake read the vote, WR, board and author tables again: about 1,040 rows, some 2,000 times a day. Now
+  the table `lists` holds one JSON row for each: `wrs` (with the King, `wr_dropped` and `wr_kept`), `votes`, `authors`,
+  `recruits` (the top recruiters) and `fans` (who has FAN FAVORITE, for 5 minutes). Code that changes one of those tables must
+  save or drop its list in the same call. Each is worked out from its tables again after a day, which also fixes one left
+  stale by a hand edit or by rolling back to a Worker from before `lists`.
 - **Kinds of tag.** Shop tags are bought with points and kept for good. Reward
   tags (`RECRUITER`, `AMBASSADOR`, `HYPE TRAIN`) come free at 5, 15 and 30
   confirmed referrals. Discord tags (`NSWS WINNER`, `CLEAN SWEEP`,

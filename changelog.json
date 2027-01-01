@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.56",
+        "changes": [
+            "Chat, tags, clubs and the rest of the online features should stay up on busy days. The server was using up its free daily limit much faster than it needed to"
+        ]
+    },
+    {
         "version": "v15.55",
         "changes": [
             "TAS tool: drive the car yourself in slow motion, from the end of your inputs or from anywhere in the replay. What you drive is added to your inputs",
