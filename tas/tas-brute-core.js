@@ -239,7 +239,9 @@
    *
    * cfg: { groups: [{ name, members: [{ kind: 'box', box } | { kind: 'cp', k, boxes } | { kind: 'fin', boxes }] }],
    *        nogos: [{ name, box }], S, C, alpha (0 distance … 1 speed), mode ('check' | 'hit'), vref (km/h),
-   *        speed ('raw', the default | 'signed') }
+   *        speed ('raw', the default | 'signed'),
+   *        near: a group's members (how close the car is to them at the end is the distance; with no groups),
+   *        cost: what every change of keys inside the window takes off the score (the low input strategy) }
    *
    * The rules:
    *   - a group counts when it is the next one: a trigger box when the car's box overlaps it; a checkpoint
@@ -258,11 +260,14 @@
    * thrown backwards, or flying or sliding tail first, would otherwise count as slow; the sign is dropped.
    * With speed 'signed' it is kept: the game's number as it is.
    */
+  const OWN = CAR_RADIUS + Math.hypot(CAR_CENTER[0], CAR_CENTER[1], CAR_CENTER[2]) + 0.05;
+  const boxesOf = (members) => members.flatMap((m) => (m.kind === 'box' ? [m.box] : m.boxes));
   class Tracker {
     constructor(cfg) {
       this.cfg = cfg;
       this.raw = cfg.speed !== 'signed';
       this.n = cfg.groups.length;
+      this.inputs = 0;                              // the try's changes of keys (countInputs), when they cost something
       this.car = newBox();
       this.cur = new Float64Array(POSE);
       this.prev = new Float64Array(POSE);
@@ -395,15 +400,20 @@
       }
       if (best.hits < n) return false;
       // with every goal reached: the most its score can still become
-      const top = (v + jump + push * left) * 3.6, want = best.value;
+      const top = (v + jump + push * left) * 3.6, want = best.value + (cfg.cost || 0) * this.inputs;
       let T = g > 0 ? this.hitT[g - 1] : f;
       if (g < n) { const a = push / 2, b = v + jump; T = f + (way > 0 ? 1000 * (Math.sqrt(b * b + 4 * a * way) - b) / (2 * a) : 0) - 1; }
-      const D = (cfg.C - T) / 1000 * (cfg.vref || 10) / 3.6, V = cfg.mode === 'hit' && g === n ? this.hitV[n - 1] : top;
+      let D = (cfg.C - T) / 1000 * (cfg.vref || 10) / 3.6;
+      if (n === 0) {
+        D = 0;
+        if (cfg.near) { let d = Infinity; for (const b of boxesOf(cfg.near)) d = Math.min(d, pointBoxDist2(this.prev, b)); D = -Math.max(0, Math.sqrt(d) - OWN - far(left)); }
+      }
+      const V = cfg.mode === 'hit' && g === n ? this.hitV[n - 1] : top;
       return (1 - cfg.alpha) * D + cfg.alpha * V < want - 1e-6;
     }
     /** The least the car's own point has to move to touch the groups g to `to` - 1 one after the other (0: not known). */
     wayTo(g, to) {
-      const own = CAR_RADIUS + Math.hypot(CAR_CENTER[0], CAR_CENTER[1], CAR_CENTER[2]) + 0.05;
+      const own = OWN;
       const boxes = (k) => { const l = []; for (const m of this.cfg.groups[k].members) { const b = m.kind === 'box' ? [m.box] : m.boxes; if (!b || !b.length) return null; l.push(...b); } return l; };
       const at = boxes(g);
       if (!at) return 0;
@@ -424,12 +434,10 @@
     }
 
     /** The gap from the car's box (at the current pose) to the nearest member of group g. */
-    gapTo(g) {
+    gapTo(g) { return this.gapOf(this.cfg.groups[g].members); }
+    gapOf(members) {
       let best = Infinity;
-      for (const m of this.cfg.groups[g].members) {
-        const boxes = m.kind === 'box' ? [m.box] : m.boxes;
-        for (const b of boxes) best = Math.min(best, boxDistance(this.car, b));
-      }
+      for (const b of boxesOf(members)) best = Math.min(best, boxDistance(this.car, b));
       return best;
     }
 
@@ -443,8 +451,9 @@
       else if (n > 0) {
         s.D = (cfg.C - s.T) / 1000 * (cfg.vref || 10) / 3.6;
         if (cfg.mode === 'hit' && this.touch < 0) { s.V = this.hitV[n - 1]; s.at = s.T; }
-      }
+      } else if (cfg.near) { s.gap = this.gapOf(cfg.near); s.D = -s.gap; }
       s.value = (1 - cfg.alpha) * s.D + cfg.alpha * s.V;
+      if (cfg.cost) { s.inputs = this.inputs; s.value -= cfg.cost * this.inputs; }
       return s;
     }
   }
@@ -518,6 +527,24 @@
     });
   }
 
+  /** How many times the keys change from the tick before the window to the one after it. */
+  function countInputs(win, before, after) {
+    let n = 0, was = before;
+    for (let i = 0; i < win.length; i++) if (win[i] !== was) { n++; was = win[i]; }
+    return n + (after !== was ? 1 : 0);
+  }
+  /**
+   * The weights a mutation mode leaves: 'mixed' (new inputs and timings), 'inputs' (no timings), 'timing' (nothing else),
+   * 'lis' (the low input strategy: inputs go, and what is left may move).
+   */
+  function modeWeights(mode, w) {
+    const or = (v, d) => (v > 0 ? v : d);
+    if (mode === 'inputs') return { toggle: w.toggle > 0 || w.insert > 0 ? w.toggle : 1, insert: w.toggle > 0 || w.insert > 0 ? w.insert : 1, shift: 0, drop: 0 };
+    if (mode === 'timing') return { toggle: 0, insert: 0, shift: or(w.shift, 1), drop: 0 };
+    if (mode === 'lis') return { toggle: 0, insert: 0, shift: w.shift, drop: or(w.drop, 1) };
+    return { toggle: w.toggle, insert: w.insert, shift: w.shift, drop: 0 };
+  }
+
   // ---------------------------------------------------------------- random numbers (seeded: sfc32)
   function rng(seed) {
     let s = seed >>> 0;
@@ -547,6 +574,7 @@
       const list = rules.filter((r) => r[ty] && r.ranges.length);
       if (w > 0 && list.length) types.push({ type: ty, weight: w, rules: list });
     }
+    if (o.weights && o.weights.drop > 0) types.push({ type: 'drop', weight: o.weights.drop, rules: [null] });
     let edgeBefore = -Infinity, edgeAfter = Infinity;
     for (const c of o.changes) { if (c.t < o.S) edgeBefore = c.t; else if (c.t > o.E + 1) { edgeAfter = c.t; break; } }
     return {
@@ -621,7 +649,20 @@
     return setTo(win, S, q > p ? at(p - 1) : at(p), a, b);
   }
 
-  const DO = { toggle: doToggle, insert: doInsert, shift: doShift };
+  /** One drop: a change of keys goes, its stretch taking the keys held before it or the ones that come after. */
+  function doDrop(win, ctx, rule, r) {
+    const S = ctx.S, W = win.length, edges = [];
+    for (let i = 0; i < W; i++) if (win[i] !== (i ? win[i - 1] : ctx.before)) edges.push(i);
+    if (edges.length && win[W - 1] === ctx.after) { edges.pop(); if (!edges.length) return false; }
+    if (!edges.length) return false;
+    const a = edges[randInt(r, 0, edges.length - 1)];
+    let b = a + 1;
+    while (b < W && win[b] === win[a]) b++;
+    const next = b < W ? win[b] : ctx.after;
+    return setTo(win, S, r() < 0.5 ? (a ? win[a - 1] : ctx.before) : next, S + a, S + b - 1);
+  }
+
+  const DO = { toggle: doToggle, insert: doInsert, shift: doShift, drop: doDrop };
 
   /** One change of a type picked by weight, with an input that may take it (tries again a few times when a pick does not fit). */
   function mutateOnce(win, ctx, r) {
@@ -717,6 +758,6 @@
     KEYS, BIT, TYPES, CAR_CENTER, CAR_HALF, PART_SIZE, PART_ROTATIONS, POSE,
     rotate, newBox, fixBox, carBox, partBox, triggerBox, corners, overlaps, boxDistance, boxBetween, touchFraction,
     Tracker, better, stateAt, statesOf, assemble, inputRules, parseRanges, rng, randInt,
-    mutationContext, mutateOnce, mutate, hashWindow, exhaustiveVariables, patternCount, patternDigits, nextPattern, patternWindow, pattern, patternBlocks,
+    countInputs, modeWeights, mutationContext, mutateOnce, mutate, hashWindow, exhaustiveVariables, patternCount, patternDigits, nextPattern, patternWindow, pattern, patternBlocks,
   };
 });

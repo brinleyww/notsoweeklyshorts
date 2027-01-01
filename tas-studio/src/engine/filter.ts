@@ -75,6 +75,7 @@ export class Filter {
   readonly #gates: GateBox[] = [];
   // Per goal still ahead at the window's start: its gates, whether they have to come in order, and its boxes.
   readonly #goals: { at: number[]; strict: boolean[]; boxes: Box[] }[] = [];
+  readonly #near: Box[] = [];
   #noGo = 0;
   readonly #ticks: number;
   readonly #worth: number;
@@ -135,6 +136,8 @@ export class Filter {
       }
       this.#goals.push(e);
     }
+    const near = job.plan.near;
+    if (near) for (const w of near.ways) this.#near.push(...(w.kind === 'box' ? [boxOf(w.box)] : w.kind === 'cp' ? (world.gates.cps[w.n] ?? []) : world.gates.finish));
     this.#world = packTrack(m, world, parts, path, 60 + this.#ticks * 0.01);
     this.n = Math.max(2048, Math.min(16384, Math.floor(WORK / this.#ticks / 1024) * 1024));
   }
@@ -204,13 +207,14 @@ export class Filter {
         // Part of a millisecond: how far along it is of the run itself when both stop.
         const ahead = ((F[s] - end.p[0]) * end.dir[0] + (F[s + 1] - end.p[1]) * end.dir[1] + (F[s + 2] - end.p[2]) * end.dir[2]) / end.speed;
         dist = (-(at - Math.max(-0.5, Math.min(0.5, ahead * 50))) / 1000) * (this.#worth / 3.6);
-      } else if (this.#goals.length) {
+      } else if (this.#goals.length || this.#near.length) {
         carBox(F[s], F[s + 1], F[s + 2], F[s + CS.QUAT], F[s + CS.QUAT + 1], F[s + CS.QUAT + 2], F[s + CS.QUAT + 3], car);
         let d = Infinity;
-        for (const b of this.#goals[hits[i]].boxes) d = Math.min(d, gap(car, b));
+        for (const b of this.#goals.length ? this.#goals[hits[i]].boxes : this.#near) d = Math.min(d, gap(car, b));
         dist = -d;
       }
       value[i] = (1 - scoring.alpha) * dist + scoring.alpha * v;
+      if (this.#job.cost) value[i] -= this.#job.cost * this.#inputs(keys, i * T, Math.min(w, T));
       order.push(i);
     }
     if (this.drift < 0) this.drift = Math.hypot(out.final[0] - end.p[0], out.final[1] - end.p[1], out.final[2] - end.p[2]);
@@ -244,6 +248,17 @@ export class Filter {
       mut.learn(!!good[i]);
     }
     return { picks, tries: n, gpuMs: out.gpuMs };
+  }
+  // Changes of keys from the tick before the window to the one after it.
+  #inputs(keys: Uint8Array, at: number, w: number) {
+    const { from, keys: run } = this.#job;
+    let was = from ? run[from - 1] : 0, n = 0;
+    for (let i = 0; i <= w; i++) {
+      const k = i < w ? keys[at + i] : (run[from + w] ?? was);
+      if (k !== was) n++;
+      was = k;
+    }
+    return n;
   }
   get #other() {
     return (this.#spare ??= this.#job.keys.slice());

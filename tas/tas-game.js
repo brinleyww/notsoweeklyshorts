@@ -62,6 +62,7 @@
 .tas-hud .dim { opacity:0.75; }
 .tas-hud .good { color:#6bf178; }
 .tas-hud .bad { color:#ff6b6b; }
+.tas-hud .drive { font-size:24px; color:#fd3; }
 .tas-hud .tas-key { display:inline-block; margin-right:9px; white-space:nowrap; }
 .tas-hud .key { display:inline-block; min-width:1.4em; margin-right:4px; padding:0 0.35em; text-align:center; font-style:normal; background-color:var(--button-color); border-radius:2px; }
 .tas-hud .bar { height:4px; margin-top:6px; background-color:var(--surface-tertiary-color); }
@@ -92,6 +93,7 @@
 `;
 
   const TAS = {
+    ...window.TASDrive,
     viewer: null, api: null, session: null, pending: null, raf: 0, prefs: null, lanes: new Map(),
     speed: 1, loopA: null, loopB: null, loopOn: false,
     editorOpen: false, lastSentTime: -1, lastSentAt: 0,
@@ -280,6 +282,7 @@
 
     laneDone(lane, st) {
       if (!this.session) return;
+      this.driveReady(lane);
       const s = this.session.cars[lane.k];
       s.lastApply = st;
       if (s.pendingReply) {
@@ -295,6 +298,7 @@
       const s = this.session.cars[lane.k];
       if (s.pendingReply) { s.pendingReply = false; this.reply({ type: 'applied', index: lane.k, ok: false, error: 'the simulation failed: ' + message }); }
       this.toast('Simulation failed: ' + message, 4000);
+      if (this.drive && this.drive.k === lane.k) { this.drive = null; this.driveSay(); }
       // a lane that failed is not used again; the next Apply on this car starts a new one
       lane.dispose();
       this.lanes.delete(lane.k);
@@ -302,6 +306,8 @@
 
     viewerDisposed(viewer) {
       if (viewer !== this.viewer) return;
+      if (this.drive && this.session.cars[this.drive.k].kind === 'tas') store.set(STORE + this.session.trackId, this.driveText());
+      this.drive = this.driveUndo = this.driveEnd = null;
       if (window.TASTelemetry) window.TASTelemetry.detach();
       if (window.TASLines) window.TASLines.detach();
       if (window.TASBrute) window.TASBrute.detach();
@@ -319,6 +325,7 @@
 
     focusChanged(viewer) {
       if (viewer !== this.viewer) return;
+      if (this.drive && this.drive.k !== this.api.focus()) this.stopDrive(true);
       // the clock is the watched car's own time: with offsets, keep every car where it was on screen
       const cars = this.api.cars(), was = cars[this.lastFocus], now = cars[this.api.focus()];
       const d = ((now && now.__tasOff) || 0) - ((was && was.__tasOff) || 0);
@@ -424,6 +431,7 @@
     /** Car k drives these inputs (at least minLen ms of them: the bruteforce checks its results up to its check time). */
     apply(k, text, minLen) {
       if (!this.api || !this.session || k < 0 || k >= this.session.cars.length) return;
+      if (this.drive && this.drive.k === k) this.stopDrive(false);
       const s = this.session.cars[k];
       const built = this.build(text, Math.max(minLen || 0, s.kind === 'tas' ? 0 : s.origLen));
       if (built.errors) {
@@ -479,6 +487,7 @@
     frame() {
       if (!this.api) return;
       const k = this.api.focus();
+      if (this.drive) this.driveTick();
       this.paintHud();
       this.paintBar();
       if (window.TASLines) window.TASLines.tick();
@@ -545,7 +554,8 @@
       const fin = pr.done ? this.finishOf(k) : null;
       const offs = this.offsetsVsOthers();
       const brute = window.TASBrute ? window.TASBrute.hudLine() : null;
-      const key = [k, n, s.name, this.modified(k), s.draft != null, pr.done, Math.round(pr.frac * 50), fin, this.docked(), offs.map((o) => o.ms).join(','), brute, this.prefs.keys, this.speed, this.loopA, this.loopB, this.loopOn].join('|');
+      const drive = this.driveLine();
+      const key = [k, n, drive, s.name, this.modified(k), s.draft != null, pr.done, Math.round(pr.frac * 50), fin, this.docked(), offs.map((o) => o.ms).join(','), brute, this.prefs.keys, this.speed, this.loopA, this.loopB, this.loopOn].join('|');
       if (key === this.hudKey) return;
       this.hudKey = key;
       // the docked panel says all this itself: then only what it doesn't shows here
@@ -569,7 +579,10 @@
       h.appendChild(status);
       if (!pr.done) { const bar = el('div', 'bar'); const fill = el('i'); fill.style.width = (pr.frac * 100).toFixed(1) + '%'; bar.appendChild(fill); h.appendChild(bar); }
       if (brute) h.appendChild(el('div', 'row small mod', brute));
-      if (this.prefs.keys !== false) this.paintKeys(this.hud, n);
+      if (drive) {
+        this.hud.appendChild(el('div', 'drive', drive));
+        this.hud.appendChild(el('div', 'row small dim', this.driveLabel('save') + ' saves, ' + this.driveLabel('restart') + ' restarts'));
+      } else if (this.prefs.keys !== false) this.paintKeys(this.hud, n);
       if (this.speed !== 1 || this.loopA != null) {
         const pl = el('div', 'row');
         if (this.speed !== 1) pl.append(el('span', 'mod', this.speed + '×'), '  ');
@@ -657,9 +670,9 @@
     },
 
     // ---------------------------------------------------------------- playback speed and the loop
-    rate(viewer) { return viewer === this.viewer ? this.speed : 1; },
+    rate(viewer) { return viewer !== this.viewer ? 1 : this.drive ? this.drivePrefs().speed / 100 : this.speed; },
     wrap(viewer, t) {
-      if (viewer !== this.viewer || !this.loopOn || this.loopA == null || this.loopB == null || this.loopB <= this.loopA) return t;
+      if (viewer !== this.viewer || this.drive || !this.loopOn || this.loopA == null || this.loopB == null || this.loopB <= this.loopA) return t;
       return t >= this.loopB ? this.loopA : t;
     },
     setSpeed(v) { if (v === this.speed) return; this.speed = v; this.toast('Speed ' + v + '×', 900); },
@@ -718,6 +731,7 @@
       if (viewer !== this.viewer || !this.api) return false;
       const t = e.target;
       if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return false;
+      if (this.drive) { const was = this.driveKey(e, true); return was !== false; }
       const act = (fn, allowRepeat) => { if (e.repeat && !allowRepeat) { e.preventDefault(); return true; } fn(); e.preventDefault(); return true; };
       if (this.keyIs(e, 'TASEditor')) return act(() => this.openEditorWindow());
       if (this.keyIs(e, 'TASBrute')) return act(() => { if (window.TASBrute) window.TASBrute.openWindow(); });
@@ -785,6 +799,7 @@
         case 'hello':
           this.editorOpen = true;
           if (this.session) { this.sendState(); this.sendLoad(); } else this.reply({ type: 'detached' });
+          this.driveSay();
           this.hudKey = '';
           break;
         case 'closed':
@@ -803,6 +818,9 @@
           this.hudKey = '';
           break;
         }
+        case 'drive':
+          this.fromDrivePanel(msg);
+          break;
         case 'revert':
           this.revert(msg.index);
           break;

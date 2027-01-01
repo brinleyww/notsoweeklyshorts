@@ -82,6 +82,11 @@
       return id;
     }
 
+    /** n more frames with these keys, for a car that is being driven by hand (tas-drive.js). */
+    drive(keys, n) { this.usedAt = performance.now(); this.post({ __tas: 'drive', id: this.seq, carId: this.carId, keys, n }); }
+    /** What was driven by hand, up to `target`: the next run resumes from it as from any other. */
+    drove(changes, target) { this.changes = changes; this.target = target; }
+
     /** A frame from the lane's worker, as the viewer's own callback takes it. */
     push(st) {
       if (this.disposed) return;

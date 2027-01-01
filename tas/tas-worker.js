@@ -139,6 +139,13 @@ function __tasMsg(m){
       c.controls=__tasControls(m.channels),L.target=m.target,L.id=m.id,L.t0=performance.now(),L.f0=from,L.s0=L.saveMs,L.next=__tasNext(L,from),L.quick=!0;
       postMessage({__tas:"restored",carId:c.id,id:m.id,frame:from,ms:performance.now()-r0});
       __tasGo();
+    }else if("drive"===m.__tas){
+      const L=S.L;
+      if(null==L||L.car.id!==m.carId)throw new Error("no lane for car "+m.carId);
+      const c=L.car,k={up:!!(1&m.keys),right:!!(8&m.keys),down:!!(4&m.keys),left:!!(2&m.keys),reset:!!(16&m.keys)},out=[];
+      for(let j=0;j<m.n&&c.frames<Qa.maxFrames;j++)out.push(__tasStep(c,k)),c.frames++,c.frames>=L.next&&(__tasSave(L),L.next=__tasNext(L,c.frames));
+      L.target=c.frames;
+      out.length&&postMessage({messageType:Ki.UpdateResult,carStateBuffers:out},{transfer:out.map((x=>x.buffer))});
     }else if(0===String(m.__tas).indexOf("brute")){
       __tasBruteMsg(m);
     }else if("info"===m.__tas){
@@ -258,6 +265,7 @@ function __tasBruteMsg(m) {
   const t0 = performance.now();
   for (const g of m.groups) for (const mb of g.members) { if (mb.box) K.fixBox(mb.box); if (mb.boxes) mb.boxes.forEach(K.fixBox); }
   for (const ng of m.nogos) K.fixBox(ng.box);
+  for (const mb of m.near || []) { if (mb.box) K.fixBox(mb.box); if (mb.boxes) mb.boxes.forEach(K.fixBox); }
   (m.cpBoxes || []).forEach((l) => l.forEach(K.fixBox));
   (m.finBoxes || []).forEach(K.fixBox);
   const S = m.S, E = m.E, C = m.C;
@@ -265,7 +273,7 @@ function __tasBruteMsg(m) {
     id: m.id, car: c, S, E, C, base: m.base, stopped: !1, dv: null,
     win0: K.statesOf(m.base, S, E), tail: K.statesOf(m.base, E + 1, C - 1),
     ctx: K.mutationContext({ inputs: m.inputs, S, E, changes: m.base, weights: m.weights, insert: m.insert, shift: m.shift, per: m.per }),
-    tracker: new K.Tracker({ groups: m.groups, nogos: m.nogos, S, C, alpha: m.alpha, mode: m.scoreMode, vref: 0, speed: m.speed, cpBoxes: m.cpBoxes, finBoxes: m.finBoxes }),
+    tracker: new K.Tracker({ groups: m.groups, nogos: m.nogos, S, C, alpha: m.alpha, mode: m.scoreMode, vref: 0, speed: m.speed, near: m.near, cost: m.cost, cpBoxes: m.cpBoxes, finBoxes: m.finBoxes }),
     search: m.search, rng: K.rng(m.seed >>> 0), seen: m.search === 'random' ? new Float64Array(1 << 19) : null, repeats: 0, idle: 0,
     tries: 0, frames: 0, skipped: 0, keeps: 0, busy: 0, restore: 0, lastReport: 0, port: null, scratch: null,
     marks: new Uint8Array(P.tasmarks.buffer), marks32: new Uint32Array(P.tasmarks.buffer), sp: P.tassp, sp0: 0,
@@ -404,6 +412,9 @@ function __tasBruteRestore(B, to, full) {
   if (B.check) __tasBruteVerify(B, to);
 }
 
+/** What the try's inputs cost it, before it is driven. */
+function __tasBruteCount(B, win) { if (B.tracker.cfg.cost) B.tracker.inputs = self.TASBruteCore.countInputs(win, B.ctx.before, B.ctx.after); }
+
 /** A new mark for the per-page tables (tgt, slot, done), made big enough for n pages: a page holds the mark when it is in this round's set. */
 function __tasBruteGen(B, n) {
   if (n + 2 > B.cap) { B.cap = n + 256; B.tgt = new Int32Array(B.cap); B.slot = new Int32Array(B.cap); B.done = new Int32Array(B.cap); B.gen = 0; }
@@ -462,6 +473,7 @@ function __tasBruteTake(B, f) {
  */
 function __tasBruteKeep(B, win, save, near) {
   const from = near ? __tasBruteFrom(near.snaps, near.win, win, B.S) : null;
+  __tasBruteCount(B, win);
   __tasBruteRestore(B, from, !near);
   const tr = B.tracker, snaps = save ? [] : null;
   tr.load(from ? from.tr : B.s0);
@@ -528,6 +540,7 @@ function __tasBruteLost(B, win, f, best) {
 /** One try: from a saved state (null: the start time), the try's keys inside the window and the run's own after it, to the check time (or until it cannot beat `best`). */
 function __tasBruteTry(B, win, from, best) {
   __tasBruteRestore(B, from);
+  __tasBruteCount(B, win);
   const tr = B.tracker;
   tr.load(from ? from.tr : B.s0);
   const S = B.S, E = B.E, C = B.C, tail = B.tail, f0 = from ? from.f : S;
@@ -551,6 +564,7 @@ function __tasBruteTry(B, win, from, best) {
 function __tasBrutePattern(B, win, from, best) {
   const st = from >= 0 ? B.at[from] : null;
   __tasBruteRestore(B, st);
+  __tasBruteCount(B, win);
   const tr = B.tracker;
   tr.load(st ? st.tr : B.s0);
   const S = B.S, E = B.E, C = B.C, tail = B.tail, vars = B.vars, V = vars.length, f0 = st ? st.f : S;
@@ -641,11 +655,13 @@ function __tasBruteStep(B) {
     p.snaps = c.snaps || [];
   }
   const win = pick || K.mutate(p.win, B.ctx, B.rng, B.scratch);
+  // the low input strategy has taken out all there was, or tried all that is left
+  if ((B.idle >= 5000 || B.same > 20000) && B.ctx.types.some((x) => 'drop' === x.type)) return !1;
   if (null == win) { if (++B.idle > 5000) throw new Error('no change fits the settings (check the keys, their times and the change types)'); return !0; }
   B.idle = 0;
   const hk = K.hashWindow(win) || 1, slot = hk % B.seen.length;
-  if (B.seen[slot] === hk) { B.repeats++; if (pick) B.tried.push({ win: pick, score: null }); return !0; }
-  B.seen[slot] = hk;
+  if (B.seen[slot] === hk) { B.repeats++; B.same = (B.same || 0) + 1; if (pick) B.tried.push({ win: pick, score: null }); return !0; }
+  B.seen[slot] = hk; B.same = 0;
   const s = __tasBruteTry(B, win, __tasBruteFrom(p.snaps, p.win, win, B.S), pick ? null : p.score);
   B.tries++; p.tries++;
   if (pick) { B.picked++; B.tried.push({ win: pick, score: s }); }

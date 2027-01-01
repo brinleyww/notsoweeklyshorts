@@ -10,7 +10,8 @@ export interface Combo {
   // Only at these times (null: anywhere in the window).
   only: [number, number][] | null;
 }
-export const OPS = ['swap', 'insert', 'shift', 'slide', 'flip', 'mix'] as const;
+// drop: one change of keys goes.
+export const OPS = ['swap', 'insert', 'shift', 'slide', 'flip', 'mix', 'drop'] as const;
 export type Op = (typeof OPS)[number];
 export interface Changes {
   combos: Combo[];
@@ -210,6 +211,17 @@ export class Mutator {
           if (first < 0) first = t;
         }
         return first;
+      }
+      case 'drop': {
+        const edges: number[] = [];
+        for (let t = Math.max(1, from); t < to; t++) if (k[t] !== k[t - 1]) edges.push(t);
+        // The last stretch goes on after the window: taking it away would only move its start there.
+        if (edges.length && to < k.length && k[to] === k[to - 1]) edges.pop();
+        if (!edges.length) return -1;
+        const a = edges[int(r, 0, edges.length - 1)];
+        let b = a + 1;
+        while (b < to && k[b] === k[a]) b++;
+        return this.#fill(k, a, b, r() < 0.5 || b >= k.length ? k[a - 1] : k[b]);
       }
       default: {
         if (!other) return -1;

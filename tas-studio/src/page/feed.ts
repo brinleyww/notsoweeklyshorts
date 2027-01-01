@@ -12,24 +12,19 @@ const scored = (s: OldScore): Score => ({ clean: s.clean, hits: s.hits, value: s
 const boxOf = (o: Box3) => ({ at: o.c, turn: o.rot, size: o.size }) as NoGo['box'];
 
 function jobOf(run: BruteRun): SearchJob {
-  const B = brute(), s = B.model.settings, goals: Goal[] = [], noGo: NoGo[] = [];
-  for (const o of B.model.objectives) {
-    if (!o.enabled) continue;
-    if (o.kind === 'box' && o.nogo) {
-      noGo.push({ id: o.id, name: '', on: true, box: boxOf(o) });
-      continue;
-    }
-    const way = o.kind === 'box' ? { kind: 'box' as const, box: boxOf(o) } : o.kind === 'cp' ? { kind: 'cp' as const, n: o.k } : { kind: 'finish' as const };
-    if (o.kind === 'box' && o.same && goals.length) goals[goals.length - 1].ways.push(way);
-    else goals.push({ id: o.id, name: '', on: true, ways: [way] });
-  }
-  const plan: Plan = { goals, noGo, scoring: { alpha: run.alpha, when: run.scoreMode === 'hit' ? 'arrival' : 'check', speed: run.speed === 'signed' ? 'signed' : 'raw' } };
-  const w = s.weights;
+  const B = brute(), s = B.model.settings, all = B.model.objectives;
+  const noGo = all.filter((o) => o.enabled && o.kind === 'box' && o.nogo).map((o): NoGo => ({ id: o.id, name: '', on: true, box: boxOf(o) }));
+  const goal = (g: { ids: string[] }): Goal => ({
+    id: g.ids[0], name: '', on: true,
+    ways: all.filter((o) => g.ids.includes(o.id)).map((o) => (o.kind === 'box' ? { kind: 'box', box: boxOf(o) } : o.kind === 'cp' ? { kind: 'cp', n: o.k } : { kind: 'finish' })),
+  });
+  const plan: Plan = { goals: run.groups.map(goal), noGo, near: run.near ? goal(run.near) : undefined, scoring: { alpha: run.alpha, when: run.scoreMode === 'hit' ? 'arrival' : 'check', speed: run.speed === 'signed' ? 'signed' : 'raw' } };
+  const w = run.weights;
   return {
-    keys: core().statesOf(run.base, 0, run.C - 1), from: run.S, to: run.E + 1, check: run.C, plan, seed: run.id, worth: 0,
+    keys: core().statesOf(run.base, 0, run.C - 1), from: run.S, to: run.E + 1, check: run.C, plan, seed: run.id, worth: 0, cost: run.cost,
     changes: {
-      combos: B.inputsOf(s).map((r) => ({ keys: r.bits, swap: r.toggle, insert: r.insert, shift: r.shift, only: r.ranges && r.ranges.map(([a, b]) => [Math.min(a, b), Math.max(a, b) + 1] as [number, number]) })),
-      weight: { swap: w.toggle, insert: w.insert, shift: w.shift, slide: w.shift / 2, flip: w.insert / 2, mix: 0.5 },
+      combos: run.inputs.map((r) => ({ keys: r.bits, swap: r.toggle, insert: r.insert, shift: r.shift, only: r.ranges && r.ranges.map(([a, b]) => [Math.min(a, b), Math.max(a, b) + 1] as [number, number]) })),
+      weight: { swap: w.toggle, insert: w.insert, shift: w.shift, slide: w.shift / 2, flip: w.insert / 2, mix: 0.5, drop: w.drop },
       insert: s.insert, shift: s.shift, per: s.per, learn: true,
     },
   };

@@ -13,4 +13,6 @@ export interface SearchJob {
   seed: number;
   // km/h a spare millisecond counts at (0: the speed the run has at the end).
   worth: number;
+  // What each change of keys inside the window takes off the value.
+  cost: number;
 }

@@ -21,6 +21,8 @@ export interface Plan {
   goals: Goal[];
   noGo: NoGo[];
   scoring: Scoring;
+  // With no goals: how close the car is to this at the check moment is the distance.
+  near?: Goal;
 }
 export interface Gates { cps: Box[][]; finish: Box[] }
 

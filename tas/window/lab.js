@@ -183,7 +183,7 @@
         if (t?.phase === "copy") line("", "Copying the run: presses the same keys ", (t.right * 100).toFixed(0) + "%", " of the time");
         else if (t) {
             line("", "Turn ", String(t.turn), ": ", t.finished + " of " + t.episodes, " drives reached the finish, at ", (t.pace * 100).toFixed(0) + "%", c.par >= 0 ? " of the run's pace" : " of the pace it was guessed at");
-            line("", count(t.decisions) + " decisions on ", c.crew + (c.crew === 1 ? " thread" : " threads") + (c.onGpu ? " and the GPU" : ""), ", ", t.speed.toFixed(0) + "×", " real time");
+            line("", count(t.decisions) + " decisions on ", c.crew + (c.crew === 1 ? " thread" : " threads") + (c.onGpu ? " and the GPU" : ""), ", ", count(t.speed * 1000), " physics frames a second, ", t.speed.toFixed(0) + "×", " real time");
         }
         if (c?.solo) c.solo.finish >= 0 ? line("", "By itself it drives the whole track in ", secs(c.solo.finish), gap(c.solo.finish)) : line("", "By itself it gets ", c.solo.along.toFixed(0) + " m", " from the start");
         $("aiSay").replaceChildren(...out);

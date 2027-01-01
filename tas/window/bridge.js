@@ -2,7 +2,7 @@
 // window's own scripts. The window has no storage of its own either.
 (() => {
     "use strict";
-    const SCRIPTS = ["../tas-inputs.js", "../tas-brute-core.js", "window.js", "editor.js", "strip.js", "brute.js", "lab.js"];
+    const SCRIPTS = ["../tas-inputs.js", "../tas-brute-core.js", "window.js", "editor.js", "drive.js", "strip.js", "brute.js", "lab.js"];
     window.addEventListener("message", function hello(e) {
         if (e.source !== window.parent || e.data?.tas !== "start") return;
         window.removeEventListener("message", hello);

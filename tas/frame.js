@@ -333,7 +333,7 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
     // The site's scripts the game needs to draw and drive its tracks, in the order index.html has them. What goes to the
     // server, plays music or opens menus of its own stays out.
     const BEFORE = ["mod/nsws_zfight.js", "mod/nsws_detail.js", "mod/nsws_nightlights.js", "mod/polyfx_runtime.js", "mod/nsws_crate_parts.js", "mod/nsws_crates.js", "mod/nsws_rocket.js", "mod/nsws_tracks.js", "mod/nsws_be_blocks.js", "mod/nsws_checkpoints.js"];
-    const TOOL = ["tas/tas-inputs.js", "tas/tas-lane.js", "tas/tas-telemetry.js", "tas/tas-lines.js", "tas/tas-brute-core.js", "tas/tas-brute.js", "tas/tas-game.js", "tas/tas-lab.js"];
+    const TOOL = ["tas/tas-inputs.js", "tas/tas-lane.js", "tas/tas-telemetry.js", "tas/tas-lines.js", "tas/tas-brute-core.js", "tas/tas-brute.js", "tas/tas-drive.js", "tas/tas-game.js", "tas/tas-lab.js"];
     const load = (src) =>
         new Promise((resolve, reject) => {
             const s = document.createElement("script");

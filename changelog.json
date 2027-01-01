@@ -1,5 +1,14 @@
 [
     {
+        "version": "v15.55",
+        "changes": [
+            "TAS tool: drive the car yourself in slow motion, from the end of your inputs or from anywhere in the replay. What you drive is added to your inputs",
+            "TAS tool: pick what the bruteforce changes: new inputs, timings, both, or LIS, which takes inputs out",
+            "TAS tool: pick what the bruteforce goes for: checkpoint and speed, finish time, max speed, or distance and speed, at any checkpoint, the finish or your own trigger",
+            "TAS tool: the bruteforce and the AI driver show how many physics frames a second they run"
+        ]
+    },
+    {
         "version": "v15.54",
         "changes": [
             "The game uses a lot less memory on big Better Editor tracks: Temple Run takes less than half of what it did, and watching 6 cars on it about a quarter",

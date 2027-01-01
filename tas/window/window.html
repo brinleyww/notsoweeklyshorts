@@ -74,6 +74,23 @@
       </div>
     </div>
     <section id="problems"></section>
+    <section id="drive">
+      <h2>Live driving</h2>
+      <div class="row wrap">
+        <button id="driveEnd" title="The car goes to the end of its inputs and waits there for your first key">Drive from TAS End</button>
+        <button id="driveHere" title="The same from the replay's time. Inputs after it are replaced">Drive from here</button>
+        <button id="driveKeep" class="primary" hidden>Stop &amp; Keep Inputs</button>
+        <button id="driveDrop" hidden>Stop without saving</button>
+        <button id="driveUndo" hidden>Undo last drive</button>
+      </div>
+      <div class="slide"><label for="driveSpeed">Slow-motion speed</label><input id="driveSpeed" type="range" min="5" max="100" step="5" value="25"><output id="driveSpeedSay">25%</output></div>
+      <div class="hint" id="driveHint"></div>
+      <details class="fold">
+        <summary>Drive control settings</summary>
+        <div id="driveKeys"></div>
+        <button id="driveOwn" hidden>Use the game's keys</button>
+      </details>
+    </section>
     <footer class="foot">
       <div id="status"></div>
       <div class="row">
@@ -128,11 +145,23 @@
         <section class="adv">
           <h2><i>4</i>Changes</h2>
           <p class="say">What one try does to the run. A higher weight makes that change more common.</p>
+          <div class="picks"><label for="mode">Mutation mode</label><select id="mode">
+            <option value="mixed">New inputs + timing</option>
+            <option value="inputs">New inputs only</option>
+            <option value="timing">Changed timings only</option>
+            <option value="lis">LIS (Low Input Strat)</option>
+          </select></div>
+          <div class="hint" id="modeHint"></div>
+          <div class="m-lis">
+            <div class="slide"><span>Best result</span><input id="lis" type="range" min="0" max="100" step="1" aria-label="Best result or fewest inputs"><span>Fewest inputs</span></div>
+            <div class="hint" id="lisHint"></div>
+          </div>
           <table class="tbl kinds">
             <tr><th></th><th>Weight</th><th>Min ms</th><th>Max ms</th></tr>
-            <tr><td><b>Toggle</b>a line gets other keys</td><td><input id="wToggle" type="number" min="0" step="0.5"></td><td class="na"></td><td class="na"></td></tr>
-            <tr><td><b>Insert</b>keys held for a moment</td><td><input id="wInsert" type="number" min="0" step="0.5"></td><td><input id="insMin" type="number" min="1" step="1"></td><td><input id="insMax" type="number" min="1" step="1"></td></tr>
-            <tr><td><b>Shift</b>a press moves in time</td><td><input id="wShift" type="number" min="0" step="0.5"></td><td><input id="shMin" type="number" min="1" step="1"></td><td><input id="shMax" type="number" min="1" step="1"></td></tr>
+            <tr class="m-lis"><td><b>Remove</b>an input goes</td><td><input id="wDrop" type="number" min="0" step="0.5"></td><td class="na"></td><td class="na"></td></tr>
+            <tr class="m-new"><td><b>Toggle</b>a line gets other keys</td><td><input id="wToggle" type="number" min="0" step="0.5"></td><td class="na"></td><td class="na"></td></tr>
+            <tr class="m-new"><td><b>Insert</b>keys held for a moment</td><td><input id="wInsert" type="number" min="0" step="0.5"></td><td><input id="insMin" type="number" min="1" step="1"></td><td><input id="insMax" type="number" min="1" step="1"></td></tr>
+            <tr class="m-time"><td><b>Shift</b>a press moves in time</td><td><input id="wShift" type="number" min="0" step="0.5"></td><td><input id="shMin" type="number" min="1" step="1"></td><td><input id="shMax" type="number" min="1" step="1"></td></tr>
           </table>
           <div class="row"><label for="perMin">Changes per try</label><input id="perMin" type="number" min="1" step="1"><label for="perMax">to</label><input id="perMax" type="number" min="1" step="1"></div>
         </section>
@@ -140,10 +169,21 @@
         <section>
           <h2><i class="n5">5</i>Scoring</h2>
           <p class="say">What makes one try better than another.</p>
-          <div class="slide"><span>Distance</span><input id="alpha" type="range" min="0" max="100" step="1" aria-label="Distance or speed"><span>Speed</span></div>
-          <div class="hint" id="alphaHint"></div>
+          <div class="picks">
+            <label for="objective">Objective</label><select id="objective">
+              <option value="all">All triggers, in order</option>
+              <option value="cp">Checkpoint + speed</option>
+              <option value="finish">Finish time</option>
+              <option value="speed">Max speed</option>
+              <option value="dist">Distance + speed</option>
+            </select>
+            <label for="aim" id="aimName">Which one</label><select id="aim"></select>
+          </div>
+          <div class="hint" id="objectiveHint"></div>
+          <div class="slide o-mix"><span>Distance</span><input id="alpha" type="range" min="0" max="100" step="1" aria-label="Distance or speed"><span>Speed</span></div>
+          <div class="hint o-mix" id="alphaHint"></div>
           <div class="adv two">
-            <div>
+            <div class="o-when">
               <label class="check" title="Every try is measured at the same moment, so one that gets there early is not counted slower for it"><input type="radio" name="scoreMode" value="check"> Speed at the check time</label>
               <label class="check" title="A try stops where it reaches the last trigger, which is quicker"><input type="radio" name="scoreMode" value="hit"> Speed at the last trigger</label>
             </div>
@@ -179,7 +219,7 @@
     </div>
     <div class="section-output"><div id="log" class="log"></div></div>
     <footer class="foot">
-      <div class="says"><span id="runNote"></span><span id="progress"></span><span id="feedHint"></span><span id="searchHint" class="hint"></span></div>
+      <div class="says"><span id="runNote"></span><span id="fps" title="How many steps of 1 ms the physics makes for all threads together, in real time"></span><span id="progress"></span><span id="feedHint"></span><span id="searchHint" class="hint"></span></div>
       <div class="row">
         <button id="start" class="primary" title="Ctrl+Enter">Start search</button>
         <button id="stop" class="halt" title="Escape">Stop search</button>
@@ -252,6 +292,8 @@
     <pre>tap 3000 3400 a 20 30</pre>
     <p>From 3.000 to 3.400 s: A for 20 ms, then back for 30 ms, and again.</p>
     <p>With <b>Apply as I edit</b> on, the car drives your changes a moment after you stop typing. With it off, press <b>Apply</b>. It drives exactly as the game would.</p>
+    <h3>Live driving</h3>
+    <p><b>Drive from TAS End</b> puts the car where your inputs end, <b>Drive from here</b> where the replay is. It waits for your first key, then you drive in slow motion. What you drive is written into your inputs.</p>
     <h3>Shortcuts <small>change them in Settings</small></h3>
     <div id="helpKeys"></div>
     <h3>This panel</h3>

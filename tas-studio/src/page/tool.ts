@@ -5,19 +5,20 @@ export interface Box3 { id: string; kind: 'cp' | 'fin' | 'box'; k: number; enabl
 export interface BruteRun {
   id: number; S: number; E: number; C: number; base: Changed[]; alpha: number; scoreMode: string; speed: string; search: string; finished: boolean;
   baseScore: OldScore | null;
+  groups: { ids: string[] }[]; near: { ids: string[] } | null; cost: number; weights: Record<'toggle' | 'insert' | 'shift' | 'drop', number>;
+  inputs: { bits: number; toggle: boolean; insert: boolean; shift: boolean; ranges: [number, number][] | null }[];
   best: { win: Uint8Array | null; score: OldScore } | null;
   threads: { worker: Worker; done: boolean }[];
 }
 export interface Brute {
   api: unknown;
   run: BruteRun | null;
-  model: { objectives: Box3[]; settings: { weights: Record<'toggle' | 'insert' | 'shift', number>; insert: [number, number]; shift: [number, number]; per: [number, number] } };
+  model: { objectives: Box3[]; settings: { insert: [number, number]; shift: [number, number]; per: [number, number] } };
   track: { cpBoxes: unknown[][]; finBoxes: unknown[] };
   start(): void;
   attach(t: unknown): void;
   detach(): void;
   finish(run: BruteRun, complete: boolean): void;
-  inputsOf(s: unknown): { bits: number; toggle: boolean; insert: boolean; shift: boolean; ranges: [number, number][] | null }[];
 }
 interface State { position: { x: number; y: number; z: number } }
 export interface Car { settings: { recording: unknown }; replay: { getFrame(f: number): State | null } }
@@ -25,6 +26,7 @@ export interface Tool {
   api: { cars(): Car[]; focus(): number; spawn(sim: unknown, rec: unknown, f: () => void): { id: number } };
   session: { trackId: string; cars: { kind: string; name: string; applied?: string }[] } | null;
   lanes: Map<number, { busy(): boolean }>;
+  drive: unknown;
   apply(k: number, text: string): void;
   appliedText(k: number): string;
   build(text: string, min: number): { errors: unknown[] | null; changes: Changed[] };

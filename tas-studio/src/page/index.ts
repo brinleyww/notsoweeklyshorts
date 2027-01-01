@@ -192,6 +192,7 @@ function hear(m: FromWindow) {
       break;
     case 'start': {
       if (!d || d.coach.going) return;
+      if (tas().drive) return oops('Stop driving first.');
       const from = m.own ? null : lead();
       if (typeof from === 'string') return oops(from);
       const k = tasCar();
@@ -256,7 +257,7 @@ function hear(m: FromWindow) {
   };
   T.viewerKey = function (viewer, e) {
     const at = e.target as HTMLElement | null;
-    if (this.api && at?.tagName !== 'INPUT' && at?.tagName !== 'TEXTAREA' && this.keyIs(e, 'TASAI')) {
+    if (this.api && !this.drive && at?.tagName !== 'INPUT' && at?.tagName !== 'TEXTAREA' && this.keyIs(e, 'TASAI')) {
       e.preventDefault();
       if (!e.repeat) host().panel.open('ai');
       return true;

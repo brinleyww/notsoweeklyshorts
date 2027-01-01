@@ -71,11 +71,14 @@
   const TYPES = ['toggle', 'insert', 'shift'];
   const rows = $('inputRows');
   const field = (tr, t) => tr.querySelector('[data-t="' + t + '"]');
+  // the place each objective is about, kept apart so that going from one to another and back loses nothing
+  let aims = {};
   function readSettings() {
     const inputs = [...rows.children].map((tr) => ({ keys: field(tr, 'keys').value.trim(), toggle: field(tr, 'toggle').checked, insert: field(tr, 'insert').checked, shift: field(tr, 'shift').checked, ranges: field(tr, 'ranges').value.trim() }));
     return {
       S: num('tS'), E: num('tE'), C: num('tC'),
-      weights: { toggle: num('wToggle'), insert: num('wInsert'), shift: num('wShift') },
+      weights: { toggle: num('wToggle'), insert: num('wInsert'), shift: num('wShift'), drop: num('wDrop') },
+      mode: $('mode').value, lis: num('lis'), objective: $('objective').value, aims,
       insert: [num('insMin'), num('insMax')], shift: [num('shMin'), num('shMax')], per: [num('perMin'), num('perMax')],
       inputs, alpha: num('alpha'),
       scoreMode: (document.querySelector('input[name=scoreMode]:checked') || {}).value || 'check',
@@ -115,6 +118,7 @@
     const set = (id, v) => { const e = $(id); if (e !== document.activeElement && String(e.value) !== String(v)) e.value = v; };
     set('tS', s.S); set('tE', s.E); set('tC', s.C);
     set('wToggle', s.weights.toggle); set('wInsert', s.weights.insert); set('wShift', s.weights.shift);
+    set('wDrop', s.weights.drop == null ? 1 : s.weights.drop); set('mode', s.mode); set('lis', s.lis); set('objective', s.objective);
     set('insMin', s.insert[0]); set('insMax', s.insert[1]); set('shMin', s.shift[0]); set('shMax', s.shift[1]);
     set('perMin', s.per[0]); set('perMax', s.per[1]);
     const list = s.inputs || [];
@@ -133,6 +137,21 @@
     hints();
   }
 
+  /** The list of places the objective can be about: the run's checkpoints, finish and trigger boxes. */
+  function fillAims(objective) {
+    const sel = $('aim'), none = objective === 'all' || !state;
+    sel.classList.toggle('hidden', none); $('aimName').classList.toggle('hidden', none);
+    if (none) return;
+    $('aimName').textContent = { cp: 'Which one', finish: 'Time at', speed: 'Speed at', dist: 'Distance to' }[objective];
+    const list = state.objectives.filter((o) => !(o.kind === 'box' && o.nogo)).map((o) => [o.id, labelOf(o)]);
+    if (objective === 'speed') list.unshift(['check', 'The check time']);
+    while (sel.options.length > list.length) sel.remove(list.length);
+    list.forEach(([id, text], j) => { const o = sel.options[j] || sel.appendChild(el('option')); if (o.value !== id) o.value = id; if (o.textContent !== text) o.textContent = text; });
+    if (aims[objective] && sel.value !== aims[objective]) sel.value = aims[objective];
+  }
+  $('aim').addEventListener('change', () => { aims = Object.assign({}, aims, { [$('objective').value]: $('aim').value }); settingsChanged(); });
+  for (const id of ['mode', 'objective']) $(id).addEventListener('change', settingsChanged);
+
   let settingsTimer = 0;
   function settingsChanged() {
     hints();
@@ -150,9 +169,23 @@
       th.className = 'hint';
       th.textContent = 'Changes inputs from ' + fmtTime(s.S) + ' to ' + fmtTime(s.E) + ' s, compares at ' + fmtTime(Math.max(s.C, s.E + 1)) + ' s. The replay is at ' + fmtTime(time) + ' s.';
     }
+    fillAims(s.objective);
+    for (const [cls, on] of [['m-lis', s.mode === 'lis'], ['m-new', s.mode === 'mixed' || s.mode === 'inputs'], ['m-time', s.mode !== 'inputs'],
+      ['o-mix', ['all', 'cp', 'dist'].includes(s.objective)], ['o-when', s.objective === 'all' || s.objective === 'cp']]) for (const e of document.querySelectorAll('.' + cls)) e.classList.toggle('hidden', !on);
+    $('modeHint').textContent = s.search === 'exhaustive' ? 'For a random search. An exhaustive one tries every pattern.' : {
+      mixed: 'Puts new inputs in and moves the ones that are there.', inputs: 'Puts new inputs in. Every other timing stays.',
+      timing: 'Moves the inputs of the run, and adds none.', lis: 'Takes inputs out, and moves the ones left to make up for it.' }[s.mode];
+    const cost = s.lis / (100 - s.lis), share = { finish: 0, speed: 1 }[s.objective] ?? s.alpha / 100, two = (v) => +v.toFixed(v < 1 ? 2 : 1);
+    $('lisHint').textContent = s.lis >= 100 ? 'Fewer inputs always win. The result only decides between equals.' : s.lis <= 0 ? 'An input goes only if the run is no worse without it.'
+      : 'One input less counts as much as ' + (share < 1 ? two(cost / (1 - share)) + ' m' : '') + (share > 0 && share < 1 ? ' or ' : '') + (share > 0 ? two(cost / share) + ' km/h' : '') + '.';
+    const at = $('aim').selectedOptions[0], where = at ? at.textContent : 'it';
+    $('objectiveHint').textContent = {
+      all: 'Every ticked trigger at the top, one after the other.', cp: 'Reaches ' + where + ', as early and as fast as the slider says. Ticked triggers before it still count.',
+      finish: 'The earliest time at ' + where + '.', speed: $('aim').value === 'check' ? 'The highest speed at the check time, wherever the car is.' : 'The highest speed where it reaches ' + where + '.',
+      dist: 'How close it is to ' + where + ' at the check time, and how fast. Put a trigger anywhere to aim at that spot.' }[s.objective];
     const a = s.alpha, ah = $('alphaHint');
     ah.textContent = a <= 0 ? 'Only how far it gets counts.'
-      : a >= 100 ? 'Only speed counts, once the triggers are reached.'
+      : a >= 100 ? (s.objective === 'dist' ? 'Only speed counts.' : 'Only speed counts, once the triggers are reached.')
         : 'Being 1 m further counts as much as ' + (+((100 - a) / a).toFixed(2)) + ' km/h more speed.';
     // the inputs: keys that do not read, one listed twice, times that do not read (checked as the game will)
     const seen = new Set();
@@ -197,6 +230,7 @@
     } else sh.textContent = '';
     if (window.TASPowerSay) window.TASPowerSay(T);
   }
+  const big = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + ' million' : fmtInt(n));
   const duration = (sec) => (sec < 90 ? Math.max(1, Math.round(sec)) + ' s' : sec < 5400 ? Math.round(sec / 60) + ' min' : sec < 172800 ? (sec / 3600).toFixed(1) + ' h'
     : sec < 63072000 ? Math.round(sec / 86400) + ' days' : fmtInt(sec / 31557600) + ' years');
   /** A count of patterns: in full, or as a power of 2 when it is past what a number writes exactly. */
@@ -444,8 +478,9 @@
     d.appendChild(c);
   }
   function showProgress(r) {
-    if (!r) { $('progress').textContent = ''; return; }
+    if (!r) { $('progress').textContent = $('fps').textContent = ''; return; }
     let t = fmtInt(r.tries) + ' tries, ' + fmtInt(r.rate) + ' a second';
+    $('fps').textContent = r.frames ? 'Physics frames a second: ' + big(r.fps) : '';
     if (r.total > 1e15) t += ', of ' + patterns(r.total, r.bits);
     else if (r.total) t += ', ' + (100 * r.tries / r.total).toFixed(r.tries / r.total < 0.1 ? 2 : 1) + ' % of ' + fmtInt(r.total);
     $('progress').textContent = t;
@@ -477,7 +512,7 @@
     for (const p of objPending.values()) { const o = byId(p.id); if (o) applyChange(o, p); }
     if (W) W.detached('brute', false);
     $('runNote').textContent = msg.runCar === -1 ? 'The run\'s car is not in this Replay Editor' : msg.runCar != null && msg.runCar !== msg.car.index ? 'The run is on another car' : '';
-    if (!settingsTimer && (msg.ack || 0) >= settingsSeq) fillSettings(msg.settings);
+    if (!settingsTimer && (msg.ack || 0) >= settingsSeq) { aims = msg.aims; fillSettings(msg.settings); }
     else hints();
     renderObjectives();
     setRunning(!!(msg.run && msg.run.running));
@@ -487,7 +522,7 @@
   if (bridge) bridge.onMessage((msg) => {
     switch (msg.type) {
       case 'state': onState(msg); break;
-      case 'brief': acked(msg.ack || 0); if (state) { state.groups = msg.groups; state.exhaustive = msg.exhaustive; renderObjectives(); hints(); } break;
+      case 'brief': acked(msg.ack || 0); if (state) { if (!settingsTimer && (msg.ack || 0) >= settingsSeq) aims = msg.aims; state.groups = msg.groups; state.exhaustive = msg.exhaustive; renderObjectives(); hints(); } break;
       case 'time': time = msg.t; hints(); break;
       case 'added': if (state) state.selected = msg.id; break;
       case 'results':
@@ -505,7 +540,7 @@
       case 'finished':
         setRunning(false);
         showProgress(msg.run);
-        addInfo((msg.complete ? 'Done' : 'Stopped') + ' after ' + fmtInt(msg.run.tries) + ' tries in ' + (msg.run.elapsed / 1000).toFixed(1) + ' s (' + fmtInt(msg.run.rate) + ' a second).');
+        addInfo((msg.complete ? 'Done' : 'Stopped') + ' after ' + fmtInt(msg.run.tries) + ' tries in ' + (msg.run.elapsed / 1000).toFixed(1) + ' s (' + fmtInt(msg.run.rate) + ' a second, ' + big(msg.run.fps) + ' physics frames a second).');
         hints();
         break;
       case 'verify': markVerify(msg); break;
