@@ -455,16 +455,16 @@
                 const H = document.createElement("button");
                 H.className = "button",
                 H.innerHTML = '<img class="button-icon" src="images/export.svg"> ',
-                H.append(t.get("Export")),
+                H.append(window.__nswsDevices ? "Add a device" : t.get("Export")),
                 H.addEventListener("click", ( () => {
                     n.playUIClick(),
-                    c(i.get(this, Q, "m", $).call(this), o.token)
+                    window.__nswsDevices ? window.__nswsDevices.open({ share: !0 }) : c(i.get(this, Q, "m", $).call(this), o.token)
                 }
                 )),
                 U.appendChild(H);
                 const O = document.createElement("div");
                 O.className = "description",
-                O.textContent = t.get("Export your private token. This token can be used to back up your account or restore it on another device."),
+                O.textContent = window.__nswsDevices ? "Play as this profile on your phone or another computer. You get a code to type or scan there." : t.get("Export your private token. This token can be used to back up your account or restore it on another device."),
                 U.appendChild(O);
                 const D = document.createElement("div");
                 D.className = "button-wrapper",
@@ -1697,6 +1697,8 @@
         }
         ,
         de = function t() {
+            if (window.__nswsDevices)
+                return window.__nswsDevices.open();
             i.get(this, _n, "f").classList.add("hidden"),
             i.set(this, qn, new Gt(i.get(this, zn, "f"),i.get(this, In, "f"),i.get(this, Hn, "f"),( () => {
                 i.get(this, qn, "f")?.dispose(),
@@ -1914,7 +1916,7 @@
                 const x = document.createElement("button");
                 x.className = "button right",
                 x.innerHTML = '<img class="button-icon" src="images/list.svg"> ',
-                x.append(document.createTextNode(e.get("Switch Profile"))),
+                x.append(document.createTextNode(window.__nswsDevices ? "Account" : e.get("Switch Profile"))),
                 x.addEventListener("click", ( () => {
                     a.playUIClick(),
                     xn.Xx() || (i.get(this, se, "f") ? i.get(this, On, "f").showConfirm(e.get("Are you sure you want to switch profile without saving?") + "\n\n" + e.get("All changes will be lost!"), e.get("Cancel"), e.get("Confirm"), null, ( () => {

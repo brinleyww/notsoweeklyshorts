@@ -1327,7 +1327,7 @@ function writeFlood(request, what, max, windowMs = 600_000) {
 const ACCOUNT_WRITES_PER_10_MIN = {
     "names/claim": 100, "clips/add": 200, "clips/share": 60, "clips/view": 600, "refer/redeem": 30, "presets/save": 200,
     "presets/share": 60, "presets/accept": 200, "bingo/mark": 400, "bingo/reset": 60, "blocks/set": 300, "tags/buy": 100,
-    "wrapped/me": 200, "campaign/here": 600,
+    "wrapped/me": 200, "campaign/here": 600, "device/offer": 60,
 };
 
 // Cup chat rooms one address may open in ten minutes; each new code is a Durable Object of its own.
@@ -1835,7 +1835,8 @@ async function handleUserUpdate(request, url, env, cfg, origin) {
 const ACCOUNT_PATHS = new Set(["names/check", "names/claim", "clips/list", "clips/get", "clips/add", "clips/view",
     "clips/rename", "clips/delete", "clips/share", "share/get", "refer/me", "refer/redeem", "tags/buy", "tags/equip", "bingo/mark", "bingo/reset", "grind/sync",
     "presets/list", "presets/save", "presets/rename", "presets/delete", "presets/share", "presets/get", "presets/accept",
-    "blocks/list", "blocks/set", "campaign/me", "campaign/here", "wrapped/me"]);
+    "blocks/list", "blocks/set", "campaign/me", "campaign/here", "wrapped/me",
+    "device/offer", "device/take", "device/done", "device/status"]);
 const HEX32 = /^[0-9a-f]{32}$/;
 
 // The chat only learns about a tag change here, so its players' next messages show the new tag.
@@ -1873,6 +1874,12 @@ async function handleAccounts(request, url, env, fromSite, origin, ipBan) {
     if (path === "presets/get") {
         const preset = await stub.getPresetShare(body?.code);
         return preset ? json(preset, origin) : plain(404, "Not found", origin);
+    }
+    if (path === "device/take") {
+        // Few enough tries that nobody finds someone's code by guessing.
+        if (writeFlood(request, path, 40)) return plain(429, "Too many requests", origin);
+        const sent = await stub.takeDevice(body?.id);
+        return sent ? json(sent, origin) : plain(404, "Not found", origin);
     }
     if (!HEX64.test(body?.userToken ?? "")) return plain(400, "Bad request", origin);
     if (ACCOUNT_WRITES_PER_10_MIN[path] && writeFlood(request, path, ACCOUNT_WRITES_PER_10_MIN[path])) return plain(429, "Too many requests", origin);
@@ -1922,6 +1929,9 @@ async function handleAccounts(request, url, env, fromSite, origin, ipBan) {
         case "presets/delete": result = await stub.deletePreset(userId, body.kind, body.slot); break;
         case "presets/share": result = await stub.sharePreset(userId, body.kind, body.slot); break;
         case "presets/accept": result = await stub.acceptPreset(userId, body.code, body.slot); break;
+        case "device/offer": result = await stub.offerDevice(userId, body.id, body.data); break;
+        case "device/done": result = await stub.deviceDone(userId, body.id, body.device); break;
+        case "device/status": result = await stub.deviceStatus(userId, body.id); break;
         case "campaign/me": result = await stub.campaignMe(userId); break;
         case "campaign/here": result = await stub.campaignHere(userId); break;
         case "wrapped/me": result = await stub.wrappedMe(userId); break;
@@ -3433,7 +3443,7 @@ export default {
                 if (request.method !== "GET") return plain(405, "Method not allowed", requestOrigin);
                 return url.pathname.endsWith("/windows") ? handleCampaignWindows(url, env, cfg, requestOrigin) : handleCampaign(env, cfg, requestOrigin);
             }
-            if (/^\/nsws\/(names|clips|share|refer|tags|bingo|grind|presets|blocks|campaign|wrapped)\//.test(url.pathname)) {
+            if (/^\/nsws\/(names|clips|share|refer|tags|bingo|grind|presets|blocks|campaign|wrapped|device)\//.test(url.pathname)) {
                 if (fromSite && doLimited() && request.method !== "OPTIONS") return busy(requestOrigin);
                 try {
                     return await handleAccounts(request, url, env, fromSite, requestOrigin, cfg.ipBan ?? null);

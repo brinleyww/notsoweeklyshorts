@@ -631,7 +631,12 @@
             el("h2", "", "First time here?"),
             el("p", "lead", "Learn by driving. It takes about 3 minutes and you can skip any part."),
             list,
-            el("div", "buttons", button("I can already play", answer(skip)), button("Teach me", answer(() => play(0)), "primary"))
+            el("div", "buttons three", button("I can already play", answer(skip)),
+                window.__nswsDevices && button("I have an account", () => {
+                    closePanel();
+                    window.__nswsDevices.open({ signIn: true, onClose: () => offer(skip), onSwitch: answer(null) });
+                }),
+                button("Teach me", answer(() => play(0)), "primary"))
         );
         return true;
     }
@@ -653,6 +658,7 @@
 .nsws-tut-panel .row>.button{flex-shrink:0;width:112px;margin:0;padding:4px 10px;font-size:19px;}
 .nsws-tut-panel>.buttons{display:flex;justify-content:space-between;gap:10px;padding:10px 20px 10px 10px;flex-shrink:0;}
 .nsws-tut-panel>.buttons>.button{min-width:170px;margin:0;font-size:22px;}
+.nsws-tut-panel>.buttons.three>.button{min-width:0;font-size:19px;white-space:nowrap;}
 .nsws-tut-panel .button.primary,.nsws-tut-result .button.primary{box-shadow:inset 0 -3px 0 #7272c2;}
 
 .tut-key{display:inline-block;min-width:1.5em;margin:0 .12em;padding:0 .35em;box-sizing:border-box;background-color:var(--button-color,#112052);box-shadow:inset 0 -2px 0 rgba(255,255,255,.55);color:var(--text-color,#fff);text-align:center;white-space:nowrap;font-style:normal;}

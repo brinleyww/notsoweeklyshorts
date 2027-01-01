@@ -35,6 +35,11 @@ const MAX_KEPT_TRACKS = 5000;
 const TAG_COUNTS_MS = 6 * 3600_000;
 const DISCORD_STATE = /^[A-Za-z0-9]{32}$/;
 const DISCORD_STATE_MS = 15 * 60_000;
+const DEVICE_ID = /^[0-9a-f]{32}$/;
+const DEVICE_LINK_MS = 10 * 60_000;
+const DEVICE_DATA_MAX = 3000;
+const DEVICE_NAME = /^[A-Za-z0-9 ()]{1,40}$/;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const SHARE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 // Names that compare equal: case, width variants and spacing are ignored, so "Bob",
 // "BOB" and "B o b" are one name.
@@ -394,6 +399,10 @@ export class Accounts extends DurableObject {
             user_id TEXT PRIMARY KEY, discord_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, in_guild INTEGER NOT NULL,
             at INTEGER NOT NULL, checked INTEGER NOT NULL, access TEXT, refresh TEXT, expires INTEGER) WITHOUT ROWID`);
         this.sql.exec("CREATE TABLE IF NOT EXISTS discord_states (state TEXT PRIMARY KEY, user_id TEXT NOT NULL, back TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID");
+        // A profile on its way to the player's other device (mod/nsws_devices.js). id and the key to data both come from the
+        // code the player types, which never reaches the Worker. data is gone once read. state: 0 waiting, 1 read, 2 in use.
+        this.sql.exec(`CREATE TABLE IF NOT EXISTS device_links (
+            id TEXT PRIMARY KEY, user_id TEXT NOT NULL UNIQUE, data TEXT, state INTEGER NOT NULL, device TEXT, at INTEGER NOT NULL) WITHOUT ROWID`);
         // Chat blocks and ignores. target is the other account's userId, or "c:" + a chat id with no account.
         // ref names the row to the page, which never sees the userId.
         this.sql.exec(`CREATE TABLE IF NOT EXISTS chat_blocks (
@@ -1755,6 +1764,37 @@ export class Accounts extends DurableObject {
         if (!SHARE_ID.test(String(id))) return null;
         const row = this.sql.exec("SELECT code FROM shares WHERE id = ?", id).toArray()[0];
         return row ? { code: row.code } : null;
+    }
+
+    // One code an account: a new one ends the last.
+    offerDevice(userId, id, data) {
+        if (!DEVICE_ID.test(String(id)) || typeof data !== "string" || data.length > DEVICE_DATA_MAX || !BASE64.test(data)) return { error: "bad" };
+        const now = Date.now();
+        this.sql.exec("DELETE FROM device_links WHERE user_id = ? OR at < ?", userId, now - DEVICE_LINK_MS);
+        if (this.sql.exec("SELECT 1 FROM device_links WHERE id = ?", id).toArray().length) return { error: "taken" };
+        this.sql.exec("INSERT INTO device_links (id, user_id, data, state, device, at) VALUES (?, ?, ?, 0, NULL, ?)", id, userId, data, now);
+        return { ms: DEVICE_LINK_MS };
+    }
+
+    takeDevice(id) {
+        if (!DEVICE_ID.test(String(id))) return null;
+        const row = this.sql.exec("SELECT data FROM device_links WHERE id = ? AND state = 0 AND at > ?", id, Date.now() - DEVICE_LINK_MS).toArray()[0];
+        if (!row) return null;
+        this.sql.exec("UPDATE device_links SET data = NULL, state = 1 WHERE id = ?", id);
+        return { data: row.data };
+    }
+
+    // The other device says the profile is in use there. Only it and the sender know both the account and the id.
+    deviceDone(userId, id, device) {
+        this.sql.exec("UPDATE device_links SET state = 2, device = ? WHERE id = ? AND user_id = ? AND state = 1",
+            DEVICE_NAME.test(String(device)) ? device : null, String(id), userId);
+        return { ok: true };
+    }
+
+    deviceStatus(userId, id) {
+        const row = this.sql.exec("SELECT state, device FROM device_links WHERE id = ? AND user_id = ? AND (state > 0 OR at > ?)",
+            String(id), userId, Date.now() - DEVICE_LINK_MS).toArray()[0];
+        return row ? { state: ["waiting", "read", "done"][row.state], device: row.device } : { state: "gone" };
     }
 
     listPresets(userId) {

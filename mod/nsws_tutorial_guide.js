@@ -122,7 +122,7 @@
             at: onMenu,
             target: () => all(".nsws-mb-garage"),
             title: "Garage",
-            text: "Change your username under Profile to be ranked. Export your private token there as a backup and never share it, it is your account. You can paint your car here too, and finishing runs earns Bolts for crates of car parts (looks only)."
+            text: "Change your username under Profile to be ranked. Press Account to play as the same account on your phone or another computer, or to save a backup. You can paint your car here too, and finishing runs earns Bolts for crates of car parts (looks only)."
         },
         {
             at: onMenu,
@@ -411,7 +411,7 @@
             "Your best time is sent to the leaderboard by itself.",
             "Other players' times are SECRET until the week ends.",
             "Standings add up your places over the week's tracks.",
-            "Change your username in Garage, under Profile, to be ranked. Export the private token there as a backup and keep it to yourself."
+            "Change your username in Garage, under Profile, to be ranked. Account on the main menu puts your account on another device. Save your private token there as a backup and keep it to yourself."
         ])
             rows.append(el("p", "tip", text));
 

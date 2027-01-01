@@ -1781,5 +1781,5 @@
     // A profile that hasn't earned anything this sitting still reports its balance once.
     setTimeout(() => report(), 30000);
 
-    window.__nswsCrates = { mountGarage, leaveGarage, chatLine, open: openShop, tradeUp, collection, wheel, quests, newCar, crates: CRATES, rarities: RARITIES };
+    window.__nswsCrates = { bolts: () => load()?.bolts, mountGarage, leaveGarage, chatLine, open: openShop, tradeUp, collection, wheel, quests, newCar, crates: CRATES, rarities: RARITIES };
 })();

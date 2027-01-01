@@ -60943,7 +60943,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             hasChosenDevicePreset() || autoPickDevicePreset(C.get(this, bc, "f"), d, r) ? (C.get(this, vc, "m", Yc).call(this),
                             C.get(this, vc, "m", Qc).call(this),
                             flushGraphicsNote(),
-                            window.__nswsClipsOnLoad?.() || window.__nswsCompetitionsOnLoad?.() || window.__nswsTracksOnLoad?.() || window.__nswsOtctOnLoad?.() || window.__nswsPresetsOnLoad?.() || window.__nswsFirstLaunchStart?.()) : (C.get(this, vc, "m", qc).call(this),
+                            window.__nswsDevicesOnLoad?.() || window.__nswsClipsOnLoad?.() || window.__nswsCompetitionsOnLoad?.() || window.__nswsTracksOnLoad?.() || window.__nswsOtctOnLoad?.() || window.__nswsPresetsOnLoad?.() || window.__nswsFirstLaunchStart?.()) : (C.get(this, vc, "m", qc).call(this),
                             C.get(this, vc, "m", Xc).call(this),
                             showDevicePresetPopup(C.get(this, kc, "f"), t, C.get(this, bc, "f"), d, r, showMenu))
                         }
@@ -67066,6 +67066,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
               , b = new gs(r.getSetting(R.A.Language))
               , w = new su.A(e)
               , x = new Tu;
+            // For mod/nsws_devices.js.
+            window.__nswsProfiles = w,
+            window.__nswsGameApi = x,
             w.syncUserProfile(x),
             window.__nswsAccounts?.retryGeneratedName(w);
             const S = new qh(e,y,x,w)

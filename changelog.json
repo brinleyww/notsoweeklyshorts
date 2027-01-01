@@ -1,5 +1,16 @@
 [
     {
+        "version": "v15.49",
+        "changes": [
+            "Your account is on the main menu now: your car and name are in the top right. Press it to see your role, hours and Bolts, look at your times, or change your name or car",
+            "Playing on your phone and your computer is much easier: press Account on the main menu, then \"Use on another device\". Scan the QR or type the 8-character code on the other device and you're in",
+            "New on a device but already have an account? Press \"I have an account\" on the first screen",
+            "Switching accounts keeps the one you had, so you can switch back. Before, backing out of Import could lose your account",
+            "Your private token is still there as a backup, under Account",
+            "Fixed car pictures being blank for some players"
+        ]
+    },
+    {
         "version": "v15.48",
         "changes": [
             "The TAS tool has a new layout: its panel sits at the right and the game makes room for it, so nothing is covered. Drag its edge to resize it, or press Hide",

@@ -738,6 +738,13 @@ never stored.
   from the same account doesn't count. The clip list reports views and distinct
   viewers, leaving out the account's own watches.
 
+- **Another device.** `/nsws/device/*` move a profile to the player's other device (the
+  Account screen, `mod/nsws_devices.js`). The page makes up an 8-character code and works out two
+  things from it with PBKDF2: an id, and the key that encrypts the profile. `offer` stores the
+  encrypted profile under the id for 10 minutes (one per account), `take` hands it out
+  once and wipes it, `done` and `status` tell the first device where it is now in use. The
+  code itself is never sent, so the Worker can't read what it holds.
+
 Only the site may call these (the same Origin check as the chat). The Worker
 must be deployed before a site push that uses them; until then the page shows
 the device's clips and keeps them.

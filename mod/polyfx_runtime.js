@@ -20229,7 +20229,7 @@ uniform float polyfxGlowIntensity;`
           renderer.setRenderTarget(target);
         }
       }
-      if (!done && this.msaaPlain && camera && !this._msaaFailed && !renderer.getRenderTarget()) {
+      if (!done && this.msaaPlain && camera && !this._msaaFailed && !renderer.getRenderTarget() && !(renderer.nswsCanvasAA ??= !!renderer.getContext().getContextAttributes()?.antialias)) {
         try {
           this._renderMsaa(renderer, scene, camera);
           done = true;
@@ -20243,7 +20243,8 @@ uniform float polyfxGlowIntensity;`
       if (this.photo) this.photo.capture(renderer);
     }
     // The canvas has no anti-aliasing of its own when the page starts with effects on (RenderManager in
-    // main.bundle.js), so a frame without them is drawn at 4x here and copied to the canvas as it is.
+    // main.bundle.js), so a frame without them is drawn at 4x here and copied to the canvas as it is. Copying to
+    // an anti-aliased canvas (the car pictures') is an error and leaves it blank.
     _renderMsaa(renderer, scene, camera) {
       renderer.getDrawingBufferSize(this.tmpSize);
       const w = Math.max(1, this.tmpSize.x), h = Math.max(1, this.tmpSize.y);
