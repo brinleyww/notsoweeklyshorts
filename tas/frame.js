@@ -96,6 +96,7 @@
     // Better Editor's tables and cars, for the graphics card's copy of its physics (tas-studio/src/gpu/fx.ts).
     const FX = "cars SURFACES VEHICLES TURBO REACTOR REACTOR_PICK REACTOR_AIR NOGRIP WATER TYRES AIR FLIGHT BUMPER BOUNCE MAGNET SLIDE ICE_BRAKE TURN_BUILD BUG ICE_TOP SLIDE_DRIVE SLIDE_TECH KICK OVER FX_BOX G overTris".split(" ");
     const opened = (js) => {
+        js = window.__tasBeFast(js);
         const at = js.search(/\r?\n  return \{(?![\s\S]*\n  return \{)/);
         return at < 0 ? js : js.slice(0, at) + "\n  return {\n    __tas: () => ({ " + FX.map((n) => `${n}: typeof ${n} === "undefined" ? undefined : ${n}`).join(", ") + " })," + js.slice(js.indexOf("{", at) + 1);
     };

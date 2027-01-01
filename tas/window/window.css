@@ -107,6 +107,8 @@ body:not(.wide) .tab[data-view=both] { display: none; }
 #strip { flex-shrink: 0; display: block; width: 100%; height: 118px; background: var(--field); cursor: grab; touch-action: none; }
 #strip:active { cursor: grabbing; }
 .moment, .tools { flex-shrink: 0; display: flex; align-items: center; gap: 8px; padding: 12px var(--side) 0; }
+.tools { flex-wrap: wrap; gap: 6px; }
+.tools :is(button, summary) { padding: 6px 10px; }
 .moment { justify-content: space-between; }
 #time { font: 24px/1 var(--head); white-space: nowrap; }
 .keys { display: flex; gap: 5px; }
@@ -152,6 +154,15 @@ body:not(.wide) .tab[data-view=both] { display: none; }
 /* ---------------------------------------------------------------- bruteforce */
 .scroll section { display: flex; flex-direction: column; gap: 10px; padding: 18px 0; border-bottom: 1px solid var(--line-color); }
 .scroll h2 { margin: 0; font: 19px/1.2 var(--head); }
+.scroll h2 i { display: inline-grid; place-content: center; width: 26px; height: 26px; margin-right: 10px; border-radius: 3px; background: var(--button); font: 15px/1 var(--head); }
+.say, .intro { margin: -4px 0 2px; font-size: 13px; line-height: 1.45; color: var(--label); }
+.intro { margin: 14px 0 0; }
+#paneBrute:not(.more) .adv-in { display: none; }
+.two { display: flex; gap: 0 22px; margin-top: 4px; }
+#paneBrute .adv.two { flex-flow: row wrap; }
+.pairs small { color: var(--dim); }
+.tbl.kinds td:first-child { font-size: 12px; line-height: 1.3; color: var(--dim); }
+.tbl.kinds td b { display: block; font-size: 14px; font-weight: 600; color: var(--text); }
 .scroll h3 { margin: 8px 0 0; font: 600 13px/1.3 system-ui, sans-serif; color: var(--label); }
 .scroll section > button { align-self: flex-start; }
 #paneBrute:not(.more) .adv { display: none; }
@@ -167,7 +178,7 @@ button.more { width: 100%; margin: 16px 0 0; }
 .obj-item.sel { box-shadow: inset 3px 0 0 var(--accent); }
 .obj-item.off .obj-name { color: var(--dim); }
 .obj-color { width: 12px; height: 12px; border-radius: 2px; flex-shrink: 0; }
-.obj-order { display: none; }
+.obj-order { min-width: 14px; text-align: center; font: 15px/1 var(--head); color: var(--label); }
 .obj-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .obj-item .icons { display: flex; gap: 2px; }
 button.icon { width: 30px; min-height: 30px; padding: 0; background: none; color: var(--label); font-size: 12px; }

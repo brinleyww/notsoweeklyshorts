@@ -15,7 +15,7 @@
   const PREFS = 'tas-v1-editor';
 
   const ACTIONS = [
-    ['apply', 'Apply changes', 'Ctrl+Enter'],
+    ['apply', 'Apply', 'Ctrl+Enter'],
     ['insert', 'Add a line at the replay\'s time', 'Ctrl+KeyI'],
     ['gotoTime', 'Replay to this line\'s time', 'Ctrl+KeyG'],
     ['playPause', 'Play / pause the replay', 'Ctrl+Space'],
@@ -247,7 +247,7 @@
   /** The main button says where things stand: something to drive, driving, or nothing new. */
   function paintApply() {
     const b = $('apply'), car = state.car, changed = !!car && ta.value !== car.applied, bad = view.err.size;
-    b.textContent = bad ? 'Fix line ' + Math.min(...view.err) : state.applying ? 'Driving…' : changed ? 'Apply changes' : 'All applied';
+    b.textContent = bad ? 'Fix line ' + Math.min(...view.err) : state.applying ? 'Driving…' : changed ? 'Apply' : 'All applied';
     b.disabled = !changed || !!bad || !!state.applying;
     $('discard').disabled = !changed;
   }
@@ -469,7 +469,7 @@
       case 'state':
         state.attached = true; if (W) W.detached('inputs', false);
         state.cars = msg.cars; state.focus = msg.focus; state.track = msg.track;
-        if (msg.view) { $('vLines').checked = msg.view.lines; $('vTelemetry').checked = msg.view.telemetry; }
+        if (msg.view) { $('vLines').checked = msg.view.lines; $('vTelemetry').checked = msg.view.telemetry; $('vKeys').checked = msg.view.keys; }
         for (const e of document.querySelectorAll('.ghosts')) e.classList.toggle('hidden', msg.cars.length < 2);
         renderCars(); paintHeader();
         break;
@@ -625,7 +625,7 @@
     b.addEventListener('click', () => toggleKey(b.dataset.k));
   }
   $('auto').addEventListener('change', () => { state.prefs.auto = $('auto').checked; savePrefs(); autoApply(); });
-  for (const [id, what] of [['vLines', 'lines'], ['vTelemetry', 'telemetry']]) $(id).addEventListener('change', () => bridge.send({ type: 'view', what, on: $(id).checked }));
+  for (const [id, what] of [['vLines', 'lines'], ['vTelemetry', 'telemetry'], ['vKeys', 'keys']]) $(id).addEventListener('change', () => bridge.send({ type: 'view', what, on: $(id).checked }));
   $('vAlign').addEventListener('click', () => bridge.send({ type: 'align', on: true }));
   $('vUnalign').addEventListener('click', () => bridge.send({ type: 'align', on: false }));
   $('settingsBtn').addEventListener('click', openSettings);

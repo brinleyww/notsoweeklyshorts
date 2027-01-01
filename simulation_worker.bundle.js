@@ -14775,7 +14775,7 @@ try {
                 return stepCar(e, i).slice().buffer
             }
             // Cuppa's bot planner (mod/cuppa_bots.js) runs in a worker of this file named nsws-cuppa-bots and drives cars through these.
-            self.__nswsSimInternals = { module: t, create: r, step: stepCar, Track: Zo, Recording: Qa, Controls: tr, Vec3: R, carPointer: __royaleCarPointer, stateAddr: n, stateSize: s, royale: __royaleCars, cars: e, active: __tmActive, UpdateResult: Ki.UpdateResult };
+            self.__nswsSimInternals = { module: t, create: r, step: stepCar, Track: Zo, Recording: Qa, Controls: tr, Vec3: R, carPointer: __royaleCarPointer, stateAddr: n, stateSize: s, royale: __royaleCars, det: __det, sines: Zi, cars: e, active: __tmActive, UpdateResult: Ki.UpdateResult };
             "nsws-cuppa-bots" === self.name && importScripts("mod/cuppa_bots.js");
             // tas-lane and tas-brute drive cars of this worker's; tas-ai drives its own.
             /^tas-/.test(self.name) && importScripts("tas-ai" === self.name ? "tas/tas-engine.js" : "tas/tas-worker.js");

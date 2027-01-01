@@ -49,7 +49,7 @@
   const CSS = `
 /* the editor's panel: a box at the left edge, like the game's HUD boxes */
 .tas-hud.hidden { display:none; }
-.tas-hud { position:absolute; left:var(--safe-area-horizontal, 0); top:120px; z-index:2; min-width:300px; max-width:420px; padding:8px 12px 10px;
+.tas-hud { position:absolute; left:var(--safe-area-horizontal, 0); top:120px; z-index:2; min-width:300px; max-width:480px; padding:8px 12px 10px;
   color:var(--text-color); background-color:var(--surface-color); opacity:0.94; pointer-events:none; line-height:1.3;
   clip-path:polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
 .tas-hud .t { font-size:15px; opacity:0.75; }
@@ -62,6 +62,7 @@
 .tas-hud .dim { opacity:0.75; }
 .tas-hud .good { color:#6bf178; }
 .tas-hud .bad { color:#ff6b6b; }
+.tas-hud .tas-key { display:inline-block; margin-right:9px; white-space:nowrap; }
 .tas-hud .key { display:inline-block; min-width:1.4em; margin-right:4px; padding:0 0.35em; text-align:center; font-style:normal; background-color:var(--button-color); border-radius:2px; }
 .tas-hud .bar { height:4px; margin-top:6px; background-color:var(--surface-tertiary-color); }
 .tas-hud .bar > i { display:block; height:100%; width:0; background-color:#fd3; }
@@ -99,9 +100,10 @@
       const st = el('style'); st.id = 'tas-css'; st.textContent = CSS; document.head.appendChild(st);
       let kept = {};
       try { kept = JSON.parse(store.get(PREFS) || '{}'); } catch { }
-      // telemetry starts hidden since the panel is docked; what was kept before then is not a choice
-      if (!kept.docked) delete kept.telemetry;
-      this.prefs = Object.assign({ tail: 5000, telemetry: false, lines: true }, kept, { docked: true });
+      // telemetry was off without anyone choosing that before layout 2
+      if (kept.layout !== 2) delete kept.telemetry;
+      delete kept.docked;
+      this.prefs = Object.assign({ tail: 5000, telemetry: true, lines: true, keys: true }, kept, { layout: 2 });
       if (window.tasBridge) window.tasBridge.onMessage((msg) => { try { this.fromEditor(msg); } catch (e) { console.error('[tas] editor message', e); } });
     },
     savePrefs() { store.set(PREFS, JSON.stringify(this.prefs)); },
@@ -247,7 +249,7 @@
       this.raf = requestAnimationFrame(tick);
       // the TAS car runs in its own lane from the start, so even the first Apply resumes from a save point
       this.laneFor(0).run(p.built.rec, I.toChannels(p.built.changes), p.built.changes, p.built.len);
-      if (window.TASTelemetry) { window.TASTelemetry.on = () => this.prefs.telemetry !== false; window.TASTelemetry.attach(this.api); }
+      if (window.TASTelemetry) { window.TASTelemetry.on = () => this.prefs.telemetry !== false; window.TASTelemetry.close = () => this.setTelemetry(false); window.TASTelemetry.attach(this.api); }
       if (window.TASLines) {
         const L = window.TASLines, setting = (name, def) => { try { const v = parseInt(this.api.settings().getSetting(this.api.settingEnum()[name]), 10); return isFinite(v) ? v : def; } catch { return def; } };
         L.on = () => this.prefs.lines !== false;
@@ -543,7 +545,7 @@
       const fin = pr.done ? this.finishOf(k) : null;
       const offs = this.offsetsVsOthers();
       const brute = window.TASBrute ? window.TASBrute.hudLine() : null;
-      const key = [k, n, s.name, this.modified(k), s.draft != null, pr.done, Math.round(pr.frac * 50), fin, this.docked(), offs.map((o) => o.ms).join(','), brute].join('|');
+      const key = [k, n, s.name, this.modified(k), s.draft != null, pr.done, Math.round(pr.frac * 50), fin, this.docked(), offs.map((o) => o.ms).join(','), brute, this.prefs.keys, this.speed, this.loopA, this.loopB, this.loopOn].join('|');
       if (key === this.hudKey) return;
       this.hudKey = key;
       // the docked panel says all this itself: then only what it doesn't shows here
@@ -567,8 +569,25 @@
       h.appendChild(status);
       if (!pr.done) { const bar = el('div', 'bar'); const fill = el('i'); fill.style.width = (pr.frac * 100).toFixed(1) + '%'; bar.appendChild(fill); h.appendChild(bar); }
       if (brute) h.appendChild(el('div', 'row small mod', brute));
-      this.hud.classList.toggle('hidden', docked && !offs.some((o) => o.ms));
-      this.paintOffsets(this.hud, offs);
+      if (this.prefs.keys !== false) this.paintKeys(this.hud, n);
+      if (this.speed !== 1 || this.loopA != null) {
+        const pl = el('div', 'row');
+        if (this.speed !== 1) pl.append(el('span', 'mod', this.speed + '×'), '  ');
+        if (this.loopA != null) pl.append('loop ' + fmt(this.loopA * 1000) + ' – ' + (this.loopB != null ? fmt(this.loopB * 1000) : '…') + (this.loopB != null && !this.loopOn ? ' (off)' : ''));
+        this.hud.appendChild(pl);
+      }
+      if (!docked || offs.some((o) => o.ms)) this.paintOffsets(this.hud, offs);
+      this.hud.classList.toggle('hidden', !this.hud.firstChild);
+    },
+    paintKeys(h, n) {
+      const row = (cls, ...list) => {
+        const r = el('div', 'row dim' + cls);
+        for (const [names, text] of list) { const s = el('span', 'tas-key'); for (const k of names) s.append(el('span', 'key', this.keyLabel(k))); s.append(text); r.append(s); }
+        h.appendChild(r);
+      };
+      row('', [['TASEditor'], 'inputs'], [['TASBrute'], 'bruteforce'], [['TASTelemetry'], 'telemetry'], ...(n > 1 ? [[['TASNextCar'], 'next car']] : []));
+      row(' small', [['TASStepBack', 'TASStepForward'], '10 ms'], ...(n > 1 ? [[['TASOffsetBack', 'TASOffsetForward'], 'ghost offset'], [['TASOffsetAlign'], 'align']] : []));
+      row(' small', [[], n > 1 ? 'With Shift ×10, with Ctrl (offset) ×100' : 'With Shift ×10']);
     },
     paintOffsets(h, offs) {
       // the ghost offset: one number when every other car is the same distance away, else one per car
@@ -725,13 +744,14 @@
       if (this.keyIs(e, 'TASLoopStart')) return act(() => this.markStart());
       if (this.keyIs(e, 'TASLoopEnd')) return act(() => this.markEnd());
       if (this.keyIs(e, 'TASLoop')) return act(() => this.toggleLoop());
-      if (this.keyIs(e, 'TASTelemetry')) return act(() => {
-        this.prefs.telemetry = this.prefs.telemetry === false;
-        this.savePrefs();
-        this.toast(this.prefs.telemetry ? 'Telemetry on' : 'Telemetry off', 900);
-        this.sendState();
-      });
+      if (this.keyIs(e, 'TASTelemetry')) return act(() => this.setTelemetry(this.prefs.telemetry === false));
       return false;
+    },
+    setTelemetry(on) {
+      this.prefs.telemetry = on;
+      this.savePrefs();
+      this.toast(on ? 'Telemetry on' : 'Telemetry off. ' + this.keyLabel('TASTelemetry') + ' brings it back', on ? 900 : 2500);
+      this.sendState();
     },
 
     // ---------------------------------------------------------------- the input editor window
@@ -750,7 +770,7 @@
         const pr = this.progress(k);
         return { index: k, name: s.name, kind: s.kind, modified: this.modified(k), hasDraft: s.draft != null, done: pr.done, finish: pr.done ? this.finishOf(k) : null, ref: this.finishRef(k) };
       });
-      this.reply({ type: 'state', track: { id: this.session.trackId, name: this.session.trackName }, focus: this.api.focus(), cars, view: { lines: this.prefs.lines !== false, telemetry: this.prefs.telemetry !== false } });
+      this.reply({ type: 'state', track: { id: this.session.trackId, name: this.session.trackName }, focus: this.api.focus(), cars, view: { lines: this.prefs.lines !== false, telemetry: this.prefs.telemetry !== false, keys: this.prefs.keys !== false } });
     },
 
     sendLoad() {
@@ -796,7 +816,7 @@
           if (this.api) this.api.setPaused(!!msg.paused);
           break;
         case 'view':
-          if (msg.what !== 'lines' && msg.what !== 'telemetry') break;
+          if (!['lines', 'telemetry', 'keys'].includes(msg.what)) break;
           this.prefs[msg.what] = !!msg.on; this.savePrefs();
           break;
         case 'align':

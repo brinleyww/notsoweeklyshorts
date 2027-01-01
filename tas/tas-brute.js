@@ -192,7 +192,7 @@
     nameOf(o) {
       if (o.kind === 'cp') return 'Checkpoint ' + (o.k + 1);
       if (o.kind === 'fin') return 'Finish';
-      return o.name || (o.nogo ? 'Keep-out box' : 'Target box');
+      return o.name || (o.nogo ? 'No-go' : 'Trigger');
     },
 
     /** The groups the score goes through, in order (disabled ones and no-gos left out; "or" joins the one above). */
@@ -253,7 +253,7 @@
     addBox(nogo) {
       const b = this.boxAtCar(nogo ? [4, 4, 4] : [10.5, 3.8, 1]);
       const n = this.model.next++;
-      const o = { id: 'b' + n, kind: 'box', name: (nogo ? 'Keep-out box ' : 'Target box ') + n, enabled: true, nogo: !!nogo, same: false, c: b.c, rot: b.rot, size: b.size };
+      const o = { id: 'b' + n, kind: 'box', name: (nogo ? 'No-go ' : 'Trigger ') + n, enabled: true, nogo: !!nogo, same: false, c: b.c, rot: b.rot, size: b.size };
       const list = this.model.objectives;
       list.splice(nogo ? list.length : this.insertIndex(b.f), 0, o);
       this.selected = o.id;

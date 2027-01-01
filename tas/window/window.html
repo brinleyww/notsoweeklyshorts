@@ -11,14 +11,14 @@
 <body>
 <header id="head">
   <div class="top">
-    <h1>TAS <small>by hwadz</small></h1>
+    <h1>TAS</h1>
     <span class="grow"></span>
     <details class="menu" id="viewMenu">
       <summary title="What the game shows">View</summary>
       <div>
         <label class="check"><input type="checkbox" id="vLines"> Racing lines</label>
         <label class="check"><input type="checkbox" id="vTelemetry"> Telemetry panel</label>
-        <label class="check"><input type="checkbox" id="showBoxes"> Bruteforce boxes</label>
+        <label class="check"><input type="checkbox" id="vKeys"> Shortcuts on screen</label>
         <hr class="ghosts">
         <button class="ghosts" id="vAlign" title="Shifts the other cars so they all cross the last checkpoint together with yours">Line cars up at the last checkpoint</button>
         <button class="ghosts" id="vUnalign">Put the cars back</button>
@@ -33,9 +33,9 @@
     <span id="carinfo"></span>
   </div>
   <nav id="tabs" class="tabs">
-    <button class="tab" data-view="inputs" title="Write and change the run's key presses (Ctrl+1)">Edit keys</button>
+    <button class="tab" data-view="inputs" title="Write and change the run's inputs (Ctrl+1)">Inputs</button>
     <button class="tab" data-view="brute" title="The computer tries small changes until the run gets faster (Ctrl+2)">Bruteforce</button>
-    <button class="tab" data-view="both" title="Edit keys and Bruteforce side by side (Ctrl+3)">Both</button>
+    <button class="tab" data-view="both" title="Inputs and Bruteforce side by side (Ctrl+3)">Both</button>
     <button class="tab" data-view="ai" title="A driver that practises the track (Ctrl+4)">AI driver</button>
   </nav>
   <input type="checkbox" id="onTop" hidden>
@@ -49,22 +49,19 @@
       <span id="keys" class="keys"><button data-k="w">W</button><button data-k="a">A</button><button data-k="s">S</button><button data-k="d">D</button><button data-k="r">R</button></span>
     </div>
     <div class="tools">
-      <button id="insert" title="Adds a line at the replay's time, with the keys held then">Add line</button>
+      <button id="insert" title="Adds a line at the replay's time, with the keys held then">+ Line here</button>
       <button id="undo" title="Undo (Ctrl+Z)">Undo</button>
       <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
+      <button id="compact" title="The same run in as few lines as possible">Compact</button>
+      <button id="sort" title="Put the lines in time order">Sort</button>
+      <button id="revert" title="Back to this run's own inputs">Revert</button>
       <span class="grow"></span>
       <details class="menu" id="moreMenu">
-        <summary>More</summary>
+        <summary>File</summary>
         <div>
-          <button id="sort">Sort lines by time</button>
-          <button id="compact" title="The same run in as few lines as possible">Shorten, same run</button>
-          <button id="copy">Copy all keys</button>
-          <hr>
-          <button id="open">Open a file…</button>
-          <button id="save">Save to a file…</button>
-          <hr>
-          <button id="discard">Throw away unapplied changes</button>
-          <button id="revert">Back to the original run</button>
+          <button id="open">Open inputs…</button>
+          <button id="save">Save inputs…</button>
+          <button id="copy">Copy inputs</button>
         </div>
       </details>
     </div>
@@ -80,7 +77,8 @@
     <footer class="foot">
       <div id="status"></div>
       <div class="row">
-        <button id="apply" class="primary" title="Drive these keys (Ctrl+Enter)">Apply changes</button>
+        <button id="apply" class="primary" title="Run the car again with these inputs (Ctrl+Enter)">Apply</button>
+        <button id="discard" title="Back to the inputs the car is driving now">Discard changes</button>
         <label class="check" title="The car drives your changes as soon as you stop typing"><input type="checkbox" id="auto"> Apply as I edit</label>
       </div>
     </footer>
@@ -91,74 +89,87 @@
   <section id="paneBrute" class="pane">
     <div class="scroll">
       <div class="section-settings">
+        <p class="intro">The computer drives a part of your run again and again with small changes, and keeps what gets faster.</p>
         <section>
-          <h2>When to change keys</h2>
-          <button id="around" title="Changes keys from half a second before the replay's time to half a second after, and compares a second later">Search around the replay's time</button>
+          <h2><i>1</i>Triggers</h2>
+          <p class="say">Where the car has to go. Move the replay to a spot and add a box there.</p>
+          <div class="row wrap">
+            <button id="addTrigger" title="A trigger box where the car is now, facing the way it drives">+ Trigger</button>
+            <button id="addNogo" title="A box where the car is now that it has to stay out of: a try that goes in loses to every try that does not">+ No-go</button>
+            <label class="check"><input type="checkbox" id="showBoxes"> Show boxes in the game</label>
+          </div>
+          <div id="objList" class="obj-list"></div>
+          <div id="objEdit" class="obj-edit"></div>
+        </section>
+
+        <section>
+          <h2><i>2</i>Time</h2>
+          <p class="say">Which part of the run to change, and when to compare the tries.</p>
+          <button id="around" title="Start half a second before the replay's time, End half a second after it, Check a second later">Use the replay's time</button>
           <div class="when">
-            <label for="tS">From</label><input id="tS" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tS" title="Use the replay's time">Set here</button>
-            <label for="tE">To</label><input id="tE" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tE" title="Use the replay's time">Set here</button>
-            <label for="tC">Compare at</label><input id="tC" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tC" title="Use the replay's time">Set here</button>
+            <label for="tS">Start</label><input id="tS" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tS" title="Use the replay's time">Now</button>
+            <label for="tE">End</label><input id="tE" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tE" title="Use the replay's time">Now</button>
+            <label for="tC">Check</label><input id="tC" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tC" title="Use the replay's time">Now</button>
           </div>
           <div class="hint" id="timeHint"></div>
         </section>
 
         <section>
-          <h2>What to aim for</h2>
-          <div id="objList" class="obj-list"></div>
-          <div id="objEdit" class="obj-edit"></div>
-          <div class="row wrap">
-            <button id="addTrigger" title="A box where the car is now that the run has to go through">Add target box</button>
-            <button id="addNogo" title="A box where the car is now that the run has to stay out of">Add keep-out box</button>
-          </div>
-          <div class="slide"><span>Get there sooner</span><input id="alpha" type="range" min="0" max="100" step="1" aria-label="Sooner or faster"><span>Carry more speed</span></div>
-          <div class="hint" id="alphaHint"></div>
-          <div class="adv">
-            <h3>Measure the speed</h3>
-            <label class="check" title="Every try is measured at the same moment"><input type="radio" name="scoreMode" value="check"> At the compare time</label>
-            <label class="check" title="A try stops where it reaches the last target, which is quicker"><input type="radio" name="scoreMode" value="hit"> At the last target</label>
-            <h3>Count speed</h3>
-            <label class="check" title="As the speedometer shows it"><input type="radio" name="speedKind" value="raw"> In any direction</label>
-            <label class="check" title="Less than zero when the car goes backwards"><input type="radio" name="speedKind" value="signed"> Forwards only, backwards is negative</label>
-          </div>
-        </section>
-
-        <section>
-          <h2>Keys it may press</h2>
+          <h2><i>3</i>Inputs</h2>
+          <p class="say">The keys it may hold together<span class="adv-in">, which changes may use them, and when</span>.</p>
           <table class="tbl keys">
-            <thead class="adv"><tr><th>Keys</th><th>Swap</th><th>Add</th><th>Move</th><th class="wide">Only at these times</th><th></th></tr></thead>
+            <thead class="adv"><tr><th>Keys</th><th>Toggle</th><th>Insert</th><th>Shift</th><th class="wide">Only between (ms)</th><th></th></tr></thead>
             <tbody id="inputRows"></tbody>
           </table>
-          <button id="addInput" title="Another set of keys it may hold together">Add keys</button>
+          <button id="addInput" title="Another input the bruteforce may use">+ Input</button>
           <div class="hint" id="inputsHint"></div>
         </section>
 
         <section class="adv">
-          <h2>How it changes them</h2>
+          <h2><i>4</i>Changes</h2>
+          <p class="say">What one try does to the run. A higher weight makes that change more common.</p>
           <table class="tbl kinds">
-            <tr><th></th><th>How often</th><th>Min ms</th><th>Max ms</th></tr>
-            <tr><td title="A whole line of the run gets other keys">Swap a line</td><td><input id="wToggle" type="number" min="0" step="0.5"></td><td class="na"></td><td class="na"></td></tr>
-            <tr><td title="Other keys are held for a moment">Add a press</td><td><input id="wInsert" type="number" min="0" step="0.5"></td><td><input id="insMin" type="number" min="1" step="1"></td><td><input id="insMax" type="number" min="1" step="1"></td></tr>
-            <tr><td title="A press starts or ends earlier or later">Move a press</td><td><input id="wShift" type="number" min="0" step="0.5"></td><td><input id="shMin" type="number" min="1" step="1"></td><td><input id="shMax" type="number" min="1" step="1"></td></tr>
+            <tr><th></th><th>Weight</th><th>Min ms</th><th>Max ms</th></tr>
+            <tr><td><b>Toggle</b>a line gets other keys</td><td><input id="wToggle" type="number" min="0" step="0.5"></td><td class="na"></td><td class="na"></td></tr>
+            <tr><td><b>Insert</b>keys held for a moment</td><td><input id="wInsert" type="number" min="0" step="0.5"></td><td><input id="insMin" type="number" min="1" step="1"></td><td><input id="insMax" type="number" min="1" step="1"></td></tr>
+            <tr><td><b>Shift</b>a press moves in time</td><td><input id="wShift" type="number" min="0" step="0.5"></td><td><input id="shMin" type="number" min="1" step="1"></td><td><input id="shMax" type="number" min="1" step="1"></td></tr>
           </table>
-          <div class="row"><label for="perMin">Changes in one try</label><input id="perMin" type="number" min="1" step="1"><label for="perMax">to</label><input id="perMax" type="number" min="1" step="1"></div>
+          <div class="row"><label for="perMin">Changes per try</label><input id="perMin" type="number" min="1" step="1"><label for="perMax">to</label><input id="perMax" type="number" min="1" step="1"></div>
         </section>
 
-        <section class="adv">
-          <h2>How it searches</h2>
-          <label class="check"><input type="radio" name="search" value="random"> Random changes, building on the best</label>
-          <label class="check" title="Every pattern of the keys, at every millisecond they may be used"><input type="radio" name="search" value="exhaustive"> Every possible pattern</label>
-          <div class="pairs r-only">
-            <label for="pops" title="Separate searches side by side, each building on its own best">Separate searches</label><input id="pops" type="number" min="1" max="64" step="1">
-            <label for="iters">Stop after tries (0 is never)</label><input id="iters" type="number" min="0" step="100">
+        <section>
+          <h2><i class="n5">5</i>Scoring</h2>
+          <p class="say">What makes one try better than another.</p>
+          <div class="slide"><span>Distance</span><input id="alpha" type="range" min="0" max="100" step="1" aria-label="Distance or speed"><span>Speed</span></div>
+          <div class="hint" id="alphaHint"></div>
+          <div class="adv two">
+            <div>
+              <label class="check" title="Every try is measured at the same moment, so one that gets there early is not counted slower for it"><input type="radio" name="scoreMode" value="check"> Speed at the check time</label>
+              <label class="check" title="A try stops where it reaches the last trigger, which is quicker"><input type="radio" name="scoreMode" value="hit"> Speed at the last trigger</label>
+            </div>
+            <div>
+              <label class="check" title="As the speedometer shows it"><input type="radio" name="speedKind" value="raw"> Raw speed</label>
+              <label class="check" title="Negative while the car moves backwards"><input type="radio" name="speedKind" value="signed"> Signed, backwards is negative</label>
+            </div>
           </div>
         </section>
 
-        <button id="advanced" class="more">More options</button>
+        <section class="adv">
+          <h2><i>6</i>Search</h2>
+          <label class="check"><input type="radio" name="search" value="random"> <span><b>Random</b> changes, building on the best</span></label>
+          <label class="check" title="Every pattern of the inputs, at every millisecond they may be used"><input type="radio" name="search" value="exhaustive"> <span><b>Exhaustive</b>, every possible pattern</span></label>
+          <div class="pairs">
+            <label for="pops" class="r-only" title="Searches side by side, each building on its own best">Populations <small>searches side by side</small></label><input id="pops" class="r-only" type="number" min="1" max="64" step="1">
+            <label for="iters" class="r-only">Iterations <small>0 is until you stop it</small></label><input id="iters" class="r-only" type="number" min="0" step="100">
+            <label for="threads">Threads <small>0 is automatic</small></label><input id="threads" type="number" min="0" max="32" step="1">
+          </div>
+        </section>
+
+        <button id="advanced" class="more">Show fewer options</button>
 
         <details class="fold" id="bPower">
           <summary>Computer use<small id="bPowerSay"></small></summary>
           <div class="limits">
-            <label for="threads">Processor threads (0 is automatic)</label><input id="threads" type="number" min="0" max="32" step="1">
             <label for="bCpu" title="How much of the time each thread works">Processor limit</label><input id="bCpu" type="range" min="5" max="100" step="5"><output></output>
             <label class="check r-only" title="It tries thousands of changes at once, and the best are driven again exactly"><input type="checkbox" id="bGpu"> <span class="gpu">Use the graphics card</span></label>
             <label for="bGpuLoad" class="r-only" title="How much of the time the graphics card works on this">Graphics card limit</label><input id="bGpuLoad" class="r-only" type="range" min="5" max="100" step="5"><output class="r-only"></output>
@@ -172,7 +183,7 @@
       <div class="row">
         <button id="start" class="primary" title="Ctrl+Enter">Start search</button>
         <button id="stop" class="halt" title="Escape">Stop search</button>
-        <button id="useBest" title="Puts the best run found on the car">Use the best</button>
+        <button id="useBest" title="Puts the best run found on the car">Use best</button>
         <label class="check" title="The car changes to each new best as it is found"><input type="checkbox" id="live"> Show each new best</label>
       </div>
     </footer>
@@ -230,7 +241,7 @@
 <div id="detached" class="overlay hidden"><div><b>No track open</b><p>Pick a track in the game and press <b>Open TAS editor</b>.</p></div></div>
 <div id="help" class="overlay hidden">
   <div class="panel">
-    <h2>Writing keys</h2>
+    <h2>Writing inputs</h2>
     <p>Each line says which keys are held from that millisecond on, until the next line:</p>
     <pre>0,w          hold W from the start
 1000,wd      from 1.000 s: W and D
@@ -240,11 +251,11 @@
     <p><b>#</b> starts a comment. A <b>tap</b> line alternates keys with whatever was held before it:</p>
     <pre>tap 3000 3400 a 20 30   from 3.000 to 3.400 s: A for 20 ms,
                         then back for 30 ms, and again…</pre>
-    <p>With <b>Apply as I edit</b> on, the car drives your changes a moment after you stop typing. With it off, press <b>Apply changes</b>. It drives exactly as the game would.</p>
+    <p>With <b>Apply as I edit</b> on, the car drives your changes a moment after you stop typing. With it off, press <b>Apply</b>. It drives exactly as the game would.</p>
     <h3>Shortcuts <small>change them in Settings</small></h3>
     <div id="helpKeys"></div>
     <h3>This panel</h3>
-    <div class="fixed-keys"><div><span>Edit keys, Bruteforce, Both, AI driver</span><b>Ctrl+1, 2, 3, 4</b></div><div><span>Bruteforce: start, stop</span><b>Ctrl+Enter, Escape</b></div><div><span>Bruteforce: remove the picked box</span><b>Delete</b></div></div>
+    <div class="fixed-keys"><div><span>Inputs, Bruteforce, Both, AI driver</span><b>Ctrl+1, 2, 3, 4</b></div><div><span>Bruteforce: start, stop</span><b>Ctrl+Enter, Escape</b></div><div><span>Bruteforce: remove the picked box</span><b>Delete</b></div></div>
     <p class="dim">PolyTrack TAS is made by hwadz. Runs made here never go on a leaderboard.</p>
     <div class="row end"><span class="grow"></span><button id="closeHelp" class="primary">Done</button></div>
   </div>

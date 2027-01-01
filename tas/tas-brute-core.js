@@ -295,6 +295,22 @@
       this.touch = -1; this.touchT = 0; this.endFrame = -1; this.frameNo = s.frameNo;
     }
 
+    /**
+     * Where the car has to be for a box to matter: [x, y, z, how near squared] each, a little roomy. A frame near none of
+     * them, with the game's own counts as they were, changes nothing here but the last pose: pass() takes its place.
+     */
+    spots() {
+      const out = [], own = CAR_RADIUS + Math.hypot(CAR_CENTER[0], CAR_CENTER[1], CAR_CENTER[2]) + 0.1;
+      const add = (b) => out.push([b.c[0], b.c[1], b.c[2], (own + b.r) ** 2 * 1.0001]);
+      for (const g of this.cfg.groups) for (const m of g.members) if (m.kind === 'box') add(m.box);
+      for (const ng of this.cfg.nogos) add(ng.box);
+      return out;
+    }
+    pass(px, py, pz, qx, qy, qz, qw, v) {
+      const p = this.prev; p[0] = px; p[1] = py; p[2] = pz; p[3] = qx; p[4] = qy; p[5] = qz; p[6] = qw; p[7] = this.raw ? Math.abs(v) : v;
+      this.nogoIn.fill(0);
+    }
+
     /** The pose of frame 0 (the start), before any frame is given. */
     begin(px, py, pz, qx, qy, qz, qw, v) {
       const p = this.prev; p[0] = px; p[1] = py; p[2] = pz; p[3] = qx; p[4] = qy; p[5] = qz; p[6] = qw; p[7] = this.raw ? Math.abs(v) : v;

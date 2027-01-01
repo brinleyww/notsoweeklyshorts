@@ -275,56 +275,74 @@
 
   // ---------------------------------------------------------------- the panel
   const CSS = `
-/* a HUD box like the speedometer's: the game's surface, a slanted edge, the screen edge behind it. It sits
-   under the game's own windows (the replay's Graphs) rather than over them, a little below the middle. */
-.tas-tm { position:absolute; right:var(--safe-area-horizontal); top:50%; transform:translateY(calc(-50% + 76px)); z-index:1; width:300px;
-  box-sizing:border-box; padding:8px 10px 10px 18px; background-color:var(--surface-color); opacity:0.9; color:var(--text-color);
-  font-size:13px; line-height:1.3; pointer-events:none; clip-path:polygon(8px 0, 100% 0, 100% 100%, 0 100%); contain:layout paint; }
+.tas-tm { position:absolute; left:0; top:0; z-index:1; width:286px; max-height:calc(100% - 16px); box-sizing:border-box; display:flex; flex-direction:column; overflow:hidden;
+  background:#171f45f2; border-radius:6px; box-shadow:0 6px 24px #0007; color:#f3f5ff; font:13px/1.35 system-ui,"Segoe UI",sans-serif; font-style:normal; letter-spacing:0;
+  text-align:left; text-shadow:none; pointer-events:auto; user-select:none; contain:layout paint; font-variant-numeric:tabular-nums; }
 .tas-tm.hidden { display:none; }
-.tas-tm .hd { display:flex; align-items:baseline; gap:8px; font-size:14px; }
-.tas-tm .hd .ttl { opacity:0.7; }
-.tas-tm .hd .who { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tas-tm .hd .clock { font-size:14px; }
-.tas-tm .sec { margin-top:6px; padding:5px 8px; background-color:var(--surface-tertiary-color); }
-.tas-tm .row { display:flex; align-items:center; gap:7px; }
-.tas-tm .lbl { font-size:11px; opacity:0.7; }
-.tas-tm .dim { opacity:0.5; }
+.tas-tm * { font-family:inherit; font-style:normal; }
+.tas-tm .hd { flex:none; display:flex; align-items:center; gap:8px; padding:0 4px 0 12px; height:34px; background:#212c62; cursor:grab; touch-action:none; }
+.tas-tm.held .hd { cursor:grabbing; background:#33407f; }
+.tas-tm.held { box-shadow:0 12px 36px #000a; }
+.tas-tm .who { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.tas-tm .clock { color:#ffdd33; font-weight:600; }
+.tas-tm .hd button { all:unset; width:26px; height:26px; border-radius:3px; text-align:center; font-size:15px; line-height:26px; color:#c3cdf2; cursor:pointer; }
+.tas-tm .hd button:hover { background:#4050a6; color:#fff; }
+.tas-tm .body { overflow-y:auto; scrollbar-width:thin; scrollbar-color:#4b5aa6 transparent; }
+.tas-tm .sec { padding:0 12px; border-top:1px solid #2c3873; }
+.tas-tm .sec.first { border:none; padding:10px 12px; }
+.tas-tm .cap { display:flex; align-items:center; gap:7px; height:28px; color:#96a3d6; font-size:12px; font-weight:600; cursor:pointer; }
+.tas-tm .cap:hover { color:#fff; }
+.tas-tm .cap::before { content:""; width:5px; height:5px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(45deg) translate(-1px,-1px); }
+.tas-tm .shut > .cap::before { transform:rotate(-45deg); }
+.tas-tm .cap > span + span { margin-left:auto; color:#f3f5ff; font-weight:400; }
+.tas-tm .in { padding-bottom:10px; }
+.tas-tm .shut > .in { display:none; }
+.tas-tm .row { display:flex; align-items:center; gap:12px; }
+.tas-tm .lbl { color:#96a3d6; font-size:12px; }
+.tas-tm .dim { color:#96a3d6; }
 .tas-tm canvas { display:block; flex:none; }
-.tas-tm .speed { font-size:24px; line-height:1.05; }
-.tas-tm .speed small { font-size:0.5em; opacity:0.5; margin-left:0.25em; }
-.tas-tm .kv { display:grid; grid-template-columns:auto 1fr auto 1fr; column-gap:6px; row-gap:1px; font-size:12px; align-items:baseline; }
+.tas-tm .speed { font:34px/1 ForcedSquare,system-ui,sans-serif; font-style:normal; margin-bottom:4px; }
+.tas-tm .speed small { font-size:14px; color:#96a3d6; margin-left:6px; }
+.tas-tm .kv { display:grid; grid-template-columns:auto 1fr; gap:1px 8px; align-items:baseline; }
+.tas-tm .kv.two { grid-template-columns:auto 1fr auto 1fr; column-gap:10px; }
 .tas-tm .kv > .v { text-align:right; white-space:nowrap; }
-.tas-tm .keys { display:grid; grid-template-columns:repeat(3,15px); grid-template-rows:repeat(2,15px); gap:2px; flex:none; }
-.tas-tm .key { display:flex; align-items:center; justify-content:center; font-size:9px; background-color:var(--surface-color); color:var(--text-color); }
-.tas-tm .key.on { background-color:#fff; color:var(--surface-tertiary-color); }
-.tas-tm .key.up { grid-column:2; grid-row:1; } .tas-tm .key.left { grid-column:1; grid-row:2; }
-.tas-tm .key.down { grid-column:2; grid-row:2; } .tas-tm .key.right { grid-column:3; grid-row:2; }
-.tas-tm .key.reset { grid-column:3; grid-row:1; font-size:8px; }
+.tas-tm .keys { display:grid; grid-template-columns:repeat(3,22px); grid-template-rows:repeat(2,20px); gap:3px; flex:none; }
+.tas-tm .key { display:flex; align-items:center; justify-content:center; font-size:11px; border-radius:3px; background:#2c3873; color:#96a3d6; }
+.tas-tm .key.on { background:#ffdd33; color:#131a3a; }
+.tas-tm .key.up { grid-area:1/2; } .tas-tm .key.left { grid-area:2/1; } .tas-tm .key.down { grid-area:2/2; } .tas-tm .key.right { grid-area:2/3; } .tas-tm .key.reset { grid-area:1/3; }
 .tas-tm .steer { flex:1; }
-.tas-tm .bar { position:relative; height:6px; margin-top:3px; background-color:var(--surface-color); }
-.tas-tm .bar > i { position:absolute; top:0; bottom:0; background-color:#fd3; }
-.tas-tm .bar > b { position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background-color:rgba(255,255,255,0.5); }
-.tas-tm table { border-collapse:collapse; font-size:12px; flex:1; }
-.tas-tm td { padding:0 0 0 6px; white-space:nowrap; text-align:right; }
-.tas-tm td:first-child { text-align:left; padding-left:0; opacity:0.75; }
-.tas-tm th { font-weight:normal; font-size:10px; opacity:0.5; text-align:right; padding:0 0 1px 6px; }
-.tas-tm th:first-child { text-align:left; padding-left:0; }
-.tas-tm .slide { color:#ff6b6b; }
-.tas-tm .air { opacity:0.45; }
-.tas-tm .angles { display:grid; grid-template-columns:repeat(4,1fr); gap:3px; text-align:center; }
-.tas-tm .angles canvas { margin:0 auto; }
-.tas-tm .angles .v { font-size:12px; }
-.tas-tm .cphd { display:flex; justify-content:space-between; font-size:12px; margin-bottom:2px; }
-.tas-tm .cp { display:grid; grid-template-columns:12px 1fr 58px 50px 30px; column-gap:4px; padding:0 2px; font-size:12px; line-height:16px; align-items:center; }
+.tas-tm .steer > div:first-child { display:flex; justify-content:space-between; margin-bottom:6px; }
+.tas-tm .bar { position:relative; height:8px; border-radius:4px; background:#0e1433; overflow:hidden; }
+.tas-tm .bar > i { position:absolute; top:0; bottom:0; background:#ffdd33; }
+.tas-tm .bar > b { position:absolute; left:50%; top:0; bottom:0; width:1px; background:#fff8; }
+.tas-tm table { border-collapse:collapse; flex:1; }
+.tas-tm td, .tas-tm th { padding:1px 0 1px 8px; white-space:nowrap; text-align:right; }
+.tas-tm th { font-weight:400; font-size:12px; color:#96a3d6; }
+.tas-tm td:first-child { text-align:left; padding-left:0; color:#c3cdf2; }
+.tas-tm .slide { color:#ff7676; }
+.tas-tm .air { color:#96a3d6; }
+.tas-tm .angles { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; text-align:center; }
+.tas-tm .angles canvas { margin:0 auto 2px; }
+.tas-tm .cp { display:grid; grid-template-columns:14px 1fr auto 52px; column-gap:7px; padding:2px 5px; line-height:1.4; margin:0 -5px; border-radius:3px; align-items:center; }
 .tas-tm .cp > span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .tas-tm .cp > .t, .tas-tm .cp > .d { text-align:right; }
-.tas-tm .cp.you { background-color:#33407f; color:#fd3; }
-.tas-tm .cp .d.slower { color:#ff6b6b; } .tas-tm .cp .d.faster { color:#6bf178; }
-.tas-tm .cp .g { position:relative; height:6px; background-color:var(--surface-color); }
+.tas-tm .cp.you { background:#33407f; }
+.tas-tm .cp .d.slower { color:#ff7676; } .tas-tm .cp .d.faster { color:#6bf178; }
+.tas-tm .cp .g { position:relative; grid-column:2/-1; height:3px; border-radius:2px; background:#0e1433; overflow:hidden; margin-bottom:2px; }
 .tas-tm .cp .g > i { position:absolute; top:0; bottom:0; }
-.tas-tm .cp .g > i.slower { right:50%; background-color:#ff6b6b; } .tas-tm .cp .g > i.faster { left:50%; background-color:#6bf178; }
-.tas-tm .cp .g > b { position:absolute; left:50%; top:-1px; bottom:-1px; width:1px; background-color:rgba(255,255,255,0.4); }
+.tas-tm .cp .g > i.slower { right:50%; background:#ff7676; } .tas-tm .cp .g > i.faster { left:50%; background:#6bf178; }
+.tas-tm .cp .g > b { position:absolute; left:50%; top:0; bottom:0; width:1px; background:#fff6; }
+.tas-tm .cp.you .g, .tas-tm .none .g { display:none; }
 `;
+
+  /** Something remembered for next time: read it, or with a third value write it. */
+  function keep(key, def, v) {
+    try {
+      if (v !== undefined) localStorage.setItem(key, JSON.stringify(v));
+      else return JSON.parse(localStorage.getItem(key)) || def;
+    } catch { }
+    return def;
+  }
 
   /** A text node that is only rewritten when its value changes. */
   class Field {
@@ -353,50 +371,81 @@
     constructor(hud) {
       if (!document.getElementById('tas-tm-css')) { const st = el('style'); st.id = 'tas-tm-css'; st.textContent = CSS; document.head.appendChild(st); }
       const root = this.root = el('div', 'tas-tm');
-      const hd = el('div', 'hd');
-      hd.appendChild(el('span', 'ttl', 'Telemetry'));
+      const hd = this.head = el('div', 'hd');
+      hd.title = 'Drag to move it. Double-click to put it back';
       this.who = new Field(hd, 'who');
       this.clock = new Field(hd, 'clock');
+      const shut = el('button', '', '\u00d7');
+      shut.title = 'Hide telemetry. View, Telemetry panel brings it back';
+      shut.addEventListener('click', () => TASTelemetry.close && TASTelemetry.close());
+      hd.appendChild(shut);
       root.appendChild(hd);
+      const body = el('div', 'body');
+      root.appendChild(body);
 
-      // motion: speed, g-circle, rates
-      const mo = el('div', 'sec row');
-      this.gc = canvas(54, 54); mo.appendChild(this.gc.c);
+      // a part with a name: a click on it folds it, and it stays so
+      const folded = keep('tas-tm-folded', { rest: true });
+      const part = (key, name) => {
+        const sec = el('div', 'sec'), cap = el('div', 'cap'), inner = el('div', 'in');
+        cap.appendChild(el('span', '', name));
+        sec.classList.toggle('shut', !!folded[key]);
+        cap.addEventListener('click', () => { folded[key] = sec.classList.toggle('shut'); keep('tas-tm-folded', null, folded); this.place(); });
+        sec.append(cap, inner); body.appendChild(sec);
+        return { cap, inner };
+      };
+      const list = (parent, cls) => { const kv = el('div', cls); parent.appendChild(kv); return (label) => { kv.appendChild(el('span', 'lbl', label)); return new Field(kv, 'v'); }; };
+
+      // speed and how hard the car is pushed
+      const mo = el('div', 'sec first row');
       const mv = el('div'); mv.style.flex = '1';
       const sp = el('div', 'speed');
       this.speed = new Field(sp, '');
       const u = el('small'); sp.appendChild(u);
       this.speedUnit = new Field(u, '');
       mv.appendChild(sp);
-      const kv = el('div', 'kv');
-      const pair = (label) => { kv.appendChild(el('span', 'lbl', label)); return new Field(kv, 'v'); };
-      this.fLong = pair('LONG'); this.fLat = pair('LAT');
-      this.fYawRate = pair('TURN'); this.fDown = pair('WHEELS');
-      mv.appendChild(kv);
+      let pair = list(mv, 'kv');
+      this.fLong = pair('Forwards'); this.fLat = pair('Sideways');
       mo.appendChild(mv);
-      root.appendChild(mo);
+      this.gc = canvas(78, 78); this.gc.c.title = 'How hard the car speeds up, brakes and turns. Rings: 1, 2, 4 and 6 g'; mo.appendChild(this.gc.c);
+      body.appendChild(mo);
 
-      // inputs and steering
-      const ip = el('div', 'sec row');
+      const ip = part('keys', 'Keys and steering').inner; ip.classList.add('row');
       const keys = el('div', 'keys');
       this.keys = {};
-      for (const [k, t] of [['up', '▲'], ['left', '◀'], ['down', '▼'], ['right', '▶'], ['reset', 'R']]) { const n = el('span', 'key ' + k, t); keys.appendChild(n); this.keys[k] = n; }
+      for (const [k, t] of [['up', 'W'], ['left', 'A'], ['down', 'S'], ['right', 'D'], ['reset', 'R']]) { const n = el('span', 'key ' + k, t); keys.appendChild(n); this.keys[k] = n; }
       ip.appendChild(keys);
-      const st = el('div', 'steer');
-      const sl = el('div', 'row'); sl.style.justifyContent = 'space-between';
-      sl.appendChild(el('span', 'lbl', 'STEERING'));
+      const st = el('div', 'steer'), sl = el('div');
+      sl.appendChild(el('span', 'lbl', 'Front wheels'));
       this.fSteer = new Field(sl, '');
       st.appendChild(sl);
       const bar = el('div', 'bar'); this.steerBar = el('i'); bar.appendChild(this.steerBar); bar.appendChild(el('b')); st.appendChild(bar);
       ip.appendChild(st);
-      root.appendChild(ip);
 
-      // wheels: suspension and grip
-      const wh = el('div', 'sec row');
+      const cp = part('cps', 'Checkpoints');
+      this.cpStage = new Field(cp.cap.firstChild, ''); this.cpTime = new Field(cp.cap, 't');
+      cp.cap.firstChild.firstChild.remove();
+      this.cpList = cp.inner;
+      this.cpRows = [];
+
+      const an = part('angle', 'Car against its direction').inner;
+      const grid = el('div', 'angles');
+      this.angle = {};
+      for (const [k, label] of [['total', 'Slip'], ['yaw', 'Yaw'], ['pitch', 'Pitch'], ['roll', 'Roll']]) {
+        const cell = el('div');
+        const cv = canvas(46, 34); cell.appendChild(cv.c);
+        const v = el('div', 'v'); cell.appendChild(v);
+        cell.appendChild(el('div', 'lbl', label));
+        this.angle[k] = { cv, f: new Field(v, '') };
+        grid.appendChild(cell);
+      }
+      an.appendChild(grid);
+
+      const whp = part('wheels', 'Wheels'), wh = whp.inner; wh.classList.add('row');
+      this.fDown = new Field(whp.cap, '');
       this.car = canvas(56, 80); wh.appendChild(this.car.c);
       const tb = el('table');
       const head = el('tr');
-      for (const h of ['', 'SUSP', 'COMP', 'GRIP']) head.appendChild(el('th', null, h));
+      for (const h of ['', 'Spring', 'Pressed', 'Grip']) head.appendChild(el('th', null, h));
       tb.appendChild(head);
       this.wheelRows = WHEEL_NAMES.map((name) => {
         const tr = el('tr');
@@ -407,54 +456,60 @@
         return { tr, susp: new Field(cells[0]), comp: new Field(cells[1]), grip: new Field(cells[2]), cls: '' };
       });
       wh.appendChild(tb);
-      root.appendChild(wh);
 
-      // attitude against the travel direction
-      const an = el('div', 'sec');
-      const al = el('div', 'row'); al.style.justifyContent = 'space-between';
-      al.appendChild(el('span', 'lbl', 'CAR VS TRAVEL DIRECTION'));
-      an.appendChild(al);
-      const grid = el('div', 'angles');
-      this.angle = {};
-      for (const [k, label] of [['total', 'TOTAL'], ['yaw', 'YAW'], ['pitch', 'PITCH'], ['roll', 'ROLL']]) {
-        const cell = el('div');
-        const cv = canvas(46, 34); cell.appendChild(cv.c);
-        cell.appendChild(el('div', 'lbl', label));
-        const v = el('div', 'v'); cell.appendChild(v);
-        this.angle[k] = { cv, f: new Field(v, '') };
-        grid.appendChild(cell);
-      }
-      an.appendChild(grid);
-      root.appendChild(an);
+      const ot = part('rest', 'More numbers').inner;
+      pair = list(ot, 'kv');
+      this.fTop = pair('Top speed'); this.fDist = pair('Distance driven');
+      this.fAir = pair('In the air'); this.fHit = pair('Last hit');
+      this.fYawRate = pair('Turning'); this.fPitchRate = pair('Pitching'); this.fRollRate = pair('Rolling');
+      this.fPos = pair('Position');
 
-      // checkpoints
-      const cp = el('div', 'sec');
-      const ch = el('div', 'cphd');
-      this.cpStage = new Field(ch, ''); this.cpTime = new Field(ch, 't');
-      cp.appendChild(ch);
-      this.cpList = el('div'); cp.appendChild(this.cpList);
-      this.cpRows = [];
-      root.appendChild(cp);
-
-      // the rest
-      const ot = el('div', 'sec kv');
-      const other = (label) => { ot.appendChild(el('span', 'lbl', label)); return new Field(ot, 'v'); };
-      this.fAir = other('AIR'); this.fHit = other('LAST HIT');
-      this.fTop = other('TOP'); this.fDist = other('DIST');
-      this.fPitchRate = other('PITCH/S'); this.fRollRate = other('ROLL/S');
-      root.appendChild(ot);
-      const pos = el('div', 'kv');
-      pos.style.gridTemplateColumns = 'auto 1fr';
-      pos.appendChild(el('span', 'lbl', 'POS'));
-      this.fPos = new Field(pos, 'v');
-      root.appendChild(pos);
-
+      this.#drag();
       hud.appendChild(root);
       this.trail = [];
+      this.room = new ResizeObserver(() => this.place());
+      this.room.observe(hud); this.room.observe(root);
+      this.place();
     }
 
-    dispose() { this.root.remove(); }
+    dispose() { this.room.disconnect(); this.root.remove(); }
     show(on) { this.root.classList.toggle('hidden', !on); }
+
+    /** The room it can move in. With the tools hidden, their tab at the right edge stays clear. */
+    free() {
+      const hud = this.root.parentElement, host = window.__tasHost && window.__tasHost.panel, tab = host && host.shown && !host.shown() ? 36 : 0;
+      return [hud.clientWidth - this.root.offsetWidth - 16 - tab, hud.clientHeight - this.root.offsetHeight - 16];
+    }
+
+    /** Where it was left, as a share of the free room (so it stays put when the game changes size); at first at the right, in the middle. */
+    place() {
+      const hud = this.root.parentElement;
+      if (!hud || !this.root.offsetWidth) return;
+      const at = this.at || keep('tas-tm-at', { x: 1, y: 0.45 }), [w, h] = this.free();
+      this.root.style.transform = 'translate(' + Math.round(8 + clamp(at.x, 0, 1) * Math.max(0, w)) + 'px,' + Math.round(8 + clamp(at.y, 0, 1) * Math.max(0, h)) + 'px)';
+    }
+    #drag() {
+      const hd = this.head, root = this.root;
+      for (const t of ['pointerdown', 'mousedown', 'wheel', 'click', 'dblclick']) root.addEventListener(t, (e) => e.stopPropagation());
+      hd.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button')) return;
+        e.preventDefault();
+        const hud = root.parentElement, box = root.getBoundingClientRect(), all = hud.getBoundingClientRect(), k = box.width / root.offsetWidth || 1;
+        const dx = e.clientX - box.left, dy = e.clientY - box.top, [w, h] = this.free();
+        hd.setPointerCapture(e.pointerId); root.classList.add('held');
+        const move = (v) => {
+          this.at = { x: w > 0 ? clamp(((v.clientX - dx - all.left) / k - 8) / w, 0, 1) : 0, y: h > 0 ? clamp(((v.clientY - dy - all.top) / k - 8) / h, 0, 1) : 0 };
+          this.place();
+        };
+        const up = () => {
+          hd.removeEventListener('pointermove', move); hd.removeEventListener('pointerup', up); hd.removeEventListener('pointercancel', up);
+          root.classList.remove('held');
+          if (this.at) keep('tas-tm-at', null, this.at);
+        };
+        hd.addEventListener('pointermove', move); hd.addEventListener('pointerup', up); hd.addEventListener('pointercancel', up);
+      });
+      hd.addEventListener('dblclick', (e) => { if (e.target.closest('button')) return; this.at = { x: 1, y: 0.45 }; keep('tas-tm-at', null, this.at); this.place(); });
+    }
 
     // ---- every frame: the drawings
     draw(m) {
@@ -484,7 +539,7 @@
       g.strokeStyle = 'rgba(255,255,255,0.3)'; g.beginPath();
       for (let i = 0; i < this.trail.length; i += 2) (i ? g.lineTo : g.moveTo).call(g, this.trail[i], this.trail[i + 1]);
       g.stroke();
-      g.fillStyle = '#fff'; g.beginPath(); g.arc(x, y, 3, 0, 2 * Math.PI); g.fill();
+      g.fillStyle = '#fd3'; g.beginPath(); g.arc(x, y, 4, 0, 2 * Math.PI); g.fill();
     }
 
     drawCar(m) {
@@ -565,7 +620,7 @@
       this.fLong.set(m.long == null ? '—' : signed(m.long, 2) + ' g');
       this.fLat.set(m.lat == null ? '—' : signed(m.lat, 2) + ' g');
       this.fYawRate.set(m.yawRate == null ? '—' : signed(m.yawRate, 0) + '°/s');
-      this.fDown.set(m.down + ' / 4');
+      this.fDown.set(m.down + ' of 4 on the ground');
       const sd = m.steering;
       this.fSteer.set(Math.abs(sd) < 0.05 ? '0.0°' : Math.abs(sd).toFixed(1) + '° ' + (sd > 0 ? 'L' : 'R'));
       for (let i = 0; i < 4; i++) {
@@ -596,7 +651,7 @@
       const scaleMs = Math.max(100, ...rows.map((r) => (r.diff != null ? Math.abs(r.diff) : 0)));
       rows.forEach((r, i) => {
         const o = this.cpRows[i];
-        const cls = r.you ? 'cp you' : 'cp';
+        const cls = 'cp' + (r.you ? ' you' : '') + (r.diff == null ? ' none' : '');
         if (cls !== o.cls) { o.cls = cls; o.node.className = cls; }
         o.rank.set(r.time != null ? String(i + 1) : '');
         o.name.set(r.name);

@@ -20,11 +20,75 @@ function __tasOwnBack(c, o) {
 }
 /* One frame for the bruteforce, its state left at i. An ordinary track's car needs nothing but the physics' own call. */
 const KEYS = { up: !1, right: !1, down: !1, left: !1, reset: !1, rocket: 0 };
+// The state's 227 bytes and the 9 of the modes after them (i is a multiple of 8).
+const STATE = { heap: null, words: new Int32Array(59) };
 function __tasDrive(c, k) {
-  if (!I.active.has(c.id) && !I.royale.has(c.id)) return void t._updateCarModel(c.id, 0 != (1 & k), 0 != (8 & k), 0 != (4 & k), 0 != (2 & k), 0 != (16 & k), i);
+  const id = c.id;
+  if (!I.active.has(id) && !I.royale.has(id)) return void t._updateCarModel(id, 0 != (1 & k), 0 != (8 & k), 0 != (4 & k), 0 != (2 & k), 0 != (16 & k), i);
   KEYS.up = 0 != (1 & k); KEYS.left = 0 != (2 & k); KEYS.down = 0 != (4 & k); KEYS.right = 0 != (8 & k); KEYS.reset = 0 != (16 & k);
-  const s = I.step(c, KEYS);
-  if (s.buffer !== t.HEAPU8.buffer) t.HEAPU8.set(s.subarray(0, 227), i);
+  if (I.royale.has(id) || I.det.has(id)) {
+    const s = I.step(c, KEYS);
+    if (s.buffer !== t.HEAPU8.buffer) t.HEAPU8.set(s.subarray(0, 227), i);
+    return;
+  }
+  // What the worker's own step does for a Better Editor car, without the objects it makes for each frame.
+  const TM = self.TM, h = t.HEAPU8;
+  const q = TM.fxControls(id, KEYS), held = TM.fxSkip(id, h);
+  if (null != held) { h.set(new Uint8Array(held, 0, 227), i); return; }
+  t._updateCarModel(id, !!q.up, !!q.right, !!q.down, !!q.left, !!q.reset, i);
+  let w = STATE.heap;
+  if (null == w || w.buffer !== t.HEAPU8.buffer) w = STATE.heap = new Int32Array(t.HEAPU8.buffer);
+  const a = STATE.words, o = i >> 2;
+  for (let n = 0; n < 57; n++) a[n] = w[o + n];
+  TM.fxStep(id, t.HEAPU8, a.buffer);
+  for (let n = 0; n < 57; n++) w[o + n] = a[n];
+}
+
+/*
+ * The fast frame (tas-studio/src/fast, built to tas/tas-fast.wasm): the same sums as the physics' own frame, to the last bit,
+ * for the frames where the car's body touches nothing; any other frame it hands to the original. It works in the
+ * physics' memory and keeps its own list of the pages it wrote. Null when it did not load.
+ */
+function __tasFastOf(c) {
+  const P = self.__tasPhys, m = self.__tasFast;
+  if (!P || !m || !P.tab || 'function' == typeof m.then) return null;
+  let F = self.__tasFastOn;
+  if (!F) {
+    const g = { ray: P.tab.get(482), near: P.tab.get(2), tri: P.tab.get(130), update: t._updateCarModel, wake: P.wake, gate: P.gate, malloc: t._malloc, free: t._free };
+    const k = new WebAssembly.Instance(m, { g, env: { memory: P.j, table: P.tab, abort() { throw new Error('the fast frame stopped'); } } }).exports;
+    const bytes = k.blockBytes(), block = (t._malloc(bytes + 16384) + 8191) & ~4095;
+    F = self.__tasFastOn = { k, block, p0: (block >> 12) - 1, p1: ((block + bytes) >> 12) + 2, mem: null, res: null, resf: null, keys: null, notes: null };
+    P.tab.set(482, k.ray); P.tab.set(2, k.near); P.tab.set(130, k.tri);
+    t._updateCarModel = k.update;
+    // The game's sine (a table of a whole turn with straight lines between) without its two divisions' remainders, where they change nothing.
+    const sine = Math.sin, sines = Float64Array.from(I.sines), N = sines.length, turn = 2 * Math.PI;
+    Math.sin = (x) => {
+      if (!(x > -turn && x < turn)) return sine(x);
+      let e = (x < 0 ? x + turn : x) / turn * N;
+      if (e >= N) e %= N;
+      const k = Math.floor(e), s = e - k;
+      return sines[k] * (1 - s) + sines[k + 1 === N ? 0 : k + 1] * s;
+    };
+    // The worker's own Math.hypot (the game's, not the browser's) is the root of the squares added in order: the same sums without the list.
+    const root = k.root;
+    Math.sqrt = (x) => root(x);
+    if (/^\(\.\.\.t\) ?=> ?\{\s*let e = 0;/.test(String(Math.hypot))) Math.hypot = (a, b, c = 0, d = 0) => root(a * a + b * b + c * c + d * d);
+  }
+  F.k.setup(F.block, I.carPointer(c.id));
+  F.k.bind(c.id);
+  return F;
+}
+/** Where its many frames in one call are to watch for the car (the tracker's spots). */
+function __tasFastSpots(F, list) {
+  const at = F.k.spots(), b = t.HEAPU8.buffer, ok = list.length <= 64;
+  new Int32Array(b, at, 1)[0] = ok ? list.length : -1;
+  if (ok) new Float32Array(b, at + 16, 4 * list.length).set(list.flat());
+}
+/** Its keys, results and notes, as they are in the memory now (growing it makes new ones). */
+function __tasFastMem(F) {
+  const b = t.HEAPU8.buffer;
+  if (F.mem !== b) { F.mem = b; F.res = new Int32Array(b, F.k.results(), 2560); F.resf = new Float32Array(b, F.k.results(), 2560); F.keys = new Uint8Array(b, F.k.keys(), 256); F.notes = new Int32Array(b, F.k.noteList(), 2048); }
+  return F;
 }
 
 function __tasS(){return self.__tasS||(self.__tasS={L:null,port:null,busy:!1})}
@@ -195,6 +259,10 @@ function __tasBruteMsg(m) {
   const tr = B.tracker;
   tr.reset();
   tr.begin(m.start.p[0], m.start.p[1], m.start.p[2], m.start.q[0], m.start.q[1], m.start.q[2], m.start.q[3], 0);
+  B.fast = __tasFastOf(c);
+  B.plain = null != B.fast && !I.active.has(c.id) && !I.royale.has(c.id);
+  B.spots = Float64Array.from(B.tracker.spots().flat());
+  B.fast && __tasFastSpots(B.fast, B.tracker.spots());
   const ctl = __tasControls(m.channels);
   for (let f = 0; f < S; f++) {
     const k = ctl.getControls(f);
@@ -241,16 +309,23 @@ function __tasBruteMsg(m) {
 }
 
 /** Frame f's state, from where the physics wrote it, into the tracker (returns true when the try is over). */
-function __tasBruteRead(B, f, live) {
-  const h = t.HEAPU8;
+function __tasBruteRead(B, f, live, far) {
+  const h = t.HEAPU8, tr = B.tracker;
   let dv = B.dv;
   if (null == dv || dv.buffer !== h.buffer) dv = B.dv = new DataView(h.buffer);
   const o = i + 4, v = dv.getFloat32(o + 3, !0), fl = h[o + 7];
   let p = o + 8 + (2 & fl ? 3 : 0);
-  const nci = dv.getUint16(p, !0);
+  const nci = dv.getUint16(p, !0), fin = 0 != (2 & fl);
   p += 2;
-  return B.tracker.frame(f, dv.getFloat32(p, !0), dv.getFloat32(p + 4, !0), dv.getFloat32(p + 8, !0),
-    dv.getFloat32(p + 12, !0), dv.getFloat32(p + 16, !0), dv.getFloat32(p + 20, !0), dv.getFloat32(p + 24, !0), v, nci, 0 != (2 & fl), live);
+  const x = dv.getFloat32(p, !0), y = dv.getFloat32(p + 4, !0), z = dv.getFloat32(p + 8, !0), a = dv.getFloat32(p + 12, !0), b = dv.getFloat32(p + 16, !0), c = dv.getFloat32(p + 20, !0), d = dv.getFloat32(p + 24, !0);
+  // far: a frame near no spot may be passed over (Tracker.spots).
+  if (far && nci === tr.prevNci && fin === tr.prevFin) {
+    const l = B.spots;
+    let n = 0;
+    for (; n < l.length; n += 4) { const dx = x - l[n], dy = y - l[n + 1], dz = z - l[n + 2]; if (!(dx * dx + dy * dy + dz * dz > l[n + 3])) break; }
+    if (n >= l.length) return tr.pass(x, y, z, a, b, c, d, v), !1;
+  }
+  return tr.frame(f, x, y, z, a, b, c, d, v, nci, fin, live);
 }
 
 /*
@@ -262,19 +337,21 @@ function __tasBruteRead(B, f, live) {
  * marks (the physics' own JavaScript, tas-brute-physics.js) or a try left the stack pointer elsewhere (a trap).
  */
 function __tasBruteRestore(B, to, full) {
-  const r0 = performance.now(), h = t.HEAPU8, snap = B.snap, marks = B.marks, n = h.length >> 12;
-  if (full || self.__tasJsTouched || B.sp.value !== B.sp0) {
+  const r0 = performance.now(), h = t.HEAPU8, snap = B.snap, marks = B.marks, n = h.length >> 12, F = B.fast, p0 = F ? F.p0 : -1, p1 = F ? F.p1 : -1, noted = F ? F.k.notes() : 0;
+  if (full || noted < 0 || self.__tasJsTouched || B.sp.value !== B.sp0) {
     if (!full) B.fulls++;
     B.sp.value = B.sp0; self.__tasJsTouched = !1;
-    h.set(snap);
+    // The fast frame's own block stays: it holds nothing of the car's, and its notes are its own.
+    if (F) { h.set(snap.subarray(0, p0 << 12)); h.set(snap.subarray(p1 << 12), p1 << 12); } else h.set(snap);
     if (h.length > snap.length) h.fill(0, snap.length);
     marks.fill(0);
     if (to) for (let k = 0; k < to.pages.length; k++) h.set(to.data.subarray(k << 12, (k + 1) << 12), to.pages[k] << 12);
+    if (F) { F.k.wipe(!0); F.k.forget(); }
   } else {
     const G = __tasBruteGen(B, n), tgt = B.tgt, slot = B.slot, done = B.done, bp = B.basePages, prev = B.state;
     if (to) for (let k = 0; k < to.pages.length; k++) { tgt[to.pages[k]] = G; slot[to.pages[k]] = k; }
     const put = (q) => {
-      if (q >= n || done[q] === G) return;
+      if (q >= n || done[q] === G || (q >= p0 && q < p1)) return;
       done[q] = G;
       const o = q << 12;
       if (tgt[q] === G) { const s = slot[q] << 12; h.set(to.data.subarray(s, s + 4096), o); }
@@ -292,6 +369,7 @@ function __tasBruteRestore(B, to, full) {
       if (v & 0xff0000) { put(q + 2); put(q + 3); }
       if (v & 0xff000000) { put(q + 3); put(q + 4); }
     }
+    if (F) { const l = __tasFastMem(F).notes; for (let k = 0; k < noted; k++) { put(l[k]); put(l[k] + 1); } F.k.wipe(!1); F.k.forget(); }
     if (prev && prev !== to) for (let k = 0; k < prev.pages.length; k++) put(prev.pages[k]);
     if (to && to !== prev) for (let k = 0; k < to.pages.length; k++) put(to.pages[k]);
   }
@@ -314,6 +392,7 @@ function __tasBruteVerify(B, to) {
   if (to) for (let k = 0; k < to.pages.length; k++) mine.set(to.pages[k], k);
   const a = new Int32Array(h.buffer, 0, h.length >> 2), b = new Int32Array(snap.buffer, 0, snap.length >> 2);
   for (let q = 0; q < n; q++) {
+    if (B.fast && q >= B.fast.p0 && q < B.fast.p1) continue;
     const o = q << 10, k = mine.get(q);
     const want = k != null ? new Int32Array(to.data.buffer, to.data.byteOffset + (k << 12), 1024) : null;
     for (let j = 0; j < 1024; j++) {
@@ -340,7 +419,9 @@ function __tasBruteDrop(B, p) { __tasBruteRelease(B, p.snaps); p.snaps = null; }
 function __tasBruteTake(B, f) {
   const h = t.HEAPU8, marks = B.marks, n = h.length >> 12, list = [], own = B.state, G = __tasBruteGen(B, n), mine = B.done;
   if (own) for (let k = 0; k < own.pages.length; k++) mine[own.pages[k]] = G;
-  for (let q = 0; q < n; q++) if (mine[q] === G || marks[q] || (q > 0 && marks[q - 1])) list.push(q);
+  const F = B.fast, p0 = F ? F.p0 : -1, p1 = F ? F.p1 : -1;
+  if (F) { const l = __tasFastMem(F).notes; for (let k = 0, e = F.k.notes(); k < e; k++) mine[l[k]] = mine[l[k] + 1] = G; }
+  for (let q = 0; q < n; q++) if ((mine[q] === G || marks[q] || (q > 0 && marks[q - 1])) && !(q >= p0 && q < p1)) list.push(q);
   const pages = Int32Array.from(list), data = __tasBruteBuf(B, pages.length << 12);
   for (let k = 0; k < pages.length; k++) { const o = pages[k] << 12; data.set(h.subarray(o, o + 4096), k << 12); }
   return { f, pages, data, tr: B.tracker.save(), own: __tasOwn(B.car) };
@@ -359,16 +440,38 @@ function __tasBruteKeep(B, win, save) {
   try {
     while (f < C) {
       if (snaps && f === next && f <= E) { snaps.push(__tasBruteTake(B, f)); next += every; }
-      const k = f <= E ? win[f - S] : tail[f - E - 1];
-      __tasDrive(B.car, k);
-      f++;
-      if (__tasBruteRead(B, f, !0)) break;
+      const g = __tasBruteGo(B, win, f, snaps && next > f && next <= E ? next : C);
+      if (g < 0) { f = -g; break; }
+      f = g;
     }
   } catch (x) { B.frames += f - S; __tasBruteRelease(B, snaps); return { score: __tasBruteTrap(B, x), snaps: null }; }
   B.frames += f - S; B.keeps++;
   // the physics' own JavaScript wrote memory on the way: these states could miss a page
   if (self.__tasJsTouched) { __tasBruteRelease(B, snaps); return { score: tr.result(), snaps: null }; }
   return { score: tr.result(), snaps };
+}
+
+/** Frames from f on with the try's keys, up to frame `to` at most; the frame it got to, or minus the frame the try was over at. */
+function __tasBruteGo(B, win, f, to) {
+  const S = B.S, E = B.E, tail = B.tail, F = B.plain ? __tasFastMem(B.fast) : null;
+  if (!F) {
+    for (const n = Math.min(64, to - f) + f; f < n; f++) {
+      __tasDrive(B.car, f <= E ? win[f - S] : tail[f - E - 1]);
+      if (__tasBruteRead(B, f + 1, !0, f < n - 1)) return -(f + 1);
+    }
+    return f;
+  }
+  const n = Math.min(64, to - f), keys = F.keys;
+  for (let k = 0; k < n; k++) { const g = f + k; keys[k] = g <= E ? win[g - S] : tail[g - E - 1]; }
+  F.k.run(B.car.id, n, i);
+  const { res, resf } = __tasFastMem(F), tr = B.tracker;
+  // The last frame of the call is always looked at, for the pose a try ends on.
+  for (let k = 0, q = 0, was = !0; k < n; k++, q += 10) {
+    if (k < n - 1 && res[q + 1] < 256 && res[q + 2] === tr.prevNci && 0 != (2 & res[q + 1]) === tr.prevFin) { was = !1; continue; }
+    if (!was) { const p = q - 10; tr.pass(resf[p + 3], resf[p + 4], resf[p + 5], resf[p + 6], resf[p + 7], resf[p + 8], resf[p + 9], resf[p]); was = !0; }
+    if (tr.frame(f + k + 1, resf[q + 3], resf[q + 4], resf[q + 5], resf[q + 6], resf[q + 7], resf[q + 8], resf[q + 9], resf[q], res[q + 2], 0 != (2 & res[q + 1]), !0)) return -(f + k + 1);
+  }
+  return f + n;
 }
 
 /** One try: from a saved state (null: the start time), the try's keys inside the window and the run's own after it, to the check time. */
@@ -380,10 +483,9 @@ function __tasBruteTry(B, win, from) {
   let f = f0;
   try {
     while (f < C) {
-      const k = f <= E ? win[f - S] : tail[f - E - 1];
-      __tasDrive(B.car, k);
-      f++;
-      if (__tasBruteRead(B, f, !0)) break;
+      const g = __tasBruteGo(B, win, f, C);
+      if (g < 0) { f = -g; break; }
+      f = g;
     }
   } catch (x) { B.frames += f - f0; return __tasBruteTrap(B, x); }
   B.frames += f - f0; B.skipped += f0 - S;
@@ -411,10 +513,9 @@ function __tasBrutePattern(B, win, from) {
         }
         next++; B.atOk = next;
       }
-      const k = f <= E ? win[f - S] : tail[f - E - 1];
-      __tasDrive(B.car, k);
-      f++;
-      if (__tasBruteRead(B, f, !0)) break;
+      const g = __tasBruteGo(B, win, f, next < V && vars[next].t > f ? Math.min(C, vars[next].t) : C);
+      if (g < 0) { f = -g; break; }
+      f = g;
     }
   } catch (x) { B.frames += f - f0; B.atOk = from + 1; return __tasBruteTrap(B, x); }
   B.frames += f - f0; B.skipped += f0 - S;

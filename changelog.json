@@ -1,5 +1,15 @@
 [
     {
+        "version": "v15.50",
+        "changes": [
+            "The TAS tool's bruteforce tries 5 times as many runs a second or more, on normal and Better Editor tracks. What the cars do is exactly the same",
+            "The TAS bruteforce now goes step by step, starting with Triggers and No-go boxes, and uses the names PolyTrack TAS players know",
+            "The TAS tool's telemetry has a new look, is on again when you open the tool, and you can drag it anywhere on the screen",
+            "The TAS tool's shortcuts can be shown on the screen, under View",
+            "The TAS tool's AI driver now says when it's getting your graphics card ready, instead of showing nothing"
+        ]
+    },
+    {
         "version": "v15.49",
         "changes": [
             "Your account is on the main menu now: your car and name are in the top right. Press it to see your role, hours and Bolts, look at your times, or change your name or car",

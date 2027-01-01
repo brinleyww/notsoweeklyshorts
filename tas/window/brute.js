@@ -145,14 +145,14 @@
   function hints() {
     const s = readSettings();
     const th = $('timeHint');
-    if (!(s.E >= s.S)) { th.textContent = '"To" has to be after "From".'; th.className = 'hint bad'; }
+    if (!(s.E >= s.S)) { th.textContent = 'End has to be after Start.'; th.className = 'hint bad'; }
     else {
       th.className = 'hint';
-      th.textContent = 'It changes keys from ' + fmtTime(s.S) + ' to ' + fmtTime(s.E) + ' s and compares the tries at ' + fmtTime(Math.max(s.C, s.E + 1)) + ' s. The replay is at ' + fmtTime(time) + ' s.';
+      th.textContent = 'Changes inputs from ' + fmtTime(s.S) + ' to ' + fmtTime(s.E) + ' s, compares at ' + fmtTime(Math.max(s.C, s.E + 1)) + ' s. The replay is at ' + fmtTime(time) + ' s.';
     }
     const a = s.alpha, ah = $('alphaHint');
-    ah.textContent = a <= 0 ? 'Only how soon it gets there counts.'
-      : a >= 100 ? 'Only speed counts, once the targets are reached.'
+    ah.textContent = a <= 0 ? 'Only how far it gets counts.'
+      : a >= 100 ? 'Only speed counts, once the triggers are reached.'
         : 'Being 1 m further counts as much as ' + (+((100 - a) / a).toFixed(2)) + ' km/h more speed.';
     // the inputs: keys that do not read, one listed twice, times that do not read (checked as the game will)
     const seen = new Set();
@@ -175,7 +175,7 @@
       problem = problem || bad || (rbad ? (text || 'Keys ' + (j + 1)) + ': ' + rbad + '.' : null);
     });
     const ih = $('inputsHint');
-    ih.textContent = problem || (rows.children.length ? 'WD is W and D together. Write NONE for no keys.' : 'Add the keys it may hold together, like WD.');
+    ih.textContent = problem || (rows.children.length ? 'WD is W and D together. Write NONE for no keys.' : 'Add an input it may use, like WD.');
     ih.className = 'hint' + (problem || !rows.children.length ? ' bad' : '');
     // Iterations is the random search's: the exhaustive one goes until every pattern is tried or you stop it
     const exh = s.search === 'exhaustive';
@@ -213,11 +213,11 @@
     e.addEventListener('input', settingsChanged);
     e.addEventListener('change', settingsChanged);
   }
-  const more = (on) => { $('paneBrute').classList.toggle('more', on); $('advanced').textContent = on ? 'Fewer options' : 'More options'; };
-  let advanced = false;
-  try { advanced = localStorage.getItem('tas-brute-more') === '1'; } catch { }
+  const more = (on) => { $('paneBrute').classList.toggle('more', on); $('advanced').textContent = on ? 'Show fewer options' : 'Show all options'; document.querySelector('.n5').textContent = on ? 5 : 4; };
+  let advanced = true;
+  try { advanced = localStorage.getItem('tas-brute-less') !== '1'; } catch { }
   more(advanced);
-  $('advanced').addEventListener('click', () => { advanced = !advanced; more(advanced); try { localStorage.setItem('tas-brute-more', advanced ? '1' : ''); } catch { } });
+  $('advanced').addEventListener('click', () => { advanced = !advanced; more(advanced); try { localStorage.setItem('tas-brute-less', advanced ? '' : '1'); } catch { } });
   $('around').addEventListener('click', () => {
     $('tS').value = Math.max(0, time - 500); $('tE').value = time + 500; $('tC').value = time + 1500;
     settingsChanged();
@@ -249,7 +249,7 @@
   // never in the field being typed in: a field keeps the keyboard, and a click never lands on a rebuild.
   const byId = (id) => (state ? state.objectives.find((o) => o.id === id) : null);
   const selectedObj = () => byId(state && state.selected);
-  const labelOf = (o) => (o.kind === 'box' ? o.name || (o.nogo ? 'Keep-out box' : 'Target box') : o.label);
+  const labelOf = (o) => (o.kind === 'box' ? o.name || (o.nogo ? 'No-go' : 'Trigger') : o.label);
   function colorOf(o) { return !o.enabled ? COLORS.off : o.kind === 'cp' ? COLORS.cp : o.kind === 'fin' ? COLORS.fin : o.nogo ? COLORS.nogo : COLORS.trigger; }
   function renderObjectives() { renderList(); syncEditor(); }
 
@@ -337,7 +337,7 @@
       });
       l.append(r, ' ' + label); return l;
     };
-    kind.append(mk('Go through it', false), mk('Stay out of it', true));
+    kind.append(mk('Trigger: go through it', false), mk('No-go: stay out of it', true));
     box.appendChild(kind);
     let same = null;
     if (!o.nogo) {

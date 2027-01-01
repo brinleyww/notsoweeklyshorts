@@ -25,8 +25,11 @@ function __tasPhysicsOptions() {
       const load = (file, wrapped) => fetch(file, { credentials: 'same-origin' })
         .then((r) => { if (!r.ok) throw new Error(r.status + ' ' + r.url); return r.arrayBuffer(); })
         .then((b) => WebAssembly.instantiate(b, wrapped ? { a: mine } : imports));
-      load('tas/polytrack_physics_tas.wasm', !0)
-        .then((r) => {
+      // The fast frame (tas-studio/src/fast): without it every frame is the original's, only slower.
+      self.__tasFast = fetch('tas/tas-fast.wasm', { credentials: 'same-origin' }).then((r) => r.ok ? r.arrayBuffer() : null).then((b) => b && WebAssembly.compile(b)).catch(() => null);
+      Promise.all([load('tas/polytrack_physics_tas.wasm', !0), self.__tasFast])
+        .then(([r, fast]) => {
+          self.__tasFast = fast;
           if (!r.instance.exports.tasmarks || !r.instance.exports.tassp) throw new Error('polytrack_physics_tas.wasm has no page marks');
           self.__tasPhys = r.instance.exports; done(r.instance, r.module);
         })

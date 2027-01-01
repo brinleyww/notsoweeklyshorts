@@ -132,7 +132,13 @@ export class Coach {
         if (this.shown) this.onBest(this.shown);
         this.onChange();
       };
-      t.ready = () => this.#toGpu(hands, t);
+      t.ready = async () => {
+        if (this.card && this.limits.gpu) this.note = 'Getting the graphics card ready. The first time on a track can take a minute.';
+        this.onChange();
+        await this.#toGpu(hands, t);
+        this.note = '';
+        this.onChange();
+      };
       await t.run();
     } catch (e) {
       if (going()) this.note = String((e as Error).message);
