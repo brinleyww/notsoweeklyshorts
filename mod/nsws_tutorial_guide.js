@@ -411,7 +411,7 @@
             "Your best time is sent to the leaderboard by itself.",
             "Other players' times are SECRET until the week ends.",
             "Standings add up your places over the week's tracks.",
-            "Change your username in Garage, under Profile, to be ranked. Account on the main menu puts your account on another device. Save your private token there as a backup and keep it to yourself."
+            "Change your username in Garage, under Profile, to be ranked. Account on the main menu puts your account on another device. Save your account key there as a backup and keep it to yourself."
         ])
             rows.append(el("p", "tip", text));
 

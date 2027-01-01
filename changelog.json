@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.51",
+        "changes": [
+            "The game asks you once to back up your account, in case your browser's data gets cleared. Press \"Show me how\" to copy your account key or save it as a file, and to see how to get your account back with it",
+            "You can back up your account any time: press Account on the main menu, then \"Back up account\". The private token is called the account key there now"
+        ]
+    },
+    {
         "version": "v15.50",
         "changes": [
             "The TAS tool's bruteforce tries 5 times as many runs a second or more, on normal and Better Editor tracks. What the cars do is exactly the same",

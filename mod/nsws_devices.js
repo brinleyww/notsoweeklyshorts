@@ -15,6 +15,7 @@
     const WELCOME_KEY = "nswsSignedIn";
     const QUEUE_KEY = "_nswsUploadQueue";
     const UNCLAIMED_KEY = "_nswsNameUnclaimed";
+    const BACKUP_KEY = "_nswsBackupAsked";
     const RECORDS = "polytrack_v5_prod_record_";
     const GENERATED_NAME = /^[A-Z][a-z]+[A-Z][a-z]+\d\d$/;
 
@@ -77,6 +78,8 @@
         }
     }
 
+    const backedUp = (how) => store.write(BACKUP_KEY, how + ":" + Date.now());
+
     // Everything on the page belongs to the old account, so it reloads.
     function switchTo(profile) {
         const profiles = window.__nswsProfiles, slot = profiles.profileSlot, old = current(), before = pastProfiles();
@@ -97,6 +100,8 @@
         profiles.setProfileSlot(slot);
         store.write(QUEUE_KEY, null);
         store.write(UNCLAIMED_KEY, null);
+        // It is on another device, or came from its key.
+        backedUp("switched");
         try {
             sessionStorage.setItem(WELCOME_KEY, profile.nickname);
         } catch {}
@@ -375,7 +380,10 @@
 .nsws-acc .me .tag:empty{display:none;}
 .nsws-acc .me .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
 .nsws-acc .me .acts>.button{margin:0;font-size:20px;}
-.nsws-acc .token{font-size:17px;padding:10px;background-color:var(--surface-tertiary-color,#192042);user-select:all;-webkit-user-select:all;}
+.nsws-acc .steps>li{margin:12px 0;}
+.nsws-acc .steps .acts{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
+.nsws-acc .steps .acts>.button{margin:0;font-size:20px;}
+.nsws-acc .token{overflow-wrap:anywhere;margin:8px 0 0;font-size:17px;padding:10px;background-color:var(--surface-tertiary-color,#192042);user-select:all;-webkit-user-select:all;}
 @media (max-width:640px){
 .nsws-acc .share{flex-direction:column;gap:10px;}
 .nsws-acc .row.tall{flex-direction:column;align-items:stretch;gap:4px;padding-bottom:6px;}
@@ -400,7 +408,9 @@
 .nsws-acc .me>img{width:88px;height:88px;}
 .nsws-acc .me .name{font-size:24px;}
 .nsws-acc .me .acts{margin-top:6px;}
-.nsws-acc .me .acts>.button{font-size:17px;}
+.nsws-acc .me .acts>.button,.nsws-acc .steps .acts>.button{font-size:17px;}
+.nsws-acc .steps>li{margin:7px 0;}
+.nsws-acc .token{font-size:14px;padding:7px 10px;}
 }
 @media (max-height:480px){
 .nsws-acc .qr{width:170px;height:170px;}
@@ -583,7 +593,7 @@
         if (banned()) body.push(el("p", "small", "Your account is banned, so you can't change to another one here."));
         else {
             if (full) body.push(el("h3", "", "Already have an account on another device?"));
-            else body.push(el("ol", "", el("li", "", "On the device you already play on, press Account on the main menu."), el("li", "", "Press \u201cUse on another device\u201d."), el("li", "", "Scan the QR with this device's camera, or type the code here:")));
+            else body.push(el("ol", "", el("li", "", "On the device you already play on, press Account on the main menu."), el("li", "", "Press \u201cUse on another device\u201d."), el("li", "", "Scan the QR with this device's camera, or type the code here. If you backed up your account, paste your account key instead:")));
             if (full) body.push(el("p", "small", "Press Account on that device's main menu, get a code there and type it here."));
             body.push(el("div", "row", field, go), note);
             const past = full ? pastProfiles().filter((p) => p.token !== me.token) : [];
@@ -595,7 +605,7 @@
         }
         if (full) {
             body.push(el("h3", "", "Backup"));
-            body.push(el("div", "row", el("p", "small", "No second device? Keep your private token somewhere safe. It gets your account back if this browser's data is deleted."), button("Private token", backup)));
+            body.push(el("div", "row", el("p", "small", "Keep your account key somewhere safe. It gets your account back if this browser's data is deleted."), button("Back up account", () => backup(() => home()))));
         }
         draw("Account", body, [button("Back", () => close())], () => close());
         // On a phone the keyboard would cover the steps.
@@ -603,9 +613,9 @@
     }
 
     function submit(raw) {
-        const text = raw.trim(), token = text.toLowerCase();
+        const text = raw.trim(), token = /\b[0-9a-f]{64}\b/i.exec(text)?.[0].toLowerCase();
         const code = (/#device=([^&]*)/i.exec(text)?.[1] ?? text).toUpperCase().replace(/[\s-]/g, "").replace(/[BSZ1]/g, (c) => LOOKALIKE[c]);
-        if (TOKEN.test(token)) return restore(token);
+        if (token) return restore(token);
         if (!code) return home(raw, "Type the code from your other device first.");
         if (!CODE.test(code)) return home(raw, "That isn't a code. A code is 8 letters and numbers, like ACEK-2345, and never has 0, O, I or L.");
         receive(code);
@@ -625,7 +635,7 @@
         try {
             const user = await window.__nswsGameApi.getUser(token);
             if (at !== view) return;
-            if (!user) return home(token, "No account has that private token. Check that you copied all of it.");
+            if (!user) return home(token, "No account has that key. Check that you copied all of it.");
             confirm({ token, nickname: user.nickname, countryCode: user.countryCode, carStyle: user.carStyle.serialize() }, null);
         } catch {
             if (at === view) home(token, problem(null));
@@ -661,7 +671,7 @@
 
     function forget(profile) {
         draw("Remove " + profile.nickname + "?", [
-            el("p", "", "This device forgets the account. If you don't play as it anywhere else and never saved its private token, you can't get it back.")
+            el("p", "", "This device forgets the account. If you don't play as it anywhere else and never saved its account key, you can't get it back.")
         ], [button("Cancel", () => home()), button("Remove", () => {
             savePast(pastProfiles().filter((p) => p.token !== profile.token));
             home();
@@ -734,28 +744,69 @@
         tick();
     }
 
-    function backup() {
-        const token = current().token;
-        const shown = el("p", "token", "\u2022".repeat(64));
-        const copy = button("Copy", async () => {
+    function saveKeyFile(me) {
+        const text = ["Not So Weekly Shorts account key for " + me.nickname, "", "Anyone with this key has your account, so keep this file to yourself.",
+            "To get your account back: open " + siteUrl() + ", press Account on the main menu (\"I have an account\" in a new browser), paste the key and press Continue.", "", me.token].join("\r\n");
+        const a = el("a", "");
+        a.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
+        a.download = "NSWS account key - " + (me.nickname.replace(/[^\p{L}\p{N} _-]/gu, "").trim() || "player") + ".txt";
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+
+    function backup(back) {
+        const me = current(), dots = "\u2022".repeat(64);
+        const shown = el("p", "token", dots), done = button("Done", () => close());
+        const reveal = (on) => {
+            shown.textContent = on ? me.token : dots;
+            show.textContent = on ? "Hide" : "Show key";
+        };
+        const show = button("Show key", () => reveal(shown.textContent === dots));
+        const said = (b, label, text) => {
+            b.textContent = text;
+            setTimeout(() => (b.textContent = label), 2000);
+        };
+        const saved = (how) => {
+            backedUp(how);
+            done.classList.add("primary");
+        };
+        const copy = button("Copy key", async () => {
             try {
-                await navigator.clipboard.writeText(token);
-                copy.textContent = "Copied!";
+                await navigator.clipboard.writeText(me.token);
+                said(copy, "Copy key", "Copied!");
+                saved("copied");
             } catch {
-                shown.textContent = token;
-                copy.textContent = "Couldn't copy";
+                reveal(true);
+                said(copy, "Copy key", "Couldn't copy");
             }
-            setTimeout(() => (copy.textContent = "Copy"), 1500);
         }, "primary");
-        draw("Private token", [
-            el("p", "", "This is the key to your account. Save it somewhere only you can see. Never send it to anyone, and never show it on a stream."),
-            shown,
-            el("p", "small", "To use it, press Account on the main menu and paste it where the code goes.")
-        ], [button("Back", () => home()), button("Show", (b) => {
-            const hide = shown.textContent === token;
-            shown.textContent = hide ? "\u2022".repeat(64) : token;
-            b.textContent = hide ? "Show" : "Hide";
-        }), copy], () => home());
+        const file = button("Save as a file", () => {
+            saveKeyFile(me);
+            said(file, "Save as a file", "Saved!");
+            saved("saved");
+        });
+        draw("Back up your account", [
+            el("ol", "steps",
+                el("li", "", "Copy your account key, or save it as a file.", el("div", "acts", copy, file, show), shown),
+                el("li", "", "Put it somewhere only you can see and that isn't just on this device, like a notes app, a password manager or your cloud storage."),
+                el("li", "", "If you ever lose your account, press Account on the main menu, paste the key where the code goes and press Continue. In a new browser, press \u201cI have an account\u201d first.")),
+            el("p", "small", "Anyone with this key has your account. Never send it to anyone, and never show it on a stream.")
+        ], [button("Back", back), done], back);
+    }
+
+    // Asked once per browser. Only an answer counts, so leaving the page means being asked again.
+    function askBackup() {
+        const me = current();
+        const ask = () => draw("Back up your account?", [
+            el("div", "me", carImage(me.carStyle), el("div", "", el("p", "name", nameOf(me)), el("p", "small", "Saved in this browser"))),
+            el("p", "", "If this browser's data gets cleared or something happens to this device, you could lose this account and everything on it. Your account key gets it back, so save a copy now."),
+            el("p", "small", "You can also do this later: press Account on the main menu.")
+        ], [button("Not now", () => close()), button("Show me how", () => backup(ask), "primary")], () => close());
+        full = true;
+        onClosed = () => store.read(BACKUP_KEY) ?? backedUp("later");
+        ask();
     }
 
     // signIn: only ask for a code (a new player who already plays elsewhere). onClose runs when they back out, onSwitch
@@ -801,6 +852,32 @@
         card.replaceChildren(carImage(me.carStyle), el("div", "", el("small", "", "Account"), nameOf(me)));
     }
     setInterval(paintCard, 500);
+
+    // ---------- the backup question ----------
+
+    const IDLE_MS = 600;
+    const COVERS = "dialog[open], .message-box-ui, #nsws-update-bg, #nsws-chat-ask, #nsws-camp, #nsws-hol, #nsws-wrapped, #nsws-tutorial, #nsws-tour, #nsws-changelog, #nsws-bingo, #nsws-share, #nsws-feedback, #nsws-grind, #nsws-crate, #nsws-profile, #nsws-music, #nsws-ref, .nc-modal, .device-preset-ui, #nrc-overlay, #nmc-overlay, #nsws-editor:not(.hidden), .nt-host:not([hidden])";
+    function menuIdle() {
+        const menu = document.querySelector(".menu-ui > .main-buttons-container");
+        if (document.visibilityState !== "visible" || !menu?.offsetParent || menu.classList.contains("hidden")) return false;
+        return !window.__nswsCupApp?.inCup?.() && !/^(INPUT|TEXTAREA)$/.test(document.activeElement?.tagName) && !document.querySelector(COVERS);
+    }
+    function waitToAsk() {
+        let since = 0;
+        const timer = setInterval(() => {
+            if (store.read(BACKUP_KEY)) return clearInterval(timer);
+            if (!window.__nswsProfiles || !window.__nswsAccounts || !menuIdle()) return void (since = 0);
+            since ||= Date.now();
+            if (Date.now() - since < IDLE_MS) return;
+            clearInterval(timer);
+            // Someone who only just got here has nothing to lose yet: they're asked on a later visit.
+            if (banned() || !used(current())) return;
+            // No other question follows this one, but the campaign's present still does.
+            if (store.read("nsws_campaign_drop")) window.__nswsMenuPromptShown = true;
+            askBackup();
+        }, 200);
+    }
+    if (window.top === window) waitToAsk();
 
     // Called when the menu first appears; true when it showed something.
     window.__nswsDevicesOnLoad = () => {
