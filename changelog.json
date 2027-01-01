@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.53",
+        "changes": [
+            "You can edit a chat message 10 times at most",
+            "The chat has daily limits for each player: 1000 messages, 100 edits, 300 reactions and 100 deletes. This stops one person from using up the server's free daily limit for everyone"
+        ]
+    },
+    {
         "version": "v15.52",
         "changes": [
             "You can import tracks in the TAS tool: press My tracks, then Import track, and paste a PolyTrack code, a Better Editor code or an NSWS track link, or open a file",

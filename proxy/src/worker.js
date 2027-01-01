@@ -1324,6 +1324,79 @@ function writeFlood(request, what, max, windowMs = 600_000) {
     return ++hit.n > max;
 }
 
+// What one address may ask of the API: [path, group, per 10 minutes, per UTC day]; the first match counts. Past either,
+// its calls are refused here, before they cost a Durable Object request or a row, until the window or the day ends.
+// Held per Worker instance. The numbers leave room for a classroom on one address.
+const CALL_LIMITS = [
+    [/^\/nsws\/beat$/, "beat", 600, 8000],
+    [/^\/nsws\/chat$/, "chat", 300, 3000],
+    [/^\/nsws\/chat\/poll$/, "chat/poll", 4000, 25_000],
+    [/^\/nsws\/chat\/send$/, "chat/send", 1500, 8000],
+    [/^\/nsws\/chat\/upload$/, "chat/upload", 200, 1500],
+    [/^\/nsws\/chat\/file\//, "chat/file", 3000, 15_000],
+    [/^\/nsws\/sock\/open$/, "sock/open", 300, 3000],
+    // A cup on a network that holds streams back sends several of these a second for each player.
+    [/^\/nsws\/sock\//, "sock", Infinity, 40_000],
+    [/^\/nsws\/device\/status$/, "device/status", 1500, 6000],
+    [/^\/nsws\/crates\//, "crates", 900, 6000],
+    [/^\/nsws\/tracks\/asset/, "assets", 4000, 20_000],
+    [/^\/nsws\/([a-z-]+)/, null, 1000, 6000],
+    [/^\/v6\//, "v6", 4000, 25_000],
+];
+const RUNS_PER_10_MIN = 300;
+const RUNS_PER_DAY = 2000;
+// Everything together, so an address at several limits still leaves the day's 100,000 requests to the other players.
+const CALLS_PER_DAY = 40_000;
+const callHits = new Map();
+
+function countCall(key, per10, perDay, now) {
+    const day = Math.floor(now / 86_400_000);
+    let hit = callHits.get(key);
+    if (hit?.day !== day) callHits.set(key, hit = { day, today: 0, at: now, n: 0 });
+    if (now - hit.at >= 600_000) {
+        hit.at = now;
+        hit.n = 0;
+    }
+    if (hit.today >= perDay) return (day + 1) * 86_400_000 - now;
+    if (hit.n >= per10) return hit.at + 600_000 - now;
+    hit.n++;
+    hit.today++;
+    return 0;
+}
+
+// How long (ms) this address has to wait before this call, or 0.
+function callWait(request, path) {
+    const ip = request.headers.get("CF-Connecting-IP");
+    if (!ip) return 0;
+    const now = Date.now();
+    if (callHits.size > 20_000) {
+        const day = Math.floor(now / 86_400_000);
+        for (const [key, hit] of callHits) if (hit.day !== day || now - hit.at > 3600_000) callHits.delete(key);
+        if (callHits.size > 20_000) callHits.clear();
+    }
+    const scope = ipScope(ip) + "|";
+    if (path === "/v6/leaderboard" && request.method === "POST") {
+        return countCall(scope + "runs", RUNS_PER_10_MIN, RUNS_PER_DAY, now);
+    }
+    for (const [pattern, group, per10, perDay] of CALL_LIMITS) {
+        const m = pattern.exec(path);
+        if (m) return countCall(scope + (group ?? m[1]), per10, perDay, now) || countCall(scope + "all", Infinity, CALLS_PER_DAY, now);
+    }
+    return 0;
+}
+
+function tooMany(request, path, wait) {
+    if (/^\/nsws\/cup\/(host|join|mux)$/.test(path)) return socketRefusal("IpLimit");
+    const minutes = Math.ceil(wait / 60_000);
+    const when = minutes < 60 ? minutes + (minutes === 1 ? " minute" : " minutes") : Math.round(minutes / 60) + (minutes < 90 ? " hour" : " hours");
+    const retry = Math.ceil(wait / 1000);
+    const origin = request.headers.get("Origin") || "*";
+    if (path === "/nsws/sock/open") return json({ refused: "IpLimit" }, origin);
+    const response = json({ error: "Too many requests from your network. Try again in " + when + ".", retry }, origin, 429);
+    response.headers.set("Retry-After", String(retry));
+    return response;
+}
+
 const ACCOUNT_WRITES_PER_10_MIN = {
     "names/claim": 100, "clips/add": 200, "clips/share": 60, "clips/view": 600, "refer/redeem": 30, "presets/save": 200,
     "presets/share": 60, "presets/accept": 200, "bingo/mark": 400, "bingo/reset": 60, "blocks/set": 300, "tags/buy": 100,
@@ -3342,6 +3415,8 @@ export default {
                 cfg.ipBan = { until: ban.until, chat: false, reason: ban.reason, ip: true };
             }
             await hideIpBannedNames(cfg, env);
+            const wait = cfg.owner ? 0 : callWait(request, url.pathname);
+            if (wait) return tooMany(request, url.pathname, wait);
         }
 
         if (url.pathname.startsWith(TRAFFIC_PREFIX)) {

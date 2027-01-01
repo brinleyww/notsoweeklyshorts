@@ -54,6 +54,7 @@ const REACT_BUDGET = 12;
 // Edits: at most EDIT_BUDGET per EDIT_WINDOW_MS for each player.
 const EDIT_BUDGET = 8;
 const EDIT_WINDOW_MS = 20_000;
+const EDITS_PER_MESSAGE = 10;
 const REACT_WINDOW_MS = 15_000;
 const MAX_REACTION_KINDS = 20;
 // Long-polling, for players whose firewall blocks WebSockets. A poll waits up to POLL_WAIT_MS
@@ -70,6 +71,21 @@ const POLL_GONE_MS = 45_000;
 const EVENTS_KEPT = 200;
 const POLLS_PER_UID = SOCKETS_PER_UID;
 const POLLS_PER_IP = SOCKETS_PER_IP;
+// What one player, and one address (a classroom shares one), may do in a UTC day, the day Cloudflare's free limits
+// run on. Every one of these writes rows. Whispers count as messages.
+const DAILY = {
+    msg: { player: 1000, address: 2500, what: "messages" },
+    edit: { player: 100, address: 500, what: "edits" },
+    react: { player: 300, address: 1500, what: "reactions" },
+    del: { player: 100, address: 500, what: "deletes" },
+};
+// Frames a socket may send per FRAME_WINDOW_MS. More are dropped unread, and FRAME_STRIKES such windows close it. An
+// address past FRAMES_PER_IP_DAY can't connect until the next day, since every 20 frames are billed as a request.
+const FRAME_WINDOW_MS = 10_000;
+const FRAMES_PER_WINDOW = 40;
+const FRAME_STRIKES = 3;
+const FRAMES_PER_IP_DAY = 60_000;
+const DAY_MS = 86400_000;
 // One emoji, as Unicode lists it (a flag, a skin tone or a family count as one).
 const ONE_EMOJI = new RegExp("^\\p{RGI_Emoji}$", "v");
 
@@ -147,6 +163,12 @@ function duration(ms) {
     return minutes + (minutes === 1 ? " minute" : " minutes");
 }
 
+function untilTomorrow(now) {
+    const ms = DAY_MS - (now % DAY_MS);
+    const hours = Math.round(ms / 3600_000);
+    return ms < 3600_000 ? duration(ms) : hours + (hours === 1 ? " hour" : " hours");
+}
+
 // What a message carries for an upload. Files that aren't images also have their name and size.
 function fileMedia(row) {
     const f = { id: row.id, type: row.type, w: row.w, h: row.h };
@@ -188,6 +210,9 @@ export class ChatRoom extends DurableObject {
         // Per player (uid), not per socket, so several tabs share one limit. See recentActivity.
         this.spam = new Map();
         this.ipSpam = new Map();
+        this.daily = new Map();
+        this.frames = new Map();
+        this.ipFrames = new Map();
         this.ids = new Map();
         // Long-polling state. It lives in memory only: the room can't hibernate while a poll is
         // waiting, and when it does restart the new epoch tells every poller to reload.
@@ -212,7 +237,7 @@ export class ChatRoom extends DurableObject {
         this.sql.exec("CREATE TABLE IF NOT EXISTS ip_blocks (ip TEXT PRIMARY KEY, until INTEGER)");
         // Account bans (src/traffic.js user_bans), by the chat ids linked to the account. chat = chat only.
         this.sql.exec("CREATE TABLE IF NOT EXISTS user_blocks (uid TEXT PRIMARY KEY, user_id TEXT NOT NULL, until INTEGER, chat INTEGER NOT NULL, reason TEXT)");
-        for (const column of ["pings TEXT", "reply_to TEXT", "edited INTEGER", "tag TEXT", "media TEXT", "file TEXT", "gif TEXT", "ip TEXT"]) {
+        for (const column of ["pings TEXT", "reply_to TEXT", "edited INTEGER", "tag TEXT", "media TEXT", "file TEXT", "gif TEXT", "ip TEXT", "edits INTEGER"]) {
             try {
                 this.sql.exec("ALTER TABLE messages ADD COLUMN " + column);
             } catch {
@@ -252,6 +277,8 @@ export class ChatRoom extends DurableObject {
         }
         this.sql.exec("CREATE INDEX IF NOT EXISTS mutes_ip ON mutes (ip)");
         this.sql.exec("CREATE INDEX IF NOT EXISTS user_blocks_ip ON user_blocks (ip)");
+        // DAILY's counts, keyed like "edit|u:<uid>" and "edit|i:<address hash>". n is that day's.
+        this.sql.exec("CREATE TABLE IF NOT EXISTS daily (key TEXT PRIMARY KEY, day INTEGER NOT NULL, n INTEGER NOT NULL) WITHOUT ROWID");
         // When each chat id was first seen and the address it last came from.
         this.sql.exec("CREATE TABLE IF NOT EXISTS chat_ids (uid TEXT PRIMARY KEY, first INTEGER NOT NULL, ip TEXT)");
     }
@@ -260,6 +287,7 @@ export class ChatRoom extends DurableObject {
         // Only cup rooms are emptied; the main chat never is, whatever set the alarm.
         if (this.ctx.id.name === "global") return;
         await this.ctx.storage.deleteAll();
+        this.daily.clear();
         this.schema();
     }
 
@@ -277,6 +305,7 @@ export class ChatRoom extends DurableObject {
             if (path.endsWith("/upload")) return this.upload(request, ipHash);
             return this.http(request, ipHash);
         }
+        if (ipHash && this.framesToday(ipHash, Date.now()).n > FRAMES_PER_IP_DAY) return new Response("Too many messages today", { status: 429 });
         const open = this.ctx.getWebSockets().filter((ws) => ws.deserializeAttachment()?.ip === ipHash);
         if (ipHash && open.length >= SOCKETS_PER_IP) return new Response("Too many chat windows", { status: 429 });
         const pair = new WebSocketPair();
@@ -884,6 +913,8 @@ export class ChatRoom extends DurableObject {
         const until = this.mutedUntil(me);
         if (until) return reply({ t: "err", text: "You're muted for " + duration(until - now) + "." });
         if (this.sql.exec("SELECT 1 FROM reactions WHERE msg = ? AND emoji = ? AND uid = ?", msg.id, e, me.uid).toArray().length) {
+            const over = this.overDay("react", me, now);
+            if (over) return reply(over);
             this.sql.exec("DELETE FROM reactions WHERE msg = ? AND emoji = ? AND uid = ?", msg.id, e, me.uid);
             this.broadcast({ t: "react", id: msg.id, e, uid: me.uid, nick: me.nick, on: false });
             return;
@@ -900,6 +931,8 @@ export class ChatRoom extends DurableObject {
         if (kinds.length >= MAX_REACTION_KINDS && !kinds.some((k) => k.emoji === e)) {
             return reply({ t: "err", text: "That message can't take any more different reactions." });
         }
+        const over = this.overDay("react", me, now);
+        if (over) return reply(over);
         this.sql.exec("INSERT INTO reactions (msg, emoji, uid, nick, at) VALUES (?, ?, ?, ?, ?)", msg.id, e, me.uid, me.nick, now);
         this.broadcast({ t: "react", id: msg.id, e, uid: me.uid, nick: me.nick, on: true });
     }
@@ -1013,6 +1046,72 @@ export class ChatRoom extends DurableObject {
         return null;
     }
 
+    usedToday(key, day) {
+        let hit = this.daily.get(key);
+        if (hit?.day === day) return hit;
+        if (this.daily.size > 5000) this.daily.clear();
+        const row = this.sql.exec("SELECT day, n FROM daily WHERE key = ?", key).toArray()[0];
+        this.daily.set(key, hit = { day, n: row?.day === day ? row.n : 0 });
+        return hit;
+    }
+
+    // Counts one of DAILY's actions. Returns the reply that refuses it once the day's are used up, or null.
+    overDay(kind, me, now) {
+        if (me.owner) return null;
+        const day = Math.floor(now / DAY_MS);
+        const { player, address, what } = DAILY[kind];
+        const mine = kind + "|u:" + me.uid;
+        const shared = me.ip ? kind + "|i:" + me.ip : null;
+        if (this.usedToday(mine, day).n >= player) return { t: "err", text: "You've used all your " + what + " for today. Try again in " + untilTomorrow(now) + "." };
+        if (shared && this.usedToday(shared, day).n >= address) return { t: "err", text: "Your network has used all its " + what + " for today. Try again in " + untilTomorrow(now) + "." };
+        if (this.prunedDay !== day) {
+            // The mark is stored because this instance forgets it on every sleep, and the delete reads the whole table.
+            if (this.sql.exec("SELECT day FROM daily WHERE key = 'pruned'").toArray()[0]?.day !== day) {
+                this.sql.exec("DELETE FROM daily WHERE day < ?", day);
+                this.sql.exec("INSERT OR REPLACE INTO daily (key, day, n) VALUES ('pruned', ?, 0)", day);
+            }
+            this.prunedDay = day;
+        }
+        for (const key of shared ? [mine, shared] : [mine]) {
+            const hit = this.usedToday(key, day);
+            hit.n++;
+            this.sql.exec("INSERT OR REPLACE INTO daily (key, day, n) VALUES (?, ?, ?)", key, day, hit.n);
+        }
+        return null;
+    }
+
+    // In memory only: a flood keeps this instance awake.
+    framesToday(ip, now) {
+        const day = Math.floor(now / DAY_MS);
+        let hit = this.ipFrames.get(ip);
+        if (hit?.day !== day) {
+            if (this.ipFrames.size > 5000) this.ipFrames.clear();
+            this.ipFrames.set(ip, hit = { day, n: 0 });
+        }
+        return hit;
+    }
+
+    allowFrame(ws, me) {
+        if (me.owner) return true;
+        const now = Date.now();
+        if (me.ip && ++this.framesToday(me.ip, now).n > FRAMES_PER_IP_DAY) {
+            ws.close(1008, "Flood");
+            return false;
+        }
+        let f = this.frames.get(ws);
+        if (!f) this.frames.set(ws, f = { at: now, n: 0, strikes: 0 });
+        else if (now - f.at >= FRAME_WINDOW_MS) {
+            f.at = now;
+            f.n = 0;
+        }
+        if (++f.n <= FRAMES_PER_WINDOW) return true;
+        if (f.n === FRAMES_PER_WINDOW + 1) {
+            if (++f.strikes >= FRAME_STRIKES) ws.close(1008, "Flood");
+            else this.send(ws, { t: "err", text: "Slow down a little." });
+        }
+        return false;
+    }
+
     // Returns the reply that refuses this message, or null to let it through.
     checkSpam(uid, text, now) {
         const timeout = this.sql.exec("SELECT until, level FROM timeouts WHERE uid = ?", uid).toArray()[0];
@@ -1039,6 +1138,8 @@ export class ChatRoom extends DurableObject {
     }
 
     async webSocketMessage(ws, raw) {
+        const me = ws.deserializeAttachment() || {};
+        if (!this.allowFrame(ws, me)) return;
         if (typeof raw !== "string" || raw.length > MAX_FRAME) return ws.close(1009, "Too large");
         let msg;
         try {
@@ -1046,7 +1147,6 @@ export class ChatRoom extends DurableObject {
         } catch {
             return;
         }
-        const me = ws.deserializeAttachment() || {};
 
         if (msg?.t === "hello") {
             if (me.joined) return;
@@ -1114,6 +1214,8 @@ export class ChatRoom extends DurableObject {
         const now = Date.now();
         const refused = me.owner ? null : this.checkSpam(me.uid, "\u0001" + name.toLowerCase() + "\u0001" + text, now) ?? this.ipFlood(me.ip, now);
         if (refused) return reply(refused);
+        const over = this.overDay("msg", me, now);
+        if (over) return reply({ ...over, wfail: true });
         let target;
         try {
             target = await this.whisperTarget(name);
@@ -1187,9 +1289,11 @@ export class ChatRoom extends DurableObject {
     edit(reply, me, msg) {
         const text = cleanText(msg.text, MAX_TEXT);
         if (!Number.isSafeInteger(msg.id)) return;
-        const row = this.sql.exec("SELECT uid, text, media FROM messages WHERE id = ?", msg.id).toArray()[0];
+        const row = this.sql.exec("SELECT uid, text, media, edits FROM messages WHERE id = ?", msg.id).toArray()[0];
         // A message with an image or GIF may lose its text; any other needs some.
         if (!row || row.uid !== me.uid || (!text && !row.media)) return;
+        const clean = censor(text);
+        if (clean === row.text) return;
         const now = Date.now();
         const banned = this.bannedText(me);
         if (banned) return reply({ t: "err", text: banned });
@@ -1200,10 +1304,11 @@ export class ChatRoom extends DurableObject {
             s.edits = s.edits.filter((at) => now - at < EDIT_WINDOW_MS);
             if (s.edits.length >= EDIT_BUDGET) return reply({ t: "err", text: "Slow down on the edits." });
             s.edits.push(now);
+            if (row.edits >= EDITS_PER_MESSAGE) return reply({ t: "err", text: "You can edit a message " + EDITS_PER_MESSAGE + " times at most." });
+            const over = this.overDay("edit", me, now);
+            if (over) return reply(over);
         }
-        const clean = censor(text);
-        if (clean === row.text) return;
-        this.sql.exec("UPDATE messages SET text = ?, edited = ? WHERE id = ?", clean, now, msg.id);
+        this.sql.exec("UPDATE messages SET text = ?, edited = ?, edits = COALESCE(edits, 0) + 1 WHERE id = ?", clean, now, msg.id);
         this.broadcast({ t: "edit", id: msg.id, text: clean, edited: now });
     }
 
@@ -1256,6 +1361,8 @@ export class ChatRoom extends DurableObject {
         if (msg?.t === "del" && Number.isSafeInteger(msg.id)) {
             const row = this.sql.exec("SELECT uid FROM messages WHERE id = ?", msg.id).toArray()[0];
             if (!row || (row.uid !== me.uid && !me.owner)) return;
+            const over = this.overDay("del", me, Date.now());
+            if (over) return reply(over);
             this.deleteMessages(null, "id = ?", msg.id);
             this.sql.exec("DELETE FROM reactions WHERE msg = ?", msg.id);
             this.broadcast({ t: "del", id: msg.id });
@@ -1282,7 +1389,7 @@ export class ChatRoom extends DurableObject {
             const now = Date.now();
             const file = media?.f?.id ?? null;
             const gif = media?.g?.slug ?? null;
-            const refused = me.owner ? null : this.checkSpam(me.uid, repeatKey(text, file, gif), now) ?? this.ipFlood(me.ip, now);
+            const refused = me.owner ? null : this.checkSpam(me.uid, repeatKey(text, file, gif), now) ?? this.ipFlood(me.ip, now) ?? this.overDay("msg", me, now);
             if (refused) return reply(refused);
 
             let nick = censor(cleanText(msg.nick, MAX_NICK)) || "Guest";
@@ -1393,6 +1500,7 @@ export class ChatRoom extends DurableObject {
     }
 
     async webSocketClose(ws) {
+        this.frames.delete(ws);
         ws.serializeAttachment({ joined: false });
         try {
             ws.close();

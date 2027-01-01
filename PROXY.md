@@ -578,7 +578,7 @@ uses WebSocket hibernation, so idle players cost nothing, and it keeps the last 
   adds "(edited)"; saving it empty asks to delete instead. Delete asks first, like Discord, unless
   Shift is held. The Worker lets players edit and delete only their own messages (the owner can
   delete anyone's), censors edits like new messages, keeps the original pings so an edit can't
-  notify anyone, and allows 8 edits per player per 20 s. Reply quotes show the original's
+  notify anyone, and allows 8 edits per player per 20 s and 10 per message. Reply quotes show the original's
   current text while it is still in the chat.
 - **Files, images and GIFs:** the (+) button, pasting or dropping a file attaches it; the GIF
   button opens a picker with Favourites and KLIPY's Trending and search. A message carries
@@ -1525,6 +1525,16 @@ Checks added after a security pass. None of them is a setting; the numbers are c
   second in three different seconds is closed.
 - **Discord.** The sign-in link asks with `prompt=consent`. A link sent to someone else can still tie their Discord
   to the sender's account if they press Authorize; closing that needs the callback bound to the browser that started.
+- **Usage caps**, so one player can't use up the day's free Cloudflare limits. Days are UTC, like Cloudflare's.
+  - Chat (`DAILY` in chat.js, stored in the room's `daily` table): per player and per address, 1000 / 2500 messages
+    (whispers included), 100 / 500 edits, 300 / 1500 reaction changes, 100 / 500 deletes. The owner has none.
+  - Chat sockets: frames past 40 in 10 s are dropped, three such windows close the socket, and an address past 60,000
+    frames a day can't connect until the next.
+  - Every `/nsws/` and `/v6/` call except the owner's (`CALL_LIMITS` in worker.js): a limit per address and kind of call
+    for 10 minutes and for the day, and 40,000 calls a day in all. Runs have their own, 300 and 2000; the page keeps a
+    refused run and sends it later. Past a limit the answer is a 429 with `retry` (seconds), before any Durable Object
+    is called. Counted in each Worker instance's memory, so a deploy starts them over.
+  - A refused call is still one Worker request. Only a rate limiting rule on a custom domain stops those.
 - **Not checked by the server:** bingo squares, Bolts and crate saves are whatever the page sends.
 
 ## Privacy note
