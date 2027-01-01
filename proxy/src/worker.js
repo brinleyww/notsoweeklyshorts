@@ -1590,7 +1590,7 @@ async function sendRun(request, url, env, cfg, origin, ctx, run) {
         const id = typeof result === "number" ? result : result?.uploadId ?? null;
         const nickname = (form.get("nickname") ?? "").slice(0, 64);
         if (!isBanned({ id, userId: hash, nickname }, cfg)) {
-            windows = await campaignUpload(env, ctx, { userId: hash, nickname, track: trackId, frames, run: id, achieved, owner: ownerUpload });
+            windows = await campaignUpload(env, ctx, { userId: hash, nickname, track: trackId, frames, run: id, achieved, owner: ownerUpload, car: form.get("carStyle") });
         }
     }
     if (!response.ok || !result || typeof result !== "object" || !Number.isSafeInteger(result.newPosition)) {
@@ -1681,7 +1681,7 @@ async function handleCampaign(env, cfg, origin) {
         now: Date.now(), from: CAMPAIGN.from, until: CAMPAIGN.until, goal: CAMPAIGN.goal, steps: CAMPAIGN.steps,
         lit: town.lit, players: town.players, reached: town.reached,
         tracks: CAMPAIGN.tracks.map((t) => ({ id: t.id, finishers: town.finishers[t.id] ?? 0 })),
-        recent: shown.slice(0, CAMPAIGN_RECENT_SHOWN).map((w) => ({ name: censor(w.nick) || "Anonymous", track: w.track, at: w.at })),
+        recent: shown.slice(0, CAMPAIGN_RECENT_SHOWN).map((w) => ({ name: censor(w.nick) || "Anonymous", track: w.track, at: w.at, car: w.car })),
     }, origin);
 }
 

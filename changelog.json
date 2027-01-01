@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.45",
+        "changes": [
+            "The cars driving round the Holiday Campaign's town are now the real cars of the players named above them: body, rims, paint and all",
+            "They stay in their lane with their wheels on the road, loop included, and never drive into each other or the houses"
+        ]
+    },
+    {
         "version": "v15.44",
         "changes": [
             "Much less lag on very heavy Better Editor tracks, like CM - Track 5 from Ali express in the Holiday Campaign: blocks far away are drawn with less detail than you can see, and blocks outside the picture aren't drawn. Driving is unchanged"

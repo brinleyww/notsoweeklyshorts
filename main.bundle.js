@@ -3267,6 +3267,14 @@ window.__nswsAutoGhostNote = function(trackId) {
               , c = null
               , h = null
               , d = null;
+            // Nothing it does may keep the picture from being handed out: everyone waits for that.
+            function seen(n, scene) {
+                try {
+                    n?.see?.(scene)
+                } catch (e) {
+                    console.warn("Car scene:", e)
+                }
+            }
             async function u(e, t, n) {
                 for (; null != d; )
                     await d;
@@ -3292,6 +3300,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             h.updateProjectionMatrix(),
                             o.setCarStyle(e),
                             c.update(new SunDirection),
+                            seen(n, c.scene),
                             d(l.toDataURL())
                         }
                         ), 25);
@@ -45217,13 +45226,20 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 : { position: new THREE.Vector3(1000.1, 1000.3, 1e3), look, zoom: .5 };
             return i(832).F(jt.A.deserializeSafe(style ?? ""), { addCancelCallback() {} }, view);
         };
+        // Hands over the scene that picture is made in, with this style's car in it, only for the length of the call. Also the
+        // body in it and its low-detail version.
+        window.__nswsCarScene = (style, see) => {
+            const s = jt.A.deserializeSafe(style ?? "");
+            return i(832).F(s, { addCancelCallback() {} }, { see: scene => see(scene, i(4078).A.models?.bodies.get(s.body), i(4078).A.models?.bodiesLow.get(s.body)) });
+        };
         // True once this style's body is loaded; until then its car is drawn with the default one. Waits at most `wait` ms.
-        window.__nswsCarBodyReady = async (style, wait) => {
+        window.__nswsCarBodyReady = async (style, wait, load = true) => {
             const VisualCar = i(4078).A, body = jt.A.deserializeSafe(style ?? "").body;
             for (const end = performance.now() + wait; performance.now() < end; await new Promise(ok => setTimeout(ok, 40))) {
                 if (!VisualCar.models) continue;
                 if (VisualCar.bodiesFailed) return false;
                 if (VisualCar.bodiesLoaded || VisualCar.models.bodies.has(body)) return true;
+                if (!load) return false;
                 VisualCar.loadBodies?.();
             }
             return false;

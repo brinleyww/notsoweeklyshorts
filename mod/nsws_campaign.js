@@ -729,10 +729,204 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
         goTo(list[v.turn] - 1);
     }
 
+    // ---------- the cars in town ----------
+
+    // A player's own car for the town: its triangles with their colours, sized to stay inside one lane.
+    const CAR_W = 2.55, CAR_L = 4.7, carShapes = new Map();
+    // The pixels of a part that has a picture instead of a colour.
+    function pixels(map) {
+        const img = map?.image, c = document.createElement("canvas");
+        if (!img?.width) return null;
+        c.width = Math.min(256, img.width);
+        c.height = Math.min(256, img.height);
+        const x = c.getContext("2d", { willReadFrequently: true });
+        x.drawImage(img, 0, 0, c.width, c.height);
+        const d = x.getImageData(0, 0, c.width, c.height).data;
+        return (u, v) => {
+            const px = Math.min(c.width - 1, Math.floor((u - Math.floor(u)) * c.width)), t = v - Math.floor(v), py = Math.min(c.height - 1, Math.floor((map.flipY ? 1 - t : t) * c.height));
+            return d.subarray((py * c.width + px) * 4, (py * c.width + px) * 4 + 4);
+        };
+    }
+    function carData(scene, body, low) {
+        const holder = scene.children.find((o) => o.isGroup && o.children.some((c) => c.isMesh));
+        if (!holder) return null;
+        scene.updateMatrixWorld(true);
+        const parts = [], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+        let image = null, second = [0, 0, 0], count = 0;
+        holder.traverse((o) => {
+            const light = low && body && o.geometry === body.geometry, g = light ? low.geometry : o.geometry, pos = g?.attributes.position;
+            for (let q = o; q; q = q.parent) if (!q.visible) return;
+            if (!o.isMesh || !pos || !g.attributes.normal) return;
+            const worn = [].concat(o.material), from = light ? low.material : o.material, all = light ? [].concat(from).map((m) => worn.find((p) => p.name === m.name) ?? m) : worn;
+            const n = (g.index ?? pos).count, groups = Array.isArray(from) ? g.groups : [{ start: 0, count: n, materialIndex: 0 }];
+            for (const q of groups) {
+                const m = all[q.materialIndex], end = Math.min(n, q.start + q.count);
+                if (!m || m.visible === false || (m.transparent && m.opacity < 0.1)) continue;
+                let painted = false;
+                if (m.name === "Main" && Object.prototype.hasOwnProperty.call(m, "onBeforeCompile")) {
+                    const now = { uniforms: {}, vertexShader: "", fragmentShader: "", defines: {} };
+                    m.onBeforeCompile(now, null);
+                    const c = now.uniforms.carColorSecondary?.value;
+                    image ??= now.uniforms.carColorPattern?.value?.image ?? null;
+                    if (c && image) (painted = true), (second = [c.x, c.y, c.z].map((v) => v * v)); // squared, as the town's shader does with the rest
+                }
+                parts.push({ o, g, m, from: q.start, to: end, painted });
+                count += end - q.start;
+            }
+        });
+        if (!count) return null;
+        const data = new ArrayBuffer(count * 40), f = new Float32Array(data), b = new Uint8Array(data);
+        let k = 0;
+        const pictures = new Map();
+        for (const { o, g, m, from, to, painted } of parts) {
+            const e = o.matrixWorld.elements, P = g.attributes.position, N = g.attributes.normal, U = g.attributes.uv;
+            const color = [m.color?.r ?? 0.5, m.color?.g ?? 0.5, m.color?.b ?? 0.5].map((c) => Math.round(Math.min(1, Math.max(0, c)) * 255));
+            if (m.map && !pictures.has(m.map)) pictures.set(m.map, pixels(m.map));
+            const look = U && pictures.get(m.map), corner = (i) => (g.index ? g.index.getX(i) : i), base = color.slice();
+            let gone = false;
+            for (let i = from; i < to; i++, k++) {
+                if (look && (i - from) % 3 === 0) {
+                    const t = [corner(i), corner(i + 1), corner(i + 2)], c = look((U.getX(t[0]) + U.getX(t[1]) + U.getX(t[2])) / 3, (U.getY(t[0]) + U.getY(t[1]) + U.getY(t[2])) / 3);
+                    gone = c[3] / 255 < (m.alphaTest || (m.transparent ? 0.1 : 0));
+                    for (let r = 0; r < 3; r++) color[r] = (base[r] * c[r]) / 255;
+                }
+                if (gone) {
+                    k--;
+                    continue;
+                }
+                const v = g.index ? g.index.getX(i) : i, x = P.getX(v), y = P.getY(v), z = P.getZ(v), a = N.getX(v), c = N.getY(v), d = N.getZ(v), at = k * 10;
+                for (let r = 0; r < 3; r++) {
+                    const w = e[r] * x + e[4 + r] * y + e[8 + r] * z + e[12 + r];
+                    f[at + r] = w;
+                    f[at + 3 + r] = e[r] * a + e[4 + r] * c + e[8 + r] * d;
+                    lo[r] = Math.min(lo[r], w);
+                    hi[r] = Math.max(hi[r], w);
+                }
+                f[at + 6] = U ? U.getX(v) : 0;
+                f[at + 7] = U ? U.getY(v) : 0;
+                b.set(color, k * 40 + 32);
+                b[k * 40 + 36] = painted ? 255 : 0;
+                b[k * 40 + 37] = m.name === "BrakeLight" ? 200 : 0;
+            }
+        }
+        const size = Math.min(CAR_W / (hi[0] - lo[0]), CAR_L / (hi[2] - lo[2]));
+        for (let i = 0; i < k; i++) for (let r = 0; r < 3; r++) f[i * 10 + r] = (f[i * 10 + r] - (r === 1 ? lo[1] : (lo[r] + hi[r]) / 2)) * size;
+        const paint = document.createElement("canvas");
+        paint.width = paint.height = image ? (window.__nswsPhone ? 256 : 512) : 1;
+        if (image) paint.getContext("2d").drawImage(image, 0, 0, paint.width, paint.height);
+        return { data: k < count ? data.slice(0, k * 40) : data, second, paint };
+    }
+    // Some bodies have a few hundred thousand triangles: corners closer than `step` become one, and what has no area left goes.
+    async function trimCar(car) {
+        const f = new Float32Array(car.data), whole = new Uint32Array(car.data), count = f.length / 10, at = (v, step) => Math.round((v + 8) / step);
+        let kept = count, until = performance.now() + 6;
+        for (let step = count > 150000 ? 0.045 : 0.03; kept > 90000 && step < 0.3; step *= 1.5) {
+            const seen = new Set(), cell = (i) => (at(f[i * 10], step) * 2048 + at(f[i * 10 + 1], step)) * 2048 + at(f[i * 10 + 2], step);
+            let to = 0;
+            for (let i = 0; i < kept; i += 3) {
+                if (i % 1500 === 0 && performance.now() > until) {
+                    await new Promise((ok) => setTimeout(ok, 4));
+                    until = performance.now() + 6;
+                }
+                let a = cell(i), b = cell(i + 1), c = cell(i + 2);
+                if (a === b || b === c || a === c) continue;
+                if (a > b) [a, b] = [b, a];
+                if (b > c) [b, c] = [c, b];
+                if (a > b) [a, b] = [b, a];
+                const key = a + "," + b + "," + c;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                whole.copyWithin(to * 10, i * 10, (i + 3) * 10);
+                for (let q = to * 10; q < (to + 3) * 10; q += 10) for (let r = 0; r < 3; r++) f[q + r] = at(f[q + r], step) * step - 8;
+                to += 3;
+            }
+            kept = to;
+        }
+        if (kept < count) car.data = car.data.slice(0, kept * 40);
+        return car;
+    }
+    let shaping = Promise.resolve();
+    function carShape(style) {
+        if (!carShapes.has(style)) {
+            if (carShapes.size > 16) carShapes.delete(carShapes.keys().next().value);
+            const made = shaping.then(async () => {
+                // Until its body is loaded the game draws a car with the default one. Phones don't load the others for this.
+                if (!window.__nswsCarScene || (await window.__nswsCarBodyReady?.(style, 20000, !window.__nswsPhone)) === false) return null;
+                let found = null;
+                view?.scene?.hold?.();
+                await window.__nswsCarScene(style, (...args) => (found = carData(...args)));
+                return found && trimCar(found);
+            }).catch((e) => (console.warn("[Campaign] car:", e), null));
+            shaping = made;
+            carShapes.set(style, made);
+            made.then((c) => c || setTimeout(() => carShapes.delete(style), 30e3)); // then it's tried again
+        }
+        return carShapes.get(style);
+    }
+    function profile() {
+        try {
+            return window.__nswsCup?.services?.().profiles?.getCurrentUserProfile?.() ?? null;
+        } catch (e) {
+            return null;
+        }
+    }
+    // Windows lit before the server kept the car with them: it's on the track's leaderboard, if only one there has that name.
+    const boardCars = new Map(), boardPages = new Map();
+    function carOnBoard({ track, name }) {
+        const key = track + name;
+        if (!boardCars.has(key)) {
+            boardCars.set(key, null);
+            if (!boardPages.has(track)) boardPages.set(track, Promise.resolve().then(() => window.__nswsTrackBoard.page(track, 0, 500)));
+            boardPages.get(track).then((d) => {
+                const same = d.entries.filter((e) => e.nickname === name);
+                boardCars.set(key, same.length === 1 ? same[0].carStyle?.serialize?.() ?? null : null);
+            }).catch(() => {
+                boardPages.delete(track);
+                setTimeout(() => boardCars.delete(key), 60e3);
+            });
+        }
+        return boardCars.get(key);
+    }
+    function carOf(r) {
+        if (r.car) return r.car;
+        if (r.name === "Anonymous") return null;
+        const mine = nickname() === r.name ? profile()?.carStyle?.serialize?.() : null;
+        return (typeof mine === "string" && mine) || carOnBoard(r);
+    }
+    // Who drives which car. Whoever is still among the newest keeps theirs, and a name changes together with the car under it.
+    function dressCars(drivers) {
+        const v = view, seats = (v.seats ??= [null, null, null, null]), free = drivers.filter((r) => !seats.some((s) => s?.name === r.name));
+        for (let j = 0; j < 4; j++) {
+            const had = seats[j], r = j >= drivers.length ? null : drivers.find((d) => d.name === had?.name) ?? free.shift();
+            if (!r) {
+                if (had) (seats[j] = null), v.scene.setCar?.(j, null);
+                continue;
+            }
+            const style = carOf(r);
+            if (had?.name === r.name && had.style === style && (had.shown || performance.now() < had.again)) continue;
+            const seat = (seats[j] = { name: r.name, style, shown: false, again: performance.now() + 40e3, was: had?.shown ? had.name : had?.was });
+            const put = (c) => {
+                if (view !== v || seats[j] !== seat) return;
+                v.scene?.setCar?.(j, c);
+                seat.was = null;
+                seat.named = !!c || !window.__nswsPhone;
+                seat.shown = !!c || !style;
+            };
+            if (style) carShape(style).then(put);
+            else put(null);
+        }
+    }
+
     // The cars in town are driven by whoever lit the newest windows.
     function placeCars() {
         const v = view, n = v?.scene?.cars?.() ?? 0, on = v.mode && !v.drop && !v.show && v.at == null && v.pick == null && innerWidth > 760;
-        const who = on ? [...new Set(town.recent.map((x) => x?.name).filter(Boolean))].slice(0, n) : [];
+        const drivers = [];
+        for (const r of town.recent) if (r?.name && drivers.length < n && !drivers.some((d) => d.name === r.name)) drivers.push(r);
+        if (n && v.mode && !v.drop && performance.now() > (v.dressAt ?? 0)) {
+            v.dressAt = performance.now() + 1000;
+            dressCars(drivers);
+        }
+        const who = on ? (v.seats ?? []).slice(0, n).map((s) => (s ? s.was ?? (s.named ? s.name : "") : "")) : [];
         v.cars ??= [];
         while (v.cars.length > who.length) v.cars.pop().remove();
         while (v.cars.length < who.length) {

@@ -1427,7 +1427,7 @@ export class Accounts extends DurableObject {
     }
 
     // Lights one window for a player on each of these tracks, which the caller has checked they are owed.
-    lightWindows(userId, player, tracks, nickname, run, now) {
+    lightWindows(userId, player, tracks, nickname, run, now, car = null) {
         const town = structuredClone(this.campaignTown());
         const nick = text(nickname, MAX_NICK);
         const lit = [];
@@ -1446,7 +1446,7 @@ export class Accounts extends DurableObject {
             CAMPAIGN.steps.forEach((step, i) => {
                 if (town.lit >= step) town.reached[i] ??= now;
             });
-            town.recent.unshift({ user: userId, nick, track, at: now, run: Number.isSafeInteger(run) ? run : null });
+            town.recent.unshift({ user: userId, nick, track, at: now, run: Number.isSafeInteger(run) ? run : null, ...(/^[\w-]{1,256}$/.test(car ?? "") && { car }) });
         }
         town.recent.length = Math.min(town.recent.length, CAMPAIGN_RECENT_KEPT);
         for (const [side, bit] of Object.entries(CAMPAIGN_SIDES)) {
@@ -1476,7 +1476,7 @@ export class Accounts extends DurableObject {
     // achieved: when a run that waited out a server outage was really set, so one set in the last hours still counts.
     // owner: may drive before the start (day 1's medals come from those runs). Such a run lights nothing yet: see campaignMe.
     // Null when the run doesn't count for the campaign.
-    campaignRun({ userId, nickname, track, frames, run = null, achieved = null, owner = false }) {
+    campaignRun({ userId, nickname, track, frames, run = null, achieved = null, owner = false, car = null }) {
         if (!HEX64.test(userId ?? "") || !campaignTrack(track) || !Number.isSafeInteger(frames) || frames < 1) return null;
         const now = Date.now();
         const early = now < CAMPAIGN.from;
@@ -1495,7 +1495,7 @@ export class Accounts extends DurableObject {
         const lights = (better || mine[1] === 0) && (mine?.[1] ?? 0) < CAMPAIGN.perTrack ? 1 : 0;
         if (lights) {
             player.runs[track] = [Math.min(frames, mine?.[0] ?? frames), mine?.[1] ?? 0];
-            this.lightWindows(userId, player, [track], nickname, run, now);
+            this.lightWindows(userId, player, [track], nickname, run, now, car);
         }
         const town = this.campaignTown();
         return {

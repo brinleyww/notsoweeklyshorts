@@ -1600,7 +1600,7 @@ the object leaves memory seconds after its last call, so it is read again often:
 **Routes**, all only from the site:
 
 - `GET /nsws/campaign`: `{now, from, until, goal, steps, lit, players, reached: [ms or null, one a step], tracks: [{id,
-  finishers}], recent: [{name, track (id), at}]}`. `lit` may pass `goal`. `recent` is the last 8 windows, without players who
+  finishers}], recent: [{name, track (id), at, car (its car style, missing on older ones)}]}`. `lit` may pass `goal`. `recent` is the last 8 windows, without players who
   are banned or whose run is hidden (within 5 minutes or so). Each Worker instance keeps the counters for a minute (10 minutes
   after the end) and asks for none before the start. `now` is always fresh and the reply is `no-store`, so a page can set its
   countdown by it. 503 when the counters can't be had.

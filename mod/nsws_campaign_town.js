@@ -11,7 +11,7 @@
     const BONES = 48, IDLE_BURSTS = 14, BURSTS = 48, PER = 120; // the show may have more fireworks in the air
     // Light groups: 0-7 landmarks, then these. 16-23 are the markers over dark landmarks.
     const G_CLOCK = 8, G_TRAIN = 9, G_BALLOON = 10, G_FINAL = 11, G_CARS = 12, G_NONE = 15, G_MARK = 16;
-    const B_WHEEL = 1, B_GONDOLA = 2, B_TRAIN = 14, B_CAR = 20, B_SKI = 24, B_PARCEL = 25, B_BALLOON = 32, B_HOUR = 37, B_MIN = 38, B_STAR = 39;
+    const B_WHEEL = 1, B_GONDOLA = 2, B_TRAIN = 14, B_CAR = 20, B_SKI = 24, B_PARCEL = 25, B_BALLOON = 32, B_HOUR = 37, B_MIN = 38, B_STAR = 39, B_TOY = 40;
 
     // Windows left out of the 2,027: a snow bank or a landmark is in front of them from everywhere, or they lie deep behind the town. Found by
     // looking at all of them; the numbers (base 36) are the order in which build() makes them, so they are void once buildings change.
@@ -30,6 +30,7 @@
     ];
 
     function norm(v) { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; }
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     const mad = (a, b, k) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
@@ -442,13 +443,17 @@
             quad([s0, -3, -4], [s0, -3, 4], [s0, 8.1, 4], [s0, 8.1, -4], 0x7888b0);
             for (let i = 0; i < 6; i++) bulb(s0 + 1 + i * 2.8, 8 * Math.pow(1 - i / 5.6, 2) + 0.6, 4.2, i & 1 ? 0xff7a7f : 0x9fe8ff, 0.5, 5, 5);
         }));
-        function car(col, headlights = true) {
+        // toy: the bone of its body, which a player's own car can replace (setCar). The lights stay.
+        function car(col, headlights = true, toy = 0) {
+            const own = P; if (toy) P = Object.assign({}, P, { bone: toy });
             box(0, 0.35, 0, 1.7, 0.55, 3.8, col); box(0, 0.9, -0.3, 1.35, 0.5, 1.7, 0x1c2438); box(0, 1.35, -0.4, 1.2, 0.14, 1.3, col);
             box(0, 1.05, -1.8, 1.9, 0.14, 0.5, 0xf4f6ff);
             for (const x of [-0.95, 0.95]) for (const z of [-1.2, 1.2]) box(x, 0, z, 0.45, 0.85, 0.9, 0x10141f);
+            if (headlights) for (const x of [-0.55, 0.55]) { box(x, 0.5, 1.9, 0.4, 0.25, 0.12, 0xfff3d0, 1); box(x, 0.55, -1.92, 0.4, 0.2, 0.1, 0xff3030, 0.9); }
+            P = own;
             if (!headlights) return;
-            for (const x of [-0.55, 0.55]) { box(x, 0.5, 1.9, 0.4, 0.25, 0.12, 0xfff3d0, 1); box(x, 0.55, -1.92, 0.4, 0.2, 0.1, 0xff3030, 0.9); light(x, 0.65, -2.1, 1.6, 0xff3030, 0.5); }
-            light(0, 0.7, 2.2, 4.2, 0xfff0cc, 0.7, 5, 0.5); light(0, 0.3, 6.5, 0.01, 0xfff0cc, 0, 6.5, 0.8);
+            for (const x of [-0.3, 0.3]) light(x, 0.65, -2.1, 1.6, 0xff3030, 0.5);
+            light(0, 0.5, 2.1, 2.8, 0xfff0cc, 0.7, 5, 0.5); light(0, 0.3, 6.5, 0.01, 0xfff0cc, 0, 6.5, 0.8);
         }
         pen({ g: 0 }, () => bone(B_SKI, () => { car(0xffc93c, false); light(0, 0.7, 2.2, 5, 0xfff0cc, 0.9, 5, 0.6); }));
 
@@ -630,6 +635,8 @@
                 for (let i = -5; i <= n + 5; i++) {
                     const t = i / n, x = mix(A[0], B[0], t), d = edge(x), u = t < 0 ? -t * n / 5 : t > 1 ? (t - 1) * n / 5 : 0;
                     const foot = u === 1, y = u ? mix(17, d[1] + 0.5, smooth(0, 1, u) * 0.4 + u * 0.6) : 17 - Math.sin(t * Math.PI) * 9.4, p = [x, Math.max(y, d[1] + 0.5), u ? mix(t < 0 ? A[2] : B[2], d[2], u) : mix(A[2], B[2], t)];
+                    // where the road bends the cable still ends beside it
+                    if (u) for (const q of road) if (!q.loop && Math.hypot(q.p[0] - p[0], q.p[2] - p[2]) < 6) { const o = dot(sub(p, q.p), q.s), f = dot(sub(p, q.p), q.t); if (Math.abs(f) < 1.6 && Math.abs(o) < 3.75) { const k = (o < 0 ? -3.75 : 3.75) - o; p[0] += q.s[0] * k; p[2] += q.s[2] * k; } }
                     if (foot) box(p[0], d[1] - 0.1, p[2], 1.1, 0.7, 0.62, 0x8fa2cc);
                     if (last) beam(last, p, 0.34, 0xb9c6e6);
                     if (i % 2 === 0 && i > 0 && i < n) beam(p, [p[0], d[1] + 0.1, d[2]], 0.12, 0xb9c6e6);
@@ -652,14 +659,16 @@
         // ---- houses ----
         const WALLS = [0xb0503f, 0xd29a58, 0x64896f, 0xd8c9ab, 0x55779f, 0x8a5a40, 0xa8646a];
         function house(x, z, yaw, w, d, h, col) {
-            const y = Math.min(ground(x, z), ground(x + 3, z + 3), ground(x - 3, z + 3)), rh = w * 0.62, wood = 0x4c3528;
+            const y = Math.min(ground(x, z), ground(x + 3, z + 3), ground(x - 3, z + 3)), rh = w * 0.62, wood = 0x4c3528, C = Math.cos(yaw), S = Math.sin(yaw);
+            // No eaves where they would reach over the lane. Don't move the house instead: the windows' numbers depend on where they are.
+            const eave = road.every((q) => { const a = q.p[0] - x, b = q.p[2] - z; return q.p[1] + 3.2 < y + h - 1.4 || Math.hypot(Math.max(0, Math.abs(a * C - b * S) - w / 2 - 0.95), Math.max(0, Math.abs(a * S + b * C) - d / 2 - 0.8)) > 3.3; });
             thing({ x, y, z, w, d, h: h + rh }, () => put(x, y, z, yaw, () => {
                 box(0, -2, 0, w, h + 2, d, col); box(0, -2, 0, w + 0.3, 2.7, d + 0.3, 0x737d98);
                 for (const s of [-1, 1]) {
                     const Z = s * d / 2; tri([-w / 2, h, Z], [w / 2, h, Z], [0, h + rh, Z], col);
                     for (const q of [-1, 1]) beam([q * w / 2, h - 0.1, Z + s * 0.12], [0, h + rh, Z + s * 0.12], 0.34, wood);
                     beam([-w / 2, h, Z + s * 0.1], [w / 2, h, Z + s * 0.1], 0.3, wood);
-                    const o = 0.95, e = d / 2 + 0.8, a = [0, h + rh + 0.1], b = [s * (w / 2 + o), h - o * rh / (w / 2) + 0.1], t = 0.75;
+                    const o = eave ? 0.95 : 0.1, e = d / 2 + (eave ? 0.8 : 0.3), a = [0, h + rh + 0.1], b = [s * (w / 2 + o), h - o * rh / (w / 2) + 0.1], t = 0.75;
                     hexa([[b[0], b[1], -e], [a[0], a[1], -e], [a[0], a[1], e], [b[0], b[1], e], [b[0], b[1] + t, -e], [a[0], a[1] + t, -e], [a[0], a[1] + t, e], [b[0], b[1] + t, e]], SHADE, 0, SNOW);
                 }
                 const cx = span(-0.28, 0.28) * w, cz = span(-0.3, 0.1) * d; box(cx, h + 0.4, cz, 1.2, rh + 1.3, 1.2, 0x7a4a40); snow(cx, h + rh + 1.7, cz, 1.2, 1.2, 0.4, 0.12);
@@ -759,7 +768,7 @@
 
         yield;
         // ---- things that move ----
-        [0xe5484d, 0x3fa7ff, 0x5ad07a, 0xffc93c].forEach((c, i) => pen({ g: G_CARS }, () => bone(B_CAR + i, () => at(size(1.25), () => car(c)))));
+        [0xe5484d, 0x3fa7ff, 0x5ad07a, 0xffc93c].forEach((c, i) => pen({ g: G_CARS }, () => bone(B_CAR + i, () => at(size(1.05), () => car(c, true, B_TOY + i)))));
         for (let i = 0; i < 5; i++) pen({ g: G_BALLOON, mode: 3, ph: i / 5 }, () => bone(B_BALLOON + i, () => {
             const c = [[0xd8434a, 0xf4f1e6], [0x3f86d8, 0xf4f1e6], [0x41a06a, 0xffd34d], [0xe08a2c, 0xf4f1e6], [0x9a5ad0, 0xffd34d]][i];
             lathe(0, 0, 0, [[0.9, 0], [3.4, 3.4], [4.6, 7], [3.6, 10], [1.6, 11.5], [0, 11.9]], 10, [c, c, c, c, c], { e: 0.3 });
@@ -872,6 +881,16 @@ void main(){if(h2(gl_FragCoord.xy)<uVeil)discard;if(uFlip<0.&&vW.y<${(ICE - 0.05
  vec3 c=lit(vW,n,vC,vH)+vE;
  if(uFine>.5&&uFlip>0.&&n.y>.6&&vC.b>.75){vec2 g=floor(vW.xz*9.);float s=h2(g);float d=distance(uEye,vW);c+=vec3(.5,.65,1.)*step(.9965,s)*pow(.5+.5*sin(uT*.8+s*900.+uEye.x*2.),8.)*.35*exp(-d*.006)*uMood.x;}
  o=vec4(finish(haze(c,vW)),1);}`;
+    // a player's own car: its paint is a pattern between two colours
+    const CAR_V = `layout(location=0)in vec3 aP;layout(location=1)in vec3 aN;layout(location=2)in vec2 aQ;layout(location=3)in vec4 aC;layout(location=4)in vec4 aI;
+uniform vec4 uM[3];out vec3 vW,vN,vC;out vec2 vQ;flat out vec2 vI;out float vY;
+void main(){vec4 p=vec4(aP,1);vW=vec3(dot(uM[0],p),dot(uM[1],p),dot(uM[2],p));vN=vec3(dot(uM[0].xyz,aN),dot(uM[1].xyz,aN),dot(uM[2].xyz,aN));
+ vC=aC.rgb*aC.rgb;vQ=aQ;vI=aI.xy;vY=aP.y;gl_Position=uVP*vec4(vW,1);}`;
+    const CAR_F = `in vec3 vW,vN,vC;in vec2 vQ;flat in vec2 vI;in float vY;out vec4 o;uniform sampler2D uPaint;uniform vec3 uSecond;
+void main(){vec3 n=dot(vN,vN)>1e-6?normalize(vN):vec3(0,1,0);if(dot(n,uEye*vec3(1,uFlip,1)-vW)<0.)n=-n;
+ vec3 c=mix(vC,uSecond,texture(uPaint,vQ).g*vI.x),v=normalize(uEye-vW);
+ float top=max(dot(n,normalize(L+v)),0.);
+ o=vec4(finish(haze(lit(vW,n,c,vY)+c*(.05+.10*max(n.y,0.)+1.7*vI.y)*uMood.y+vec3(.5,.65,1.)*pow(top,40.)*.12*uMood.x,vW)),1);}`;
     const ICE_F = `in vec3 vW,vN,vC,vE;in float vH;out vec4 o;
 void main(){vec2 p=vW.xz;vec3 v=normalize(uEye-vW);
  float fl=pow(1.-max(v.y,0.),4.),a=vn(p*.11)*.6+vn(p*.27+7.)*.4,dust=smoothstep(.60,.80,a+vn(p*1.3)*.12);
@@ -1025,7 +1044,7 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
         const mine = []; // the player's own windows: { k, a: strength of its twinkle, y: how far it has risen from the window to the roof, seen }
         let win = null, flight = null, sway = 1, tested = 0; const NOTHING = [], veil = { list: NOTHING, a: 0, off: false, gone: new Uint8Array(T.things.length) }; // win: the window the camera is at, with its solved pose. veil: what stands aside for it
         const pick = [-1, 0, 0]; // the visited window, how much it shines, how much the others step back
-        const carPos = [null, null, null, null];
+        const carPos = [null, null, null, null], own = [null, null, null, null]; // own: the cars setCar was given
         const show = { on: 0, n: 0, per: 0.5, ext: -9, auto: 0, acts: [0, 0, 0, 0], ring: [9, 9, 9, 9], tint: [1, 0.8, 0.45], to: [1, 0.8, 0.45], hit: new Float32Array(8), fired: 0, wide: 1, mid: 0, digits: false, crown: false };
         const beams = new Float32Array(64), starAt = new Float32Array(128), burstData = new Float32Array(BURSTS * 12);
         const bursts = Array.from({ length: BURSTS }, () => ({ t: 99, d: new Float32Array(12) })); let nextBurst = 0;
@@ -1113,7 +1132,15 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
             }
             for (const f of [tf, af]) gl.deleteFramebuffer(f); gl.deleteTexture(tmp); gl.deleteTexture(high); gl.deleteProgram(depth.p); gl.deleteProgram(ao.p);
             gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindVertexArray(null);
+            g.car = program(CAR_V, SURF + CAR_F); g.cars = own.map((c) => c && loadCar(c));
             R = g; paint(mine.map((m) => m.k)); if (veil.off) { veil.off = false; hide(true); }
+        }
+        function loadCar(c) {
+            const from = made.length, v = layout(c.data, 40, [[3, gl.FLOAT, false, 0], [3, gl.FLOAT, false, 12], [2, gl.FLOAT, false, 24], [4, gl.UNSIGNED_BYTE, true, 32], [4, gl.UNSIGNED_BYTE, true, 36]]);
+            const t = keep("Texture", gl.createTexture()); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, t);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c.paint); gl.generateMipmap(gl.TEXTURE_2D);
+            gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.activeTexture(gl.TEXTURE0);
+            return { v, t, n: c.data.byteLength / 40, second: c.second, made: made.slice(from) };
         }
         // Gives windows the player's colour, or their own back.
         const ROSE = [1, 0.09, 0.19];
@@ -1421,11 +1448,9 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
             for (let i = 0; i < 6; i++) { const a = trainAt - i * 0.292, p = T.RAIL(a), q = T.RAIL(a + 0.05), f = norm(sub(q, p)), s = norm(cross([0, 1, 0], f)); bone(B_TRAIN + i, basis(s, cross(f, s), f, p)); }
             const cars = driving();
             for (let i = 0; i < 4; i++) {
-                if (i >= cars) { bone(B_CAR + i, gone); carPos[i] = null; continue; }
-                carAt[i] = (carAt[i] + dt * 15) % T.road.total;
-                let a = 0, b = T.road.length - 1; while (a < b) { const m = a + b + 1 >> 1; if (T.road[m].d <= carAt[i]) a = m; else b = m - 1; }
-                const f = T.road[a], n = T.road[(a + 1) % T.road.length], u = clamp((carAt[i] - f.d) / Math.max(0.01, (a + 1 < T.road.length ? n.d : T.road.total) - f.d));
-                const t = norm(mix3(f.t, n.t, u)), up = norm(mix3(f.u, n.u, u)), s = norm(cross(up, t)), at = mad(mad(mix3(f.p, n.p, u), f.s, 1.5), up, 0.05); bone(B_CAR + i, basis(s, up, t, at)); carPos[i] = [at, up, s];
+                carAt[i] = (carAt[i] + dt * 15) % T.road.total; // also while it is not out yet, so the gaps between them stay
+                if (i >= cars) { bone(B_CAR + i, gone); bone(B_TOY + i, gone); carPos[i] = null; continue; }
+                const c = carOn(T.road, carAt[i]), m = basis(c.s, c.up, c.t, c.at); bone(B_CAR + i, m); bone(B_TOY + i, own[i] ? gone : m); carPos[i] = [c.at, c.up, c.s];
             }
             { // the little car on the ski jump: down the ramp, through the air, onto the slope
                 const o = [-104, ground(-100, -34), -34], c = on(0) ? (time % 6) / 6 * 6 : 0; let x, y, a;
@@ -1484,7 +1509,13 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
                     gl.bindVertexArray(g.still.v); for (const o of list) { part(from, o.v0); from = o.v1; } part(from, g.still.n);
                     if (veil.a < 1) { gl.uniform1f(g.mesh.u.uVeil, veil.a); for (const o of list) part(o.v0, o.v1); gl.uniform1f(g.mesh.u.uVeil, 0); }
                 }
-                put(g.moving.v, gl.TRIANGLES, g.moving.n); if (flip > 0) put(g.far.v, gl.TRIANGLES, g.far.n);
+                put(g.moving.v, gl.TRIANGLES, g.moving.n);
+                if (g.cars.some((c, j) => c && carPos[j]) && R_G[G_CARS] > 0) {
+                    use(g.car, vp, flip); gl.uniform1i(g.car.u.uPaint, 3); gl.activeTexture(gl.TEXTURE3);
+                    g.cars.forEach((c, j) => { if (!c || !carPos[j]) return; gl.bindTexture(gl.TEXTURE_2D, c.t); gl.uniform3fv(g.car.u.uSecond, c.second); gl.uniform4fv(g.car.u.uM, bones.subarray((B_CAR + j) * 12, (B_CAR + j + 1) * 12)); put(c.v, gl.TRIANGLES, c.n); });
+                    gl.activeTexture(gl.TEXTURE0); use(g.mesh, vp, flip); gl.uniform1f(g.mesh.u.uVeil, 0);
+                }
+                if (flip > 0) put(g.far.v, gl.TRIANGLES, g.far.n);
                 use(g.win, vp, flip); put(g.winV, gl.TRIANGLE_STRIP, 4, GOAL);
                 gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, g.text); use(g.panel, vp, flip); gl.uniform1i(g.panel.u.uText, 3); gl.uniform1f(g.panel.u.uGlow, 1 + pulse * 0.5); put(g.panelV, gl.TRIANGLES, 18); gl.activeTexture(gl.TEXTURE0);
             };
@@ -1637,6 +1668,13 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
                 focused = null; orbit = 0; zoomed = 1; win = { k }; if (pose) fly();
             },
             cars: driving,
+            // The car of whoever drives car j: see carData in nsws_campaign.js. Null brings the plain one back.
+            setCar(j, c) {
+                if (dead || j > 3 || own[j] === c) return;
+                own[j] = c; me.hold(); if (!R || lost) return;
+                const old = R.cars[j]; if (old) { for (const [kind, x] of old.made) gl["delete" + kind](x); made = made.filter((m) => !old.made.includes(m)); }
+                R.cars[j] = c && loadCar(c);
+            },
             carAnchor(j) {
                 const c = cam && carPos[j]; if (!c || !driving()) return { x: 0, y: 0, visible: false };
                 const [at, up, s] = c, p = project(mad(at, up, 2.6)), q = mad(at, up, 1.2);
@@ -1681,10 +1719,31 @@ void main(){vec2 p=BOX.xy+vQ*BOX.zw;float y=max(texture(uHigh,(p-uGrid.xy)/uGrid
                 gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(null); for (const [kind, x] of made) gl["delete" + kind](x);
                 made = []; R = null; due.length = 0; canvas.width = canvas.height = 1;
             },
+            // What the page is about to do takes a moment: these frames say nothing about the graphics card.
+            hold() { perf.n = perf.slow = perf.sum = 0; },
             stats: () => ({ fps: Math.round(perf.fps), draws: perf.draws, tris: perf.tris, low, quality, width: W, height: H, gpu }),
         };
         return me;
     }
 
-    window.__nswsCampaignTown = { create, warm: build };
+    // Where a car stands at this point of the lap: both its axles are on the road, so it never digs into a bend or the loop.
+    const AXLE = 1.45, LANE = 1.5, NOSE = 2.35;
+    function carOn(road, d) {
+        const on = (d, lane = LANE) => {
+            d = (d + road.total) % road.total;
+            let a = 0, b = road.length - 1; while (a < b) { const m = a + b + 1 >> 1; if (road[m].d <= d) a = m; else b = m - 1; }
+            const f = road[a], n = road[(a + 1) % road.length], u = clamp((d - f.d) / Math.max(0.01, (a + 1 < road.length ? n.d : road.total) - f.d));
+            return { p: mad(mix3(f.p, n.p, u), norm(mix3(f.s, n.s, u)), lane), u: norm(mix3(f.u, n.u, u)) };
+        };
+        const a = on(d - AXLE), b = on(d + AXLE), t = norm(sub(b.p, a.p)), m = norm(mix3(a.u, b.u, 0.5)), s = norm(cross(m, t)), up = cross(t, s);
+        let at = mad(mix3(a.p, b.p, 0.5), up, 0.05), lift = 0;
+        // inside the loop the road, which leans sideways there, comes up towards its bumpers
+        if (Math.max(...[-NOSE, NOSE].map((e) => dot(sub(on(d + e).p, at), up))) > 0.05) for (let e = -3; e <= 3; e += 0.25) for (const w of [-1.35, 1.35]) {
+            const q = sub(on(d + e, LANE + w).p, at);
+            if (Math.abs(dot(q, t)) < NOSE + 0.1) lift = Math.max(lift, dot(q, up) - 0.16);
+        }
+        return { at: mad(at, up, lift), t, s, up };
+    }
+
+    window.__nswsCampaignTown = { create, warm: build, carOn };
 })();
