@@ -1,5 +1,16 @@
 [
     {
+        "version": "v15.47",
+        "changes": [
+            "New TAS button in the main menu: write a run key press by key press, watch it next to runs from the leaderboard, and let the bruteforce look for faster inputs. It's PolyTrack TAS by hwadz, now on NSWS",
+            "The TAS bruteforce can use your graphics card. You choose how much of your processor and graphics card it may take",
+            "The TAS tool has an AI driver: it copies a run first, then practises to beat it",
+            "Runs made in the TAS tool can be saved as clips. They always say they're tool-assisted, in the replay, your clips list and saved videos",
+            "Runs made in the TAS tool are never sent to a leaderboard, not here and not on PolyTrack's own boards",
+            "The TAS tool works on NSWS tracks, PolyTrack's own tracks and your custom tracks. It isn't on phones, and Rocket League tracks don't work in it yet"
+        ]
+    },
+    {
         "version": "v15.46",
         "changes": [
             "No graphics card, or hardware acceleration turned off? Very heavy Better Editor tracks now run about twice as smoothly: CM - Track 5 from Ali express stays around 30 fps or better on two processor cores"

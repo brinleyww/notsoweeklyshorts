@@ -980,6 +980,10 @@ window.__nswsAutoGhostNote = function(trackId) {
     }
     // A clip saved on purpose; auto-clips leave the clipboard alone (one per finish would also use up the hourly link limit).
     function createClip(copyLink) {
+        if (self.TAS) {
+            if (copyLink) self.TAS.toast?.("Open the Replay Editor to clip a TAS", 2000);
+            return;
+        }
         if (window.__nswsTutorial?.racing()) {
             if (copyLink) showClipSavedNotification("📹 Practice runs can't be clipped");
             return;
@@ -1048,6 +1052,7 @@ window.__nswsAutoGhostNote = function(trackId) {
     async function clipWatchedRun() {
         const run = watchSession?.getFocusedRun();
         if (!run) return;
+        if (self.TAS) return void self.TAS.clip(run);
         const frames = run.time?.numberOfFrames ?? 0;
         if (!Number.isSafeInteger(frames) || frames < 1) {
             alert("No run to clip.");
@@ -1893,7 +1898,7 @@ window.__nswsAutoGhostNote = function(trackId) {
             h2.textContent = clip.name;
             var p = document.createElement("p");
             var trackLabel = getTrackNameById(clip.trackId) || clip.trackId || "Unknown track";
-            p.textContent = trackLabel + " · " + framesToTime(clip.frames) + (clip.local ? " · on this device" : "");
+            p.textContent = trackLabel + " · " + framesToTime(clip.frames) + (clip.local ? " · on this device" : "") + (window.__nswsTasMark?.is(clip.playerName) ? " · Tool-assisted" : "");
             var checkmark = document.createElement("img");
             checkmark.className = "checkmark";
             checkmark.src = "images/checkmark.svg";
@@ -3677,7 +3682,10 @@ window.__nswsAutoGhostNote = function(trackId) {
             }
             ,
             A.maxFrames = 5999999;
-            const v = A
+            const v = A;
+            // For the TAS tool (tas/), here and below: none of it exists unless self.TAS does, which only the tool's frame has.
+            self.TAS && (self.__tasRecording = A,
+            self.__tasChannelsOf = e => ({ up: f.get(e, a, "f").slice(), right: f.get(e, s, "f").slice(), down: f.get(e, o, "f").slice(), left: f.get(e, l, "f").slice(), reset: f.get(e, c, "f").slice() }))
         }
         ,
         964: (module, exports, __webpack_require__) => {
@@ -3957,7 +3965,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     u.set(this, new Map),
                     p.set(this, []),
                     f.set(this, new Map),
-                    r.set(this, h, new Worker("simulation_worker.bundle.js"), "f"),
+                    r.set(this, h, self.__tasWorkerName ? new Worker("simulation_worker.bundle.js", { name: self.__tasWorkerName }) : new Worker("simulation_worker.bundle.js"), "f"),
                     r.get(this, h, "f").addEventListener("message", (e => {
                         const t = e.data;
                         switch (t.messageType) {
@@ -4023,6 +4031,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                         r.get(this, l, "m", g).call(this, e, t)
                     }
                     ))) : r.set(this, c, null, "f")
+                }
+                __tasWorker() {
+                    return r.get(this, h, "f")
                 }
                 dispose() {
                     r.get(this, h, "f").terminate();
@@ -10019,7 +10030,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.HudFade = 60] = "HudFade",
                 e[e.CheckpointNumbers = 61] = "CheckpointNumbers",
                 e[e.AutoResolution = 62] = "AutoResolution",
-                e[e.ShadowDistance = 63] = "ShadowDistance"
+                e[e.ShadowDistance = 63] = "ShadowDistance",
+                e[e.TASSpeedometerDecimals = 900] = "TASSpeedometerDecimals",
+                e[e.TASRacingLineStep = 901] = "TASRacingLineStep",
+                e[e.TASRacingLineSize = 902] = "TASRacingLineSize"
             }(i || (i = {}));
             const r = i
         }
@@ -26958,9 +26972,12 @@ window.__nswsAutoGhostNote = function(trackId) {
                 e[e.SpectatorSpeedModifier = 30] = "SpectatorSpeedModifier",
                 e[e.PreviewStepForward = 31] = "PreviewStepForward",
                 e[e.PreviewStepBack = 32] = "PreviewStepBack",
-                e[e.ToggleCursorLock = 33] = "ToggleCursorLock"
+                e[e.ToggleCursorLock = 33] = "ToggleCursorLock";
+                // The TAS tool's keys, far from the site's own numbers.
+                ["TASEditor", "TASBrute", "TASAI", "TASNextCar", "TASStepBack", "TASStepForward", "TASSlower", "TASFaster", "TASNormalSpeed", "TASLoopStart", "TASLoopEnd", "TASLoop", "TASTelemetry", "TASLines", "TASOffsetBack", "TASOffsetForward", "TASOffsetAlign", "TASOffsetReset"].forEach(( (n, k) => e[e[n] = 900 + k] = n))
             }(i || (i = {}));
-            const r = i
+            const r = i;
+            self.TAS && (self.__tasKeyEnum = r)
         }
         ,
         5839: (e, t, n) => {
@@ -34846,6 +34863,15 @@ window.__nswsAutoGhostNote = function(trackId) {
                         null != t && (e = e.concat(t))
                     }
                     return e.map((e => e.checkpointOrder)).filter(( (e, t, n) => n.indexOf(e) == t)).length
+                }
+                // For the TAS tool, as getCheckpoints.
+                getFinishes() {
+                    self.__tasQuat = (e, t) => TrackPartTransform.rotationAndAxisToQuaternion(e, t);
+                    const out = [];
+                    for (const n of m.get(this, s, "f").getPartTypesWithDetector(TrackPartDetectorType.Finish))
+                        for (const e of m.get(this, h, "f").get(n) ?? [])
+                            out.push({ x: e.x, y: e.y, z: e.z, rotation: e.rotation, rotationAxis: e.rotationAxis, type: e.type.configuration.id, detector: e.type.configuration.detector });
+                    return out
                 }
                 getStart() {
                     let e = -1 / 0
@@ -44056,6 +44082,7 @@ window.__nswsAutoGhostNote = function(trackId) {
         hintUIStyles && hintUIStyles.locals && hintUIStyles.locals;
         var KeyBind = i(5818).A;
         const KEY_DISPLAY_NAMES = new Map([["ArrowUp", "Arrow Up"], ["ArrowDown", "Arrow Down"], ["ArrowLeft", "Arrow Left"], ["ArrowRight", "Arrow Right"], ["ShiftLeft", "Shift Left"], ["ShiftRight", "Shift Right"], ["ControlLeft", "Control Left"], ["ControlRight", "Control Right"], ["AltLeft", "Alt Left"], ["AltRight", "Alt Right"], ["CapsLock", "Caps Lock"], ["ScrollLock", "Scroll Lock"], ["PageUp", "Page Up"], ["PageDown", "Page Down"], ["Equal", "="], ["BracketLeft", "["], ["BracketRight", "]"], ["Semicolon", ";"], ["Quote", "'"], ["Backquote", "`"], ["Backslash", "\\"], ["Comma", ","], ["Period", "."], ["Slash", "/"], ["KeyA", "A"], ["KeyB", "B"], ["KeyC", "C"], ["KeyD", "D"], ["KeyE", "E"], ["KeyF", "F"], ["KeyG", "G"], ["KeyH", "H"], ["KeyI", "I"], ["KeyJ", "J"], ["KeyK", "K"], ["KeyL", "L"], ["KeyM", "M"], ["KeyN", "N"], ["KeyO", "O"], ["KeyP", "P"], ["KeyQ", "Q"], ["KeyR", "R"], ["KeyS", "S"], ["KeyT", "T"], ["KeyU", "U"], ["KeyV", "V"], ["KeyW", "W"], ["KeyX", "X"], ["KeyY", "Y"], ["KeyZ", "Z"], ["Digit0", "0"], ["Digit1", "1"], ["Digit2", "2"], ["Digit3", "3"], ["Digit4", "4"], ["Digit5", "5"], ["Digit6", "6"], ["Digit7", "7"], ["Digit8", "8"], ["Digit9", "9"], ["NumpadMultiply", "Numpad *"], ["NumpadAdd", "Numpad +"], ["NumpadSubtract", "Numpad -"], ["NumpadDivide", "Numpad /"], ["NumpadDecimal", "Numpad ."], ["NumpadEqual", "Numpad ="], ["Numpad0", "Numpad 0"], ["Numpad1", "Numpad 1"], ["Numpad2", "Numpad 2"], ["Numpad3", "Numpad 3"], ["Numpad4", "Numpad 4"], ["Numpad5", "Numpad 5"], ["Numpad6", "Numpad 6"], ["Numpad7", "Numpad 7"], ["Numpad8", "Numpad 8"], ["Numpad9", "Numpad 9"]]);
+        self.TAS && (self.__tasKeyName = e => KEY_DISPLAY_NAMES.get(e) ?? e);
         function getKeyDisplayName(e) {
             return formatKeyBinding(e, e => KEY_DISPLAY_NAMES.get(e) ?? e)
         }
@@ -44277,7 +44304,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                 const t = Math.abs(e.getSpeedKmh());
                 let n;
                 n = C.get(this, Ge, "f") ? t / 1.609344 : t;
-                const i = Math.trunc(n).toString();
+                const tasDecimals = self.TAS ? Math.max(0, Math.min(6, parseInt(C.get(this, Ue, "f").getSetting(R.A.TASSpeedometerDecimals), 10) || 0)) : 0
+                  , i = tasDecimals ? (Math.trunc(n * 10 ** tasDecimals + 1e-7) / 10 ** tasDecimals).toFixed(tasDecimals) : Math.trunc(n).toString();
                 if (i != C.get(this, Be, "f")) {
                     const r = C.get(this, Ne, "f").children;
                     if (r.length == i.length)
@@ -45213,6 +45241,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             }
             getFrame(e) {
                 return e >= 0 && e < C.get(this, Gt, "f").length ? C.get(this, Gt, "f")[e] : null
+            }
+            __tasTruncate(e) {
+                C.get(this, Gt, "f").length > e && (C.get(this, Gt, "f").length = e)
             }
             getLastFrame() {
                 return 0 == C.get(this, Gt, "f").length ? new yt.A(0) : new yt.A(C.get(this, Gt, "f")[C.get(this, Gt, "f").length - 1].frames)
@@ -55479,6 +55510,18 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 title: "150%",
                 value: "1.5"
             }], R.A.WheelInfoScale),
+            self.TAS && ( () => {
+                const row = (label, id, min, max) => self.TAS.settingText(C.get(this, ks, "f"), label, C.get(this, Ps, "f").get(id) ?? C.get(this, bs, "f").getSetting(id), min, max, (e => {
+                    C.get(this, Ps, "f").set(id, e),
+                    C.get(this, bs, "f").updateSettings(Array.from(C.get(this, Ps, "f")))
+                }
+                ));
+                C.get(this, ms, "m", Bs).call(this, "TAS"),
+                row("Racing lines: ms between dots", R.A.TASRacingLineStep, 1, 100),
+                row("Racing lines: dot size", R.A.TASRacingLineSize, 1, 10),
+                row("Speedometer decimal places", R.A.TASSpeedometerDecimals, 0, 6)
+            }
+            )(),
             // The in-race panel of mod/nsws_grind.js; the counts keep going while it's off.
             C.get(this, ms, "m", Bs).call(this, "Grinding stats"),
             [["In-race panel", R.A.GrindPanel, [["Off", "false"], ["On", "true"]]],
@@ -55833,6 +55876,31 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             )(),
             C.get(this, ms, "m", Os).call(this, gs.getFromLanguage(C.get(this, Cs, "f"), "Toggle spectator camera"), KeyBind.ToggleSpectatorCamera),
             C.get(this, ms, "m", Os).call(this, "Lock cursor", KeyBind.ToggleCursorLock),
+            self.TAS && ( () => {
+                const title = e => C.get(this, ms, "m", Bs).call(this, e)
+                  , key = (e, t) => C.get(this, ms, "m", Os).call(this, e, KeyBind[t]);
+                title("TAS"),
+                key("Open the input editor", "TASEditor"),
+                key("Open the bruteforce", "TASBrute"),
+                key("Open the AI driver", "TASAI"),
+                key("Next car", "TASNextCar"),
+                key("Step back 10 ms", "TASStepBack"),
+                key("Step forward 10 ms", "TASStepForward"),
+                key("Slower", "TASSlower"),
+                key("Faster", "TASFaster"),
+                key("Normal speed", "TASNormalSpeed"),
+                key("Loop from here", "TASLoopStart"),
+                key("Loop to here", "TASLoopEnd"),
+                key("Loop on/off", "TASLoop"),
+                key("Telemetry on/off", "TASTelemetry"),
+                key("Racing lines on/off", "TASLines"),
+                title("TAS: ghost offset"),
+                key("Your car 1 ms back", "TASOffsetBack"),
+                key("Your car 1 ms ahead", "TASOffsetForward"),
+                key("Align at checkpoint", "TASOffsetAlign"),
+                key("Back to no offset", "TASOffsetReset")
+            }
+            )(),
             C.get(this, ms, "m", Ds).call(this, "Chat"),
             ( () => {
                 const _key = "_nswsChatEnabled";
@@ -57854,6 +57922,17 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
                 )),
                 C.get(this, Wo, "f").appendChild(L),
+                self.TAS?.trackPage({
+                    root: C.get(this, Oo, "f"),
+                    selected: () => C.get(this, Jo, "f"),
+                    api: n,
+                    profiles: i,
+                    records: r,
+                    metadata: o,
+                    trackId: h,
+                    play: L,
+                    watch: C.get(this, jo, "f")
+                }),
                 window.addEventListener("keydown", C.set(this, qo, (e => {
                     "Escape" == e.code && null == C.get(this, Qo, "f") && (p(),
                     e.preventDefault())
@@ -59439,10 +59518,11 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         Hc = function(e, t, n, i, r, a, s, o, l, c) {
             return new sr.A(C.get(this, kc, "f"),e,t,n,i,r,a,s,"back",!1,( () => {
                 C.get(this, Rc, "f").hide(),
-                C.get(this, vc, "m", Qc).call(this),
-                C.get(this, vc, "m", Yc).call(this)
+                self.TAS ? self.__tasExit() : (C.get(this, vc, "m", Qc).call(this),
+                C.get(this, vc, "m", Yc).call(this))
             }
             ),( (s, h, d, u, p, f) => {
+                self.TAS && (self.__tasPage = { trackData: d, type: u });
                 // A track can be opened by id with the main menu showing, and its page comes back if it fails to load.
                 C.get(this, vc, "m", qc).call(this),
                 C.get(this, vc, "m", Xc).call(this),
@@ -59655,13 +59735,29 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const fit = document.createElement("style");
                 fit.id = "nsws-menu-fit";
                 fit.textContent = ".menu-ui > .main-buttons-container{container-type:size;min-height:0;padding-top:18px;margin-bottom:max(140px,var(--nsws-discord-h,100px) + 76px)}.menu-ui > .main-buttons-container:not(.hidden){display:grid;grid-template-columns:repeat(8,auto);gap:16px;place-content:center;align-items:center;grid-template-areas:'. . tutorial tutorial feedback feedback . .' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load editor'}.menu-ui .main-buttons-container > .nsws-mb-feedback{--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.4));grid-area:feedback;margin:0;height:calc(var(--s) * .4);padding:0 calc(var(--s) * .12);display:flex;align-items:center;justify-content:center;gap:calc(var(--s) * .08);font-size:calc(var(--s) * .15)}.menu-ui .main-buttons-container > .nsws-mb-feedback > img{margin:0;width:calc(var(--s) * .2);height:calc(var(--s) * .2)}.menu-ui .nsws-mb-feedback.button-spawn{animation:button-spawn .5s ease-out forwards;opacity:0}.menu-ui .main-buttons-container > .button-image{--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.4));margin:0;width:var(--s);height:var(--s);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:calc(var(--s) * .06)}.menu-ui .main-buttons-container > .button-image > img{margin:0;width:calc(var(--s) * .44);height:calc(var(--s) * .44)}.menu-ui .main-buttons-container > .button-image > p{padding:0 4px;font-size:calc(var(--s) * .125);line-height:1.15}.menu-ui .main-buttons-container > .nsws-mb-big{width:calc(var(--s) * 2 + 16px);height:calc(var(--s) * 2 + 16px)}.menu-ui .main-buttons-container > .nsws-mb-big > img{width:calc(var(--s) * .9);height:calc(var(--s) * .9)}.menu-ui .main-buttons-container > .nsws-mb-big > p{font-size:calc(var(--s) * .21)}.menu-ui .main-buttons-container > .nsws-mb-tutorial{grid-area:tutorial}.menu-ui .main-buttons-container > .nsws-mb-clips,.menu-ui .main-buttons-container > .nsws-mb-editor{height:calc(var(--s) * 2 + 16px)}.nsws-mb-clips{grid-area:clips}.nsws-mb-settings{grid-area:settings}.nsws-mb-garage{grid-area:customize}.nsws-mb-standings{grid-area:standings}.nsws-mb-play{grid-area:play}.nsws-mb-comps{grid-area:comps}.nsws-mb-load{grid-area:load}.nsws-mb-editor{grid-area:editor}" +
-                    ".menu-ui > .main-buttons-container:has(> .nsws-mb-campaign){grid-template-areas:'tutorial tutorial campaign campaign campaign campaign feedback feedback' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load editor'}.menu-ui .main-buttons-container:has(> .nsws-mb-campaign) > :is(.button-image,.nsws-mb-feedback,.nsws-mb-campaign){--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.8))}.menu-ui .main-buttons-container:has(> .nsws-mb-campaign) > .nsws-mb-feedback{align-self:end}.menu-ui .main-buttons-container > .nsws-mb-campaign{grid-area:campaign;margin:0;height:calc(var(--s) * .8)}";
+                    ".menu-ui > .main-buttons-container:has(> .nsws-mb-campaign){grid-template-areas:'tutorial tutorial campaign campaign campaign campaign feedback feedback' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load editor'}.menu-ui .main-buttons-container:has(> .nsws-mb-campaign) > :is(.button-image,.nsws-mb-feedback,.nsws-mb-campaign){--s:max(40px,min(170px,(100cqw - 160px) / 8,(100cqh - 36px) / 2.8))}.menu-ui .main-buttons-container:has(> .nsws-mb-campaign) > .nsws-mb-feedback{align-self:end}.menu-ui .main-buttons-container > .nsws-mb-campaign{grid-area:campaign;margin:0;height:calc(var(--s) * .8)}" +
+                    ".menu-ui > .main-buttons-container:has(> .nsws-mb-tas){grid-template-areas:'. . tutorial tutorial feedback feedback . .' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load tas'}.menu-ui > .main-buttons-container:has(> .nsws-mb-campaign):has(> .nsws-mb-tas){grid-template-areas:'tutorial tutorial campaign campaign campaign campaign feedback feedback' 'clips settings standings standings play play comps editor' 'clips customize standings standings play play load tas'}.menu-ui .main-buttons-container:has(> .nsws-mb-tas) > .nsws-mb-editor{height:var(--s)}.nsws-mb-tas{grid-area:tas}";
                 document.head.appendChild(fit);
             }
             const campaignBar = window.__nswsCampaign?.menuBar(( () => n.playUIClick()));
             null != campaignBar && (C.get(this, Nc, "f").appendChild(campaignBar),
             C.get(this, Dc, "f").push(campaignBar));
             // Custom Tracks is a menu of its own (mod/nsws_tracks.js): the main menu's buttons and logo hide while it is open.
+            if (!self.TAS && window.__nswsTas && !window.__nswsPhone) {
+                const tasBtn = document.createElement("button");
+                tasBtn.className = "button button-image nsws-mb-tas";
+                tasBtn.innerHTML = '<img src="images/tas.svg">';
+                tasBtn.title = "Replay editor, bruteforce and AI driver. Tool-assisted runs never reach a leaderboard.";
+                tasBtn.addEventListener("click", () => {
+                    n.playUIClick();
+                    window.__nswsTas.open();
+                });
+                const tasText = document.createElement("p");
+                tasText.textContent = "TAS";
+                tasBtn.appendChild(tasText);
+                C.get(this, Nc, "f").appendChild(tasBtn);
+                C.get(this, Dc, "f").push(tasBtn);
+            }
             window.__nswsMainMenu = {
                 hide: () => {
                     C.get(this, vc, "m", qc).call(this),
@@ -60663,6 +60759,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ,
         Qc = function() {
+            if (self.TAS)
+                return void C.get(this, Rc, "f")?.show();
             C.get(this, vc, "m", Jc).call(this),
             C.get(this, Nc, "f").classList.remove("hidden"),
             C.get(this, Bc, "f").classList.remove("hidden"),
@@ -60714,6 +60812,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         }
         ,
         Yc = function() {
+            if (self.TAS)
+                return;
             C.get(this, Ec, "f").className = "logo";
             const sub = document.getElementById("nsws-subtitle");
             if (sub) sub.style.display = ""
@@ -60850,7 +60950,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                           , i = () => {
                             C.get(this, bc, "f").isUsingSoftwareRenderer ? (C.get(this, vc, "m", qc).call(this),
                             C.get(this, vc, "m", Xc).call(this),
-                            showSoftwareRendererPopup(C.get(this, kc, "f"), t, showMenu)) : C.get(this, xc, "f").shouldShowUpdatePopup() ? (C.get(this, vc, "m", qc).call(this),
+                            showSoftwareRendererPopup(C.get(this, kc, "f"), t, showMenu)) : !self.TAS && C.get(this, xc, "f").shouldShowUpdatePopup() ? (C.get(this, vc, "m", qc).call(this),
                             C.get(this, vc, "m", Xc).call(this),
                             C.set(this, Cc, new Ac(C.get(this, kc, "f"),t,e,( () => {
                                 C.get(this, Cc, "f")?.dispose(),
@@ -64757,10 +64857,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 window.__nswsWaterQuality = () => this.getSetting(R.A.WaterQuality);
             }
             defaultSettings() {
-                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"], [R.A.HudFade, "true"], [R.A.CheckpointNumbers, "false"], [R.A.AutoResolution, "auto"], [R.A.ShadowDistance, "full"]])
+                return new Map([[R.A.ImperialUnitsEnabled, "false"], [R.A.ResetHintEnabled, "true"], [R.A.GhostCarEnabled, "true"], [R.A.DefaultCameraMode, "false"], [R.A.CockpitCameraToggle, "true"], [R.A.Checkpoints, "bottom"], [R.A.Timer, "bottom"], [R.A.Speedometer, "bottom"], [R.A.Language, "en-US"], [R.A.ShadowQuality, "2"], [R.A.CloudsEnabled, "true"], [R.A.ParticlesEnabled, "true"], [R.A.SkidmarksEnabled, "true"], [R.A.FogEnabled, "false"], [R.A.RenderScale, "1"], [R.A.ScreenPixelDensity, "true"], [R.A.Antialiasing, "true"], [R.A.MasterVolume, "1"], [R.A.SoundEffectVolume, "1"], [R.A.MusicVolume, "1"], [R.A.CheckpointVolume, "1"], [R.A.GhostCarSoundsEnabled, "true"], [R.A.VibrationEnabled, "false"], [R.A.TouchSteeringSide, "true"], [R.A.LowPerformanceMode, "false"], [R.A.SolidMenuBackground, "false"], [R.A.TrackCulling, "auto"], [R.A.TrackViewDistance, "auto"], [R.A.FogDistance, "10000"], [R.A.FogStart, "0"], [R.A.FogStrength, "1"], [R.A.FogColor, "sky"], [R.A.AutoGhost, "false"], [R.A.GrindPanel, "false"], [R.A.GrindLayout, "full"], [R.A.GrindBackground, "solid"], [R.A.GrindColor, "blue"], [R.A.GrindPosition, "left"], [R.A.GrindSize, "medium"], [R.A.LiveInputs, "false"], [R.A.CpSplits, "false"], [R.A.CpsCounter, "true"], [R.A.WheelInfo, "false"], [R.A.WheelInfoScale, "auto"], [R.A.WatchUnlimited, "false"], [R.A.NoRespawnTime, "true"], [R.A.LiveDifference, "false"], [R.A.GrassTufts, "true"], [R.A.WaterQuality, "high"], [R.A.GreenTimer, "false"], [R.A.GreenTimerCount, "up"], [R.A.GreenTimerPause, "true"], [R.A.GreenTimerSize, "medium"], [R.A.GreenTimerPosition, "right"], [R.A.GreenTimerTitle, "true"], [R.A.GreenTimerSegments, "true"], [R.A.AlwaysCinematic, "false"], [R.A.FpsCap, "off"], [R.A.FpsCapCustom, "100"], [R.A.RecordsPanel, "true"], [R.A.HudFade, "true"], [R.A.CheckpointNumbers, "false"], [R.A.AutoResolution, "auto"], [R.A.ShadowDistance, "full"], ...self.TAS ? [[R.A.TASSpeedometerDecimals, "2"], [R.A.TASRacingLineStep, "1"], [R.A.TASRacingLineSize, "3"]] : []])
             }
             defaultKeyBindings() {
-                return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]]])
+                return new Map([[KeyBind.VehicleAccelerate, ["KeyW", "ArrowUp"]], [KeyBind.VehicleTurnRight, ["KeyD", "ArrowRight"]], [KeyBind.VehicleBrake, ["KeyS", "ArrowDown"]], [KeyBind.VehicleTurnLeft, ["KeyA", "ArrowLeft"]], [KeyBind.VehicleCheckpointReset, ["KeyR", "Enter"]], [KeyBind.VehicleStartReset, ["KeyT", "Backspace"]], [KeyBind.VehicleCockpitCamera, ["KeyC", "KeyM"]], [KeyBind.ToggleUI, ["KeyH", null]], [KeyBind.Pause, ["KeyP", "Space"]], [KeyBind.EditorRotatePart, ["KeyR", "Space"]], [KeyBind.EditorHeightModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.EditorDelete, ["Delete", "KeyX"]], [KeyBind.EditorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.EditorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.EditorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.EditorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.EditorRotateViewUp, ["KeyY", null]], [KeyBind.EditorRotateViewDown, ["KeyH", null]], [KeyBind.EditorRotateViewLeft, ["KeyQ", null]], [KeyBind.EditorRotateViewRight, ["KeyE", null]], [KeyBind.EditorMoveDown, ["KeyZ", null]], [KeyBind.EditorMoveUp, ["KeyC", null]], [KeyBind.EditorTest, ["KeyT", null]], [KeyBind.EditorPick, ["KeyG", null]], [KeyBind.ToggleFpsCounter, ["Equal", null]], [KeyBind.ToggleSpectatorCamera, ["Slash", null]], [KeyBind.SpectatorMoveForwards, ["KeyW", "ArrowUp"]], [KeyBind.SpectatorMoveRight, ["KeyD", "ArrowRight"]], [KeyBind.SpectatorMoveBackwards, ["KeyS", "ArrowDown"]], [KeyBind.SpectatorMoveLeft, ["KeyA", "ArrowLeft"]], [KeyBind.SpectatorSpeedModifier, ["ShiftLeft", "ShiftRight"]], [KeyBind.PreviewStepForward, ["Period", null]], [KeyBind.PreviewStepBack, ["Comma", null]], [KeyBind.ToggleCursorLock, ["ControlLeft", "ControlRight"]], ...self.TAS ? Object.entries({ TASEditor: "KeyQ", TASBrute: "KeyF", TASAI: "KeyN", TASNextCar: "KeyE", TASStepBack: "Semicolon", TASStepForward: "Quote", TASSlower: "Digit1", TASFaster: "Digit2", TASNormalSpeed: "Digit3", TASLoopStart: "KeyI", TASLoopEnd: "KeyO", TASLoop: "KeyL", TASTelemetry: "KeyG", TASLines: "KeyB", TASOffsetBack: "BracketLeft", TASOffsetForward: "BracketRight", TASOffsetAlign: "KeyK", TASOffsetReset: "Backslash" }).map(( ([e, t]) => [KeyBind[e], [t, null]])) : []])
             }
             getSettings() {
                 return Array.from(C.get(this, Cu, "f"))
@@ -65678,15 +65778,20 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         _f = new WeakMap,
         Yp = new WeakSet,
         Cf = function(e) {
-            for (const t of C.get(this, uf, "f"))
-                if (t.car.getTime().numberOfFrames != e) {
-                    const n = t.replay.getFrame(e);
+            for (const t of C.get(this, uf, "f")) {
+                const f = this.__tasEd ? self.TAS.frameFor(this, t, e) : e;
+                if (t.car.getTime().numberOfFrames != f) {
+                    const n = t.replay.getFrame(f);
                     null != n && t.car.setCarState(n, n.frames != t.car.getTime().numberOfFrames && n.frames != t.car.getTime().numberOfFrames + 1)
                 }
+            }
         }
         ;
+        self.TAS && (self.__tasTime = yt.A);
         const Rf = class {
-            constructor(e, t, n, i, r, a, s, o, l, c, h, d, u) {
+            constructor(e, t, n, i, r, a, s, o, l, c, h, d, u, tasEd) {
+                this.__tasEd = self.TAS && tasEd || null,
+                this.__tasMeta = { metadata: n, trackData: i, type: r },
                 Yp.add(this),
                 Zp.set(this, void 0),
                 $p.set(this, void 0),
@@ -65748,6 +65853,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                             __tmTrack: i
                         }),
                         checkpointTimes: [],
+                        finishSpeed: null,
                         carId: null,
                         car: s,
                         settings: n
@@ -65758,6 +65864,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         c.carId = null),
                         t.nextCheckpointIndex > g.nextCheckpointIndex && (c.checkpointTimes.push(new yt.A(t.frames)),
                         r == C.get(this, df, "f") && (C.get(this, vf, "f").checkpointTimes = c.checkpointTimes)),
+                        null != t.finishFrames && null == c.finishSpeed && (c.finishSpeed = t.speedKmh),
                         g = t
                     }
                     ))
@@ -65804,7 +65911,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     C.get(this, mf, "f").isEnabled || (C.get(this, cf, "f").getSettingBoolean(R.A.DefaultCameraMode) ? C.get(this, sf, "f").setCamera(C.get(this, uf, "f")[C.get(this, df, "f")].car.cameraCockpit) : C.get(this, sf, "f").setCamera(C.get(this, uf, "f")[C.get(this, df, "f")].car.cameraOrbit)),
                     C.get(this, vf, "f").totalTime = C.get(this, uf, "f")[C.get(this, df, "f")].settings.time,
                     C.get(this, vf, "f").checkpointTimes = C.get(this, uf, "f")[C.get(this, df, "f")].checkpointTimes,
-                    C.get(this, Sf, "f").nickname = C.get(this, uf, "f")[C.get(this, df, "f")].settings.nickname
+                    C.get(this, Sf, "f").nickname = C.get(this, uf, "f")[C.get(this, df, "f")].settings.nickname,
+                    this.__tasEd && self.TAS.focusChanged(this)
                 }
                 : null,
                 C.set(this, yf, new Tp(C.get(this, Af, "f").element,C.get(this, of, "f"),C.get(this, lf, "f"),( () => {
@@ -65870,6 +65978,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     }
                 }) ?? null,
                 window.addEventListener("keydown", C.set(this, Tf, (e => {
+                    if (this.__tasEd && self.TAS.viewerKey(this, e))
+                        return;
                     if (!C.get(this, mf, "f").isEnabled)
                         if (h.checkKeyBinding(e, KeyBind.VehicleCheckpointReset) || h.checkKeyBinding(e, KeyBind.VehicleStartReset))
                             e.repeat || C.set(this, ff, 0, "f"),
@@ -65945,8 +66055,64 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
                 this.nswsLoading = this.loadProgress() < 1,
                 C.get(this, vf, "f").locked = this.nswsLoading;
+                window.__nswsTasMark?.show(C.get(this, Af, "f").element, C.get(this, uf, "f").map((e => e.settings.nickname)));
                 watchSession = this;
                 window.__nswsTraffic?.event("replays");
+                this.__tasEd && self.TAS.viewerCreated(this)
+            }
+            // What the TAS tool (tas/) works with.
+            __tasApi() {
+                const get = e => C.get(this, e, "f");
+                return {
+                    cars: () => get(uf),
+                    focus: () => get(df),
+                    time: () => get(ff),
+                    duration: () => get(gf),
+                    paused: () => get(pf),
+                    setPaused: e => {
+                        get(vf).isPaused = e,
+                        C.set(this, pf, e, "f")
+                    },
+                    seek: e => {
+                        C.set(this, ff, Math.max(0, Math.min(get(gf), e)), "f")
+                    },
+                    hud: () => get(Af).element,
+                    track: () => get($p),
+                    settings: () => get(cf),
+                    settingEnum: () => R.A,
+                    meta: () => this.__tasMeta,
+                    setFocus: k => {
+                        const c = get(uf);
+                        if (k < 0 || k >= c.length || k == get(df))
+                            return;
+                        C.set(this, df, k, "f");
+                        for (let e = 0; e < c.length; e++)
+                            c[e].car.notificationAudioEnabled = e == k;
+                        get(mf).isEnabled || get(sf).setCamera(get(cf).getSettingBoolean(R.A.DefaultCameraMode) ? c[k].car.cameraCockpit : c[k].car.cameraOrbit);
+                        get(vf).totalTime = c[k].settings.time,
+                        get(vf).checkpointTimes = c[k].checkpointTimes,
+                        get(Sf).nickname = c[k].settings.nickname,
+                        self.TAS.focusChanged(this)
+                    },
+                    sim: () => get(Zp),
+                    timebar: () => get(vf),
+                    spawn: (sim, rec, cb) => sim.createCar(get($p).getStartTransform(), get(rf).getMountainVertices(), get(rf).getMountainOffset(), get(tf), rec, cb),
+                    setRun: (k, rec, time) => {
+                        const c = get(uf)
+                          , q = c[k];
+                        q.settings = Object.assign({}, q.settings, { recording: rec, time: time });
+                        C.set(this, gf, new yt.A(c.reduce(( (e, t) => Math.max(e, t.settings.time.numberOfFrames + get(_f))), 0)).time, "f");
+                        k == get(df) && (get(vf).totalTime = time)
+                    },
+                    setDuration: ms => {
+                        C.set(this, gf, ms / 1e3, "f")
+                    },
+                    redraw: () => {
+                        this.__tasLastA = -1e9
+                    },
+                    scene: () => get(sf).scene,
+                    three: () => THREE
+                }
             }
             // The focused car's run (the one "Switch car" cycles to), for the clip key.
             getFocusedRun() {
@@ -65983,7 +66149,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             }
             // Playback and the time bar stay locked until every run is loaded to the longest finish; 30 s with no progress plays what there is.
             loadProgress() {
-                if (this.nswsLoaded) return 1;
+                if (this.nswsLoaded || this.__tasEd) return 1;
                 const runs = C.get(this, uf, "f")
                   , need = this.nswsLoadNeed ??= Math.max(1, ...runs.map((e => e.settings.time.numberOfFrames)))
                   , now = performance.now();
@@ -65998,6 +66164,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 return Math.min(.99, sum / (need * runs.length))
             }
             dispose() {
+                this.__tasEd && self.TAS.viewerDisposed(this);
                 if (watchSession === this) watchSession = null;
                 window.__nswsRocket?.watch(null);
                 this.cinematic?.dispose(),
@@ -66034,8 +66201,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 C.set(this, pf, C.get(this, vf, "f").isPaused, "f");
                 let t = 1 / 0;
                 for (const e of C.get(this, uf, "f"))
-                    t = Math.min(t, e.replay.getLastFrame().numberOfFrames);
-                const n = new yt.A(t);
+                    t = Math.min(t, this.__tasEd ? null != e.carId || e.__tasBusy ? e.replay.getLastFrame().numberOfFrames - self.TAS.relOf(this, e) : 1 / 0 : e.replay.getLastFrame().numberOfFrames);
+                this.__tasEd && (t = Math.max(0, Math.min(t, Math.round(1e3 * C.get(this, gf, "f")))));
+                const n = new yt.A(t)
+                  , tasRate = this.__tasEd ? self.TAS.rate(this) : 1;
                 this.nswsLoading = !exportStep && this.loadProgress() < 1;
                 C.get(this, vf, "f").locked = this.nswsLoading;
                 let i;
@@ -66044,14 +66213,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     for (const e of C.get(this, uf, "f"))
                         e.car.audioVolume = 0
                 } else {
-                    const t = Math.min(C.get(this, gf, "f"), C.get(this, ff, "f") + e);
+                    const t = Math.min(C.get(this, gf, "f"), C.get(this, ff, "f") + e * tasRate);
                     if (n.time >= t) {
-                        C.set(this, ff, t, "f"),
+                        C.set(this, ff, this.__tasEd ? self.TAS.wrap(this, t) : t, "f"),
                         C.get(this, ff, "f") == C.get(this, gf, "f") && (C.get(this, vf, "f").isPaused = !0,
                         C.set(this, pf, !0, "f")),
-                        i = e;
+                        i = e * tasRate;
                         for (const e of C.get(this, uf, "f"))
-                            e.car.audioVolume = 1
+                            e.car.audioVolume = 1 === tasRate ? 1 : 0
                     } else {
                         i = 0;
                         for (const e of C.get(this, uf, "f"))
@@ -66060,12 +66229,14 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
                 const r = Math.round(1e3 * C.get(this, ff, "f"))
                   , a = Math.min(r, n.numberOfFrames);
-                if (C.get(this, vf, "f").isDragging || a < C.get(this, uf, "f")[C.get(this, df, "f")].car.getTime().numberOfFrames || a > C.get(this, uf, "f")[C.get(this, df, "f")].car.getTime().numberOfFrames + 1e3)
+                const shown = this.__tasEd && null != this.__tasLastA ? this.__tasLastA : C.get(this, uf, "f")[C.get(this, df, "f")].car.getTime().numberOfFrames;
+                if (C.get(this, vf, "f").isDragging || a < shown || a > shown + 1e3)
                     C.get(this, Yp, "m", Cf).call(this, a);
                 else {
-                    for (let e = C.get(this, uf, "f")[C.get(this, df, "f")].car.getTime().numberOfFrames + 1; e <= a; e++)
+                    for (let e = shown + 1; e <= a; e++)
                         C.get(this, Yp, "m", Cf).call(this, e)
                 }
+                this.__tasLastA = a;
                 C.get(this, vf, "f").time = C.get(this, uf, "f")[C.get(this, df, "f")].car.getTime(),
                 C.get(this, vf, "f").loadedTime = n,
                 C.get(this, bf, "f").update(this.getDisplayedControls()),
@@ -66845,6 +67016,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
               , p = new Lu.A(!0,d,t)
               , f = new Lu.A(!1,d,t)
               , g = p.testDeterminism();
+            self.TAS && (self.__tasGame = { settings: r, simulation: f, realtime: p, trackParts: d, loader: t, SimulationWorker: Lu.A });
             // The same Init as Lu.A's g() posts, for workers the game didn't make (Cuppa's bot planner).
             cupPhysicsInit = () => {
                 if (null == VisualCar.models)
@@ -67498,6 +67670,34 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 }
                 ))
             }
+              // The Replay Editor of the TAS tool (tas/): the replay viewer with its cars. Closing it goes back to the track.
+              , tasOpen = self.TAS && (self.__tasOpenEditor = (meta, data, type, runs, ed) => {
+                // Physics workers of the tool's own, on a Better Editor week's own version.
+                self.__tasGame.SimulationWorker = function() {
+                    const own = simsFor(data)?.f;
+                    window.__nswsSimBase = own?.__nswsTMBase ?? null,
+                    window.__nswsSimBin = !!own?.__nswsTMBin;
+                    try {
+                        return new Lu.A(!1,d,t)
+                    } finally {
+                        window.__nswsSimBase = null,
+                        window.__nswsSimBin = !1
+                    }
+                };
+                o.trigger(( () => {
+                    P.pS(),
+                    Q.dispose(),
+                    Q = new Rf(watchSims(simsFor(data)?.f ?? f, runs, data),v,meta,data,type,A,m,h,l,b,r,runs,( () => {
+                        self.__tasClosed?.(),
+                        M(!1, null)
+                    }
+                    ),ed),
+                    P.PM(),
+                    P.tU()
+                }
+                ))
+            }
+            )
               , K = a => {
                 o.trigger((async () => {
                     P.pS();

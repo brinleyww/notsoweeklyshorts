@@ -1,0 +1,39 @@
+// Values read from a live car (all four wheels: rest length 0.12, radius 0.331, damping 200 / 1.35, friction 3).
+export const DT = Math.fround(0.001);
+export const INV_MASS = Math.fround(0.0025);
+export const INV_INERTIA = [0.0019647402223199606, 0.0017376973992213607, 0.008428765460848808] as const;
+export const GRAVITY_DV = Math.fround(DT * Math.fround(INV_MASS * -3928));
+// Per-tick damping: (1 - 0.1)^dt, and (1 - 0.6)^dt for the spin while braking in the air.
+export const DAMP = Math.fround(Math.pow(Math.fround(0.9), DT));
+export const DAMP_AIR_BRAKE = Math.fround(Math.pow(Math.fround(0.4), DT));
+export const WHEELS = [
+  [0.627909004688263, 0.27000001072883606, 1.3478000164031982],
+  [-0.627909004688263, 0.27000001072883606, 1.3478000164031982],
+  [0.7208319902420044, 0.27000001072883606, -1.526859998703003],
+  [-0.7208319902420044, 0.27000001072883606, -1.526859998703003],
+] as const;
+export const REST = Math.fround(0.12), RADIUS = Math.fround(0.331);
+export const DAMP_COMPRESS = 200, DAMP_RELAX = Math.fround(1.35), FRICTION_SLIP = 3, ROLL_INFLUENCE = 0.5;
+export const ENGINE = 4000, BRAKE = 10;
+
+export const HULL_MARGIN = Math.fround(0.02), MESH_MARGIN = Math.fround(0.01);
+// The unique corners of the chassis hull (the game's list repeats them).
+export const HULL = [
+  [-0.7532370686531067, 0.5672531723976135, -1.85726797580719],
+  [-0.16806356608867645, 0.9783675670623779, -0.5776124000549316],
+  [0.7532369494438171, 0.5672531723976135, -1.85726797580719],
+  [0.16806338727474213, 0.9783675670623779, -0.5776124000549316],
+  [0.753237247467041, 0.49174344539642334, 1.5797449350357056],
+  [-0.7532370686531067, 0.49174344539642334, 1.5797429084777832],
+  [-0.7532370686531067, 0.2540019750595093, 1.5797429084777832],
+  [-0.7532370686531067, 0.2540019750595093, -1.85726797580719],
+  [-5.960464477539063e-8, 0.2540019750595093, -1.976300597190857],
+  [0.7532369494438171, 0.2540019750595093, -1.85726797580719],
+  [0.7532369494438171, 0.2540019750595093, 1.5797429084777832],
+  [-1.1920928955078125e-7, 0.25400134921073914, 1.6698905229568481],
+] as const;
+// The hull's local bounds as Bullet keeps them (margin counted twice), without the per-query margin.
+export const HULL_LO = [-0.7932370901107788, 0.21400144696235657, -2.016300678253174] as const;
+export const HULL_HI = [0.7932372689247131, 1.0183675289154053, 1.70989] as const;
+export const CONTACT_BREAKING = Math.fround(0.05458274856209755);
+export const SOLVER_ITERATIONS = 10, WARM_START = Math.fround(0.85), ERP = Math.fround(0.2), ERP_SPLIT = Math.fround(0.8), SPLIT_LIMIT = Math.fround(-0.04), SPLIT_TURN = Math.fround(0.1);

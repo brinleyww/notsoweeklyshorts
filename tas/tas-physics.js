@@ -1,0 +1,84 @@
+/*
+ * PolyTrack TAS — which physics a simulation worker loads. Not loaded on its own: tools/patches.mjs puts it at
+ * the top of the game's simulation worker, and passes this to the game's own PolyTrackPhysics().
+ *
+ * A worker the bruteforce starts (named "tas-brute") loads polytrack_physics_tas.wasm: the game's physics, the
+ * same code, which also notes every 4 KB page of memory it writes (tools/wasm-marks.mjs). Every other worker —
+ * the game's own simulation, the Replay Editor's — loads the game's polytrack_physics.wasm as always.
+ *
+ * The physics' own JavaScript can write into its memory without a note: printing (fd_write writes how much was
+ * printed) and C++ exceptions. A call to any of it sets __tasJsTouched, and the bruteforce then puts the whole
+ * memory back. Two never write into memory and are left alone: growing it (the new pages are zero) and the clock.
+ */
+function __tasPhysicsOptions() {
+  if (self.name === 'tas-ai') return __tasAiPhysics();
+  if (self.name !== 'tas-brute') return void 0;
+  const QUIET = { f: 'emscripten_resize_heap', h: 'emscripten_date_now' };
+  return {
+    instantiateWasm(imports, done) {
+      const own = imports.a, mine = {};
+      self.__tasJsCalls = 0;
+      for (const k of Object.keys(own)) {
+        const fn = own[k];
+        mine[k] = typeof fn !== 'function' || QUIET[k] ? fn : function () { self.__tasJsTouched = !0; self.__tasJsCalls++; return fn.apply(this, arguments); };
+      }
+      const load = (file, wrapped) => fetch(file, { credentials: 'same-origin' })
+        .then((r) => { if (!r.ok) throw new Error(r.status + ' ' + r.url); return r.arrayBuffer(); })
+        .then((b) => WebAssembly.instantiate(b, wrapped ? { a: mine } : imports));
+      load('tas/polytrack_physics_tas.wasm', !0)
+        .then((r) => {
+          if (!r.instance.exports.tasmarks || !r.instance.exports.tassp) throw new Error('polytrack_physics_tas.wasm has no page marks');
+          self.__tasPhys = r.instance.exports; done(r.instance, r.module);
+        })
+        .catch((x) => {
+          // the game's own physics, so the worker still works; the bruteforce then says why it cannot run
+          self.__tasPhys = null; self.__tasPhysError = String((x && x.message) || x);
+          load('polytrack_physics.wasm', !1).then((r) => done(r.instance, r.module));
+        });
+      return {};
+    },
+  };
+}
+
+// ---- A worker named "tas-ai" (the AI driver, and the graphics card's half of the search; tas-studio/src/engine).
+// Its messages are its own ({tas: ...}), and its physics comes from the page: the game's own file, with marks put in by
+// tas-studio/src/core/wasmmarks.ts.
+if (self.name === 'tas-ai') {
+  const waiting = [];
+  let take = null, give;
+  self.__tasModule = new Promise((r) => (give = r));
+  self.addEventListener('message', (e) => {
+    const d = e.data;
+    if (!d || typeof d !== 'object' || typeof d.tas !== 'string') return;
+    e.stopImmediatePropagation();
+    if (d.tas === 'module') give(d.module);
+    else if (take) take(d);
+    else waiting.push(d);
+  });
+  // After the game's own first messages (its parts and Better Editor's blocks), which wait for the physics too.
+  self.__tasTake = (fn) => setTimeout(() => {
+    take = fn;
+    for (const d of waiting.splice(0)) fn(d);
+  }, 0);
+}
+function __tasAiPhysics() {
+  return {
+    instantiateWasm(imports, done) {
+      const own = {};
+      self.__tasJs = 0;
+      for (const k in imports.a) {
+        const fn = imports.a[k];
+        own[k] = typeof fn === 'function' && !/Date\.now|performance/.test(String(fn)) ? function () {
+          self.__tasJs++;
+          return fn.apply(this, arguments);
+        } : fn;
+      }
+      self.__tasModule.then(async (m) => {
+        const instance = await WebAssembly.instantiate(m, { ...imports, a: own });
+        self.__tasPhysics = instance.exports;
+        done(instance, m);
+      });
+      return {};
+    },
+  };
+}

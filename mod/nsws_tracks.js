@@ -3588,6 +3588,7 @@ select.nt-select{padding-right:10px;cursor:pointer;}
         onChange,
         play,
         registerModes,
+        modesMessage,
         modeOf,
         modeTrackId,
         boardId,

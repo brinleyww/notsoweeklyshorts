@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <!-- The TAS tool (tas/), shown in a sandboxed frame by mod/nsws_tas.js. The sandbox gives it an origin of its own, so
+             the player's token and storage are out of reach, and connect-src has no leaderboard in it: nothing made in
+             here can be uploaded. The workers it makes keep these rules. -->
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://notweeklyshorts.github.io https://brinleyww.github.io http://localhost:* http://127.0.0.1:* blob: 'wasm-unsafe-eval'; worker-src blob:; connect-src 'self' https://notweeklyshorts.github.io https://brinleyww.github.io https://raw.githubusercontent.com/brinleyww/Better-Editor-PT/ http://localhost:* http://127.0.0.1:* blob: data:; img-src 'self' https://notweeklyshorts.github.io https://brinleyww.github.io http://localhost:* http://127.0.0.1:* data: blob:; media-src 'self' blob: data:; font-src 'self' https://notweeklyshorts.github.io https://brinleyww.github.io http://localhost:* http://127.0.0.1:* data:; style-src 'self' https://notweeklyshorts.github.io https://brinleyww.github.io http://localhost:* http://127.0.0.1:* 'unsafe-inline'; frame-src 'self' https://notweeklyshorts.github.io https://brinleyww.github.io http://localhost:* http://127.0.0.1:*; object-src 'none'; form-action 'none'; base-uri 'none'">
+        <meta name="referrer" content="no-referrer">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>TAS</title>
+    </head>
+    <body>
+        <canvas id="screen"></canvas>
+        <div id="ui"></div>
+        <div id="transition-layer"></div>
+        <script src="./tas/frame.js"></script>
+    </body>
+</html>

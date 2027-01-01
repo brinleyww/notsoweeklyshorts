@@ -184,7 +184,8 @@
 
     // ---- Scripts put on the page ----
 
-    const scriptsSeen = new Set();
+    // The site's own TAS studio; the same name from anywhere else still counts.
+    const scriptsSeen = new Set([new URL("./mod/nsws_tas.js", document.baseURI).href]);
     function lookAtScript(node) {
         if (!(node instanceof HTMLScriptElement)) return;
         const src = node.src || "";

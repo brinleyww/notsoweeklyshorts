@@ -3267,6 +3267,8 @@ body.nsws-cine-on .timer-ui, body.nsws-cine-on .speedometer-ui, body.nsws-cine-o
             g.globalAlpha = bar ? 0.55 : 0.45;
             const lines = ["made in notweeklyshorts.github.io"];
             if (credit) lines.unshift(credit);
+            const tas = window.__nswsTasMark?.text(this.o.getRuns().map((r) => r.settings.nickname));
+            if (tas) lines.unshift(tas);
             const step = size * 1.2, last = bar ? H - bar / 2 + (lines.length - 1) * step / 2 : H - 10 * u - size / 2;
             lines.forEach((text, i) => g.fillText(text, W - 12 * u, last - (lines.length - 1 - i) * step));
             g.restore();
