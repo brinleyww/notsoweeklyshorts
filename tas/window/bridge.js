@@ -2,7 +2,7 @@
 // window's own scripts. The window has no storage of its own either.
 (() => {
     "use strict";
-    const SCRIPTS = ["../tas-inputs.js", "../tas-brute-core.js", "window.js", "editor.js", "brute.js", "lab.js"];
+    const SCRIPTS = ["../tas-inputs.js", "../tas-brute-core.js", "window.js", "editor.js", "strip.js", "brute.js", "lab.js"];
     window.addEventListener("message", function hello(e) {
         if (e.source !== window.parent || e.data?.tas !== "start") return;
         window.removeEventListener("message", hello);
@@ -46,10 +46,7 @@
         window.tasBridge = { ...channel("editor"), focusGame: () => port.postMessage({ focusGame: 1 }), saveFile, openFile };
         window.tasBruteBridge = channel("brute");
         window.tasAiBridge = { ...channel("ai"), saveFile, openFile };
-        // "On top" has no meaning here: this window floats on the game.
-        document.getElementById("onTop").closest("label").remove();
-        document.head.appendChild(Object.assign(document.createElement("div"), { hidden: true, innerHTML: '<input type="checkbox" id="onTop">' }));
-        window.tasWindow = { setOnTop() {}, onShow: (fn) => hear.show.push(fn), argv: () => [], log: (t) => console.log(t) };
+        window.tasWindow = { setOnTop() {}, hide: () => port.postMessage({ hide: 1 }), key: (key) => port.postMessage({ key }), onShow: (fn) => hear.show.push(fn), argv: () => [], log: (t) => console.log(t) };
         try {
             Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => port.postMessage({ copy: String(text) }) } });
         } catch {}

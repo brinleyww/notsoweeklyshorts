@@ -1,26 +1,16 @@
-/* What this site adds to the TAS window (lab.js), in the style of window.css. */
-#paneAi { display: none; flex: 1; }
-#panes.view-ai #paneAi { display: flex; }
-#panes.view-ai #paneInputs, #panes.view-ai #paneBrute { display: none; }
-.limits { display: grid; grid-template-columns: auto 1fr 40px; gap: 8px; align-items: center; margin-top: 10px; }
+/* What this site adds to the TAS panel (lab.js), in the style of window.css. */
+.limits { display: grid; grid-template-columns: auto 1fr 44px; gap: 10px 12px; align-items: center; }
 .limits .check { grid-column: 1 / -1; min-width: 0; }
 .limits .check span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.limits input[type=range] { min-width: 0; margin: 0; }
-.limits output { font: 12px var(--mono); text-align: right; }
+.limits input[type=number] { grid-column: 2 / -1; justify-self: end; }
+.limits output { text-align: right; }
 .limits .off { opacity: 0.45; }
-.ai-grid { flex: 1; min-height: 0; padding: 16px; display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 12px; overflow-y: auto; }
-.ai-side, .ai-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
-.ai-main { gap: 8px; }
-.ai-main .log { min-height: 110px; }
-.ai-side .card { flex-shrink: 0; }
-.ai-side summary { cursor: pointer; font: 17px/1.2 var(--head); color: #fff; }
-.ai-side details button { margin-top: 10px; }
-.ai-side .grid2 { grid-template-columns: 1fr 84px; margin-top: 0; }
-.ai-side details .grid2 { margin-top: 8px; }
-.ai-side .grid2 input, .ai-side .grid2 select { width: 100%; max-width: none; }
-#aiCar { color: var(--text); }
-#aiChart { width: 100%; height: 130px; flex-shrink: 0; background: var(--field); border-radius: 2px; }
-.ai-say { font-size: 12px; line-height: 1.5; color: var(--label); }
+#paneAi .check.sub { margin-left: 27px; }
+#paneAi .fold button { margin-top: 12px; }
+#paneAi .fold .row button { margin-top: 0; }
+.ai-say { padding-top: 16px; line-height: 1.5; color: var(--label); }
 .ai-say b { color: var(--text); font-weight: 600; }
 .ai-say .bad { color: var(--bad); }
-@media (max-width: 720px) { .ai-grid { grid-template-columns: minmax(0, 1fr); } }
+#aiChart { display: block; width: 100%; height: 130px; margin-top: 12px; border-radius: 3px; background: var(--field); }
+#aiLog { max-height: 190px; margin-top: 12px; }
+.fresh :is(#aiChart, #aiLog) { display: none; }

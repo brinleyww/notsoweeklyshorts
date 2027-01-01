@@ -47,11 +47,8 @@
   };
 
   const CSS = `
-/* the leaderboard's bottom row: left of "Only verified", the same size (the row is 600px; it fits) */
-.leaderboard-ui > .button-wrapper > .button.tas-open { margin:10px 10px 10px 0; float:right; font-size:20px; line-height:32px; }
-.leaderboard-ui > .button-wrapper > .button.tas-open > img { margin:0 6px -5px 0; width:24px; height:24px; }
-.leaderboard-ui > .button-wrapper > .button.tas-open.busy { opacity:0.6; pointer-events:none; }
 /* the editor's panel: a box at the left edge, like the game's HUD boxes */
+.tas-hud.hidden { display:none; }
 .tas-hud { position:absolute; left:var(--safe-area-horizontal, 0); top:120px; z-index:2; min-width:300px; max-width:420px; padding:8px 12px 10px;
   color:var(--text-color); background-color:var(--surface-color); opacity:0.94; pointer-events:none; line-height:1.3;
   clip-path:polygon(0 0, 100% 0, calc(100% - 8px) 100%, 0 100%); }
@@ -100,7 +97,11 @@
 
     init() {
       const st = el('style'); st.id = 'tas-css'; st.textContent = CSS; document.head.appendChild(st);
-      try { this.prefs = Object.assign({ tail: 5000, telemetry: true, lines: true }, JSON.parse(store.get(PREFS) || '{}')); } catch { this.prefs = { tail: 5000, telemetry: true, lines: true }; }
+      let kept = {};
+      try { kept = JSON.parse(store.get(PREFS) || '{}'); } catch { }
+      // telemetry starts hidden since the panel is docked; what was kept before then is not a choice
+      if (!kept.docked) delete kept.telemetry;
+      this.prefs = Object.assign({ tail: 5000, telemetry: false, lines: true }, kept, { docked: true });
       if (window.tasBridge) window.tasBridge.onMessage((msg) => { try { this.fromEditor(msg); } catch (e) { console.error('[tas] editor message', e); } });
     },
     savePrefs() { store.set(PREFS, JSON.stringify(this.prefs)); },
@@ -173,7 +174,7 @@
         if (!row || row.querySelector('.tas-open')) return;
         const b = el('button', 'button tas-open');
         const img = el('img'); img.src = 'images/editor.svg';
-        b.append(img, 'Replay Editor');
+        b.append(img, 'Open TAS editor');
         b.title = 'Watch and edit runs: a TAS car plus the runs you selected on the leaderboard';
         b.addEventListener('click', () => this.open(ctx, b));
         row.appendChild(b);
@@ -258,6 +259,7 @@
       // an input editor still open from before shows this Replay Editor's cars, and the TAS car's inputs
       this.sendState(true);
       this.sendLoad();
+      if (window.__tasHost) window.__tasHost.panel.enter();
       log('Replay Editor on', p.trackName, 'with', cars.length, 'cars');
     },
 
@@ -376,7 +378,7 @@
       const cars = this.api.cars(), f = this.api.focus(), me = cars[f];
       const now = Math.round(this.api.time() * 1000);
       const mine = me.checkpointTimes.map((t) => t.numberOfFrames);
-      if (!mine.length) { this.toast(this.session.cars[f].name + ' has not passed a checkpoint', 1500); return; }
+      if (!mine.length) { this.toast('This car has not passed a checkpoint', 1500); return; }
       let c = 0;
       for (let i = 0; i < mine.length; i++) if (mine[i] <= now) c = i;
       let n = 0;
@@ -389,7 +391,7 @@
       this.layout();
       this.api.redraw();
       this.hudKey = '';
-      this.toast(n ? 'Aligned at checkpoint ' + (c + 1) : 'No other car reached checkpoint ' + (c + 1), 1400);
+      this.toast(n ? 'Lined up at checkpoint ' + (c + 1) : 'No other car reached checkpoint ' + (c + 1), 1400);
     },
     /** How far each other car is from the watched one, in ms (− : the watched car behind it). */
     offsetsVsOthers() {
@@ -512,16 +514,16 @@
       // the speed and the loop beside the play button, as in Tweaks' replay viewer
       if (bar) {
         const group = el('div', 'tas-rt');
-        const speed = el('button', 'button', '1×');
+        const speed = el('button', 'button', 'Speed 1×');
         speed.title = 'Playback speed: click for the next, right-click for the one before. Keys: '
           + [this.keyLabel('TASSlower'), this.keyLabel('TASFaster'), this.keyLabel('TASNormalSpeed')].join(' / ');
         speed.addEventListener('click', (e) => { e.stopPropagation(); this.stepSpeed(1, true); });
         speed.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); this.stepSpeed(-1, true); });
-        const loop = el('button', 'button', 'A–B');
-        loop.title = 'Loop a section: click once where it starts, again where it ends, again to stop. Keys: '
+        const loop = el('button', 'button', 'Loop');
+        loop.title = 'Repeat a part: click where it starts, again where it ends, and again to stop. Keys: '
           + [this.keyLabel('TASLoopStart'), this.keyLabel('TASLoopEnd'), this.keyLabel('TASLoop')].join(' / ');
         loop.addEventListener('click', (e) => { e.stopPropagation(); this.cycleLoop(); });
-        const clip = el('button', 'button', 'Clip');
+        const clip = el('button', 'button', 'Save clip');
         clip.title = 'Save this run to your clips, marked as tool-assisted. It never goes on a leaderboard.';
         clip.addEventListener('click', (e) => { e.stopPropagation(); this.clip(this.viewer.getFocusedRun()); });
         group.append(speed, loop, clip);
@@ -532,6 +534,8 @@
       this.paintHud();
     },
 
+    docked() { const p = window.__tasHost && window.__tasHost.panel; return !!(p && p.shown && p.shown()); },
+
     paintHud() {
       if (!this.hud || !this.api) return;
       const k = this.api.focus(), n = this.session.cars.length, s = this.session.cars[k];
@@ -539,18 +543,18 @@
       const fin = pr.done ? this.finishOf(k) : null;
       const offs = this.offsetsVsOthers();
       const brute = window.TASBrute ? window.TASBrute.hudLine() : null;
-      const key = [k, n, s.name, this.modified(k), s.draft != null, pr.done, Math.round(pr.frac * 50), fin, this.speed, this.loopA, this.loopB, this.loopOn, this.editorOpen, offs.map((o) => o.ms).join(','), brute].join('|');
+      const key = [k, n, s.name, this.modified(k), s.draft != null, pr.done, Math.round(pr.frac * 50), fin, this.docked(), offs.map((o) => o.ms).join(','), brute].join('|');
       if (key === this.hudKey) return;
       this.hudKey = key;
-      const h = this.hud;
-      h.textContent = '';
-      h.appendChild(el('div', 't', 'REPLAY EDITOR'));
-      const car = el('div', 'car', s.name);
+      // the docked panel says all this itself: then only what it doesn't shows here
+      const docked = this.docked(), h = docked ? el('div') : this.hud;
+      this.hud.textContent = '';
+      const car = el('div', 'car', s.kind === 'tas' ? 'Your TAS' : s.name);
       if (this.modified(k)) car.appendChild(el('small', 'mod', 'edited'));
       car.appendChild(el('small', null, (k + 1) + ' of ' + n));
       h.appendChild(car);
       const status = el('div', 'row');
-      if (!pr.done) status.append('Simulating… ' + Math.round(pr.frac * 100) + ' %');
+      if (!pr.done) status.append('Driving… ' + Math.round(pr.frac * 100) + ' %');
       else if (fin != null) {
         status.append('Finish ', el('span', 'good', fmt(fin)));
         const ref = this.finishRef(k);
@@ -563,17 +567,10 @@
       h.appendChild(status);
       if (!pr.done) { const bar = el('div', 'bar'); const fill = el('i'); fill.style.width = (pr.frac * 100).toFixed(1) + '%'; bar.appendChild(fill); h.appendChild(bar); }
       if (brute) h.appendChild(el('div', 'row small mod', brute));
-      const keys = el('div', 'row dim');
-      keys.append(el('span', 'key', this.keyLabel('TASEditor')), this.editorOpen ? 'input editor (open)   ' : 'input editor   ');
-      keys.append(el('span', 'key', this.keyLabel('TASBrute')), 'bruteforce   ');
-      if (n > 1) keys.append(el('span', 'key', this.keyLabel('TASNextCar')), 'next car');
-      h.appendChild(keys);
-      const more = el('div', 'row dim small');
-      more.append(el('span', 'key', this.keyLabel('TASStepBack')), el('span', 'key', this.keyLabel('TASStepForward')), '10 ms   ');
-      if (n > 1) more.append(el('span', 'key', this.keyLabel('TASOffsetBack')), el('span', 'key', this.keyLabel('TASOffsetForward')), 'ghost offset   ',
-        el('span', 'key', this.keyLabel('TASOffsetAlign')), 'align');
-      h.appendChild(more);
-      h.appendChild(el('div', 'row dim small', n > 1 ? 'With Shift ×10, with Ctrl (offset) ×100' : 'With Shift ×10'));
+      this.hud.classList.toggle('hidden', docked && !offs.some((o) => o.ms));
+      this.paintOffsets(this.hud, offs);
+    },
+    paintOffsets(h, offs) {
       // the ghost offset: one number when every other car is the same distance away, else one per car
       const signed = (ms) => (ms > 0 ? '+' : '') + fmt(ms);
       const distinct = [...new Set(offs.map((o) => o.ms))];
@@ -589,22 +586,16 @@
           h.appendChild(r);
         }
       }
-      if (this.speed !== 1 || this.loopA != null) {
-        const pl = el('div', 'row');
-        if (this.speed !== 1) pl.append(el('span', 'mod', this.speed + '×'), '  ');
-        if (this.loopA != null) pl.append('loop ' + fmt(this.loopA * 1000) + ' – ' + (this.loopB != null ? fmt(this.loopB * 1000) : '…') + (this.loopB != null && !this.loopOn ? ' (off)' : ''));
-        h.appendChild(pl);
-      }
     },
 
     /** The buttons beside the play button, and the loop on the time bar, as they are now. */
     paintBar() {
       const u = this.rt;
       if (u) {
-        const t = this.speed + '×';
+        const t = 'Speed ' + this.speed + '×';
         if (u.speed.textContent !== t) u.speed.textContent = t;
         u.speed.classList.toggle('slow', this.speed !== 1);
-        const label = this.loopA != null && this.loopB == null ? 'A–' : 'A–B';
+        const label = this.loopA == null ? 'Loop' : this.loopB == null ? 'Loop to here' : 'Stop loop';
         if (u.loop.textContent !== label) u.loop.textContent = label;
         u.loop.classList.toggle('on', this.loopA != null);
       }
@@ -726,6 +717,7 @@
         this.prefs.lines = this.prefs.lines === false;
         this.savePrefs();
         this.toast(this.prefs.lines ? 'Racing lines on' : 'Racing lines off', 900);
+        this.sendState();
       });
       if (this.keyIs(e, 'TASSlower')) return act(() => this.stepSpeed(-1));
       if (this.keyIs(e, 'TASFaster')) return act(() => this.stepSpeed(1));
@@ -737,6 +729,7 @@
         this.prefs.telemetry = this.prefs.telemetry === false;
         this.savePrefs();
         this.toast(this.prefs.telemetry ? 'Telemetry on' : 'Telemetry off', 900);
+        this.sendState();
       });
       return false;
     },
@@ -757,7 +750,7 @@
         const pr = this.progress(k);
         return { index: k, name: s.name, kind: s.kind, modified: this.modified(k), hasDraft: s.draft != null, done: pr.done, finish: pr.done ? this.finishOf(k) : null, ref: this.finishRef(k) };
       });
-      this.reply({ type: 'state', track: { id: this.session.trackId, name: this.session.trackName }, focus: this.api.focus(), cars });
+      this.reply({ type: 'state', track: { id: this.session.trackId, name: this.session.trackName }, focus: this.api.focus(), cars, view: { lines: this.prefs.lines !== false, telemetry: this.prefs.telemetry !== false } });
     },
 
     sendLoad() {
@@ -801,6 +794,13 @@
           break;
         case 'pause':
           if (this.api) this.api.setPaused(!!msg.paused);
+          break;
+        case 'view':
+          if (msg.what !== 'lines' && msg.what !== 'telemetry') break;
+          this.prefs[msg.what] = !!msg.on; this.savePrefs();
+          break;
+        case 'align':
+          if (this.api) { if (msg.on) this.alignAtCheckpoint(); else this.clearOffsets(); }
           break;
         case 'prefs':
           Object.assign(this.prefs, msg.prefs || {}); this.savePrefs();

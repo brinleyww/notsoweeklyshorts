@@ -15,8 +15,8 @@
   const PREFS = 'tas-v1-editor';
 
   const ACTIONS = [
-    ['apply', 'Apply (run the car with these inputs)', 'Ctrl+Enter'],
-    ['insert', 'Add a line at the replay\'s moment', 'Ctrl+KeyI'],
+    ['apply', 'Apply changes', 'Ctrl+Enter'],
+    ['insert', 'Add a line at the replay\'s time', 'Ctrl+KeyI'],
     ['gotoTime', 'Replay to this line\'s time', 'Ctrl+KeyG'],
     ['playPause', 'Play / pause the replay', 'Ctrl+Space'],
     ['back1', 'Replay back 1 ms', 'Alt+ArrowLeft'],
@@ -25,8 +25,8 @@
     ['fwd10', 'Replay forward 10 ms', 'Alt+Shift+ArrowRight'],
     ['nextCar', 'Next car', 'Ctrl+Tab'],
     ['prevCar', 'Previous car', 'Ctrl+Shift+Tab'],
-    ['compact', 'Compact', 'Ctrl+Shift+KeyM'],
-    ['sort', 'Sort', 'Ctrl+Shift+KeyO'],
+    ['compact', 'Shorten, same run', 'Ctrl+Shift+KeyM'],
+    ['sort', 'Sort lines by time', 'Ctrl+Shift+KeyO'],
     ['save', 'Save to a file', 'Ctrl+KeyS'],
     ['open', 'Open a file', 'Ctrl+KeyO'],
   ];
@@ -46,7 +46,7 @@
     try { p = JSON.parse(localStorage.getItem(PREFS) || '{}'); } catch { p = {}; }
     const keys = {};
     for (const [id, , def] of ACTIONS) keys[id] = p.keys && typeof p.keys[id] === 'string' ? p.keys[id] : def;
-    state.prefs = { fontSize: Number(p.fontSize) || 15, tail: Number(p.tail) || 5000, keys };
+    state.prefs = { fontSize: Number(p.fontSize) || 15, tail: Number(p.tail) || 5000, auto: p.auto !== false, keys };
   }
   function savePrefs() { try { localStorage.setItem(PREFS, JSON.stringify(state.prefs)); } catch { } }
   function applyPrefs() {
@@ -82,7 +82,7 @@
   const vsText = (finish, ref) => {
     if (finish == null || !ref) return '';
     const d = finish - ref.ms;
-    return ' (' + (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtTime(Math.abs(d)) + ' vs ' + ref.label + ')';
+    return (d > 0 ? '+' : d < 0 ? '−' : '±') + fmtTime(Math.abs(d)) + ' vs ' + ref.label;
   };
 
   // ------------------------------------------------------------------ drawing the text
@@ -150,9 +150,9 @@
       d.addEventListener('click', () => gotoLine(p.line));
       pr.appendChild(d);
     }
-    $('apply').disabled = !state.car || view.err.size > 0;
     paintText(true);
     paintHeader();
+    if (window.TASStrip) window.TASStrip.redraw();
   }
 
   /** The lines in view (and OVERSCAN around them): highlighted text and line numbers, moved with the textarea's scroll. */
@@ -227,16 +227,29 @@
     const info = $('carinfo');
     info.textContent = '';
     const car = state.car;
+    paintApply();
     if (!car) return;
     const meta = state.cars.find((c) => c.index === car.index);
     const parts = [];
-    if (meta && meta.done && meta.finish != null) parts.push('<span class="good">finish ' + fmtTime(meta.finish) + '</span>' + esc(vsText(meta.finish, meta.ref)));
-    else if (meta && meta.done) parts.push('<span class="dim">does not finish</span>');
-    else if (meta) parts.push('<span class="warn">simulating…</span>');
-    if (ta.value !== car.applied) parts.push('<span class="warn">unapplied changes</span>');
-    else if (meta && meta.modified) parts.push('<span class="warn">edited</span>');
-    info.innerHTML = parts.join(' · ');
-    $('revert').disabled = car.kind !== 'run';
+    if (meta && meta.done && meta.finish != null) {
+      const d = meta.ref ? meta.finish - meta.ref.ms : 0;
+      parts.push('<b>' + fmtTime(meta.finish) + '</b>');
+      if (meta.ref) parts.push('<span class="' + (d < 0 ? 'good' : d > 0 ? 'bad' : '') + '">' + esc(vsText(meta.finish, meta.ref)) + '</span>');
+    } else if (meta && meta.done) parts.push('<b>No finish</b>');
+    else if (meta) parts.push('<b>Driving…</b>');
+    if (!(meta && meta.ref) && meta && meta.modified) parts.push('<span class="warn">edited</span>');
+    info.innerHTML = parts.join('');
+    info.title = info.textContent;
+    $('revert').classList.toggle('hidden', car.kind !== 'run');
+    $('revert').disabled = !(meta && meta.modified);
+  }
+
+  /** The main button says where things stand: something to drive, driving, or nothing new. */
+  function paintApply() {
+    const b = $('apply'), car = state.car, changed = !!car && ta.value !== car.applied, bad = view.err.size;
+    b.textContent = bad ? 'Fix line ' + Math.min(...view.err) : state.applying ? 'Driving…' : changed ? 'Apply changes' : 'All applied';
+    b.disabled = !changed || !!bad || !!state.applying;
+    $('discard').disabled = !changed;
   }
 
   function renderCars() {
@@ -245,7 +258,7 @@
     for (const c of state.cars) {
       const o = document.createElement('option');
       o.value = c.index;
-      o.textContent = (c.index + 1) + '. ' + c.name + (c.modified ? ' — edited' : '') + (c.hasDraft ? ' — unapplied' : '');
+      o.textContent = (c.kind === 'tas' ? 'Your TAS' : c.name) + (c.modified ? ' (edited)' : '');
       sel.appendChild(o);
     }
     sel.value = state.focus;
@@ -315,16 +328,18 @@
     apply() {
       if (!state.car) return;
       render();
-      if (state.parsed.problems.some((p) => p.level === 'error')) { setStatus('Fix the errors first — nothing was sent', 'bad'); return; }
+      clearTimeout(autoTimer);
+      if (state.parsed.problems.some((p) => p.level === 'error')) { setStatus('Fix the marked lines first', 'bad'); return; }
       state.applying = { index: state.car.index, at: performance.now(), text: ta.value };
       clearTimeout(state.draftTimer);
       state.draftTimer = 0;
-      setStatus('Simulating…', 'busy');
+      if ($('status').className !== 'good') setStatus('');
+      paintApply();
       bridge.send({ type: 'apply', index: state.car.index, text: ta.value });
     },
     insert() {
       const t = state.replay.t;
-      if (t == null) { setStatus('No replay moment yet', 'bad'); return; }
+      if (t == null) { setStatus('The replay has not started yet', 'bad'); return; }
       const keys = I.keysText(state.replay.keys);
       const rows = ta.value.split('\n');
       // a line at exactly that moment: select its keys instead of adding another
@@ -367,7 +382,7 @@
       const before = ta.value.split('\n').filter((l) => l.trim()).length;
       const text = I.compact(I.expand(state.parsed.items));
       replaceAll(text);
-      setStatus('Compacted: ' + before + ' → ' + text.split('\n').filter((l) => l.trim()).length + ' lines, same run', 'good');
+      setStatus('The same run in ' + text.split('\n').filter((l) => l.trim()).length + ' lines instead of ' + before, 'good');
     },
     sort() { replaceAll(I.sortText(ta.value)); setStatus('Sorted by time', 'good'); },
     async save() {
@@ -380,9 +395,38 @@
       if (!r) return;
       if (r.error) { setStatus(r.error, 'bad'); return; }
       replaceAll(r.text.replace(/\r\n?/g, '\n'));
-      setStatus('Opened ' + r.name + ' — Apply to run it', 'good');
+      setStatus('Opened ' + r.name, 'good');
     },
   };
+
+  /** A key held or let go from the replay's moment until the next line. */
+  function toggleKey(k) {
+    const t = state.replay.t;
+    if (!state.car || t == null) return;
+    render();
+    const items = state.parsed.items, line = activeLine(t), at = view.byLine.get(line);
+    if (view.err.size) { setStatus('Fix the marked lines first', 'bad'); return; }
+    if (at && at.kind !== 'line' && t <= at.end) { setStatus('This moment is inside a tap line. Change that line instead', 'bad'); return; }
+    const keys = I.keysText(I.stateAt(I.expand(items), t) ^ I.BIT[k]);
+    const rows = ta.value.split('\n');
+    const upTo = (n) => { let p = 0; for (let i = 0; i < n; i++) p += rows[i].length + 1; return Math.min(p, ta.value.length); };
+    ta.focus();
+    if (at && at.kind === 'line' && at.t === t) {
+      const row = rows[line - 1], a = upTo(line - 1) + row.indexOf(',') + 1;
+      ta.setSelectionRange(a, upTo(line - 1) + row.replace(/\s*#.*/, '').length);
+      document.execCommand('insertText', false, keys);
+    } else {
+      let after = Math.max(0, line);
+      if (!after) while (after < rows.length && /^\s*(#.*)?$/.test(rows[after])) after++;
+      const p = upTo(after), end = after >= rows.length;
+      ta.setSelectionRange(p, p);
+      document.execCommand('insertText', false, (end && ta.value && !ta.value.endsWith('\n') ? '\n' : '') + t + ',' + keys + (end ? '' : '\n'));
+    }
+    ta.blur();
+    lastUserAt = 0;
+    onEdit();
+    follow();
+  }
 
   function seekBy(ms) { if (state.replay.t != null) bridge.send({ type: 'seek', t: Math.max(0, state.replay.t + ms) }); }
   function switchCar(dir) {
@@ -393,7 +437,22 @@
   }
 
   // ------------------------------------------------------------------ drafts and edits
+  let autoTimer = 0;
+  /** With "Apply as I edit": drive the text once it has been left alone for a moment and reads without mistakes. */
+  function autoApply() {
+    clearTimeout(autoTimer);
+    if (!state.prefs.auto) return;
+    const index = state.car && state.car.index;
+    autoTimer = setTimeout(() => {
+      if (!state.car || state.car.index !== index || ta.value === state.car.applied) return;
+      if (state.applying) { autoApply(); return; }
+      render();
+      if (!view.err.size) actions.apply();
+    }, 450);
+  }
   function onEdit() {
+    autoApply();
+    setStatus('');
     scheduleRender();
     clearTimeout(state.draftTimer);
     state.draftTimer = setTimeout(sendDraftNow, 400);
@@ -410,6 +469,8 @@
       case 'state':
         state.attached = true; if (W) W.detached('inputs', false);
         state.cars = msg.cars; state.focus = msg.focus; state.track = msg.track;
+        if (msg.view) { $('vLines').checked = msg.view.lines; $('vTelemetry').checked = msg.view.telemetry; }
+        for (const e of document.querySelectorAll('.ghosts')) e.classList.toggle('hidden', msg.cars.length < 2);
         renderCars(); paintHeader();
         break;
       case 'load': {
@@ -425,35 +486,38 @@
           bulk.undo.length = bulk.redo.length = 0;     // another car's text: its undo is not this one's
           ta.scrollTop = 0;
           ta.setSelectionRange(0, 0);
-          setStatus(msg.kind === 'tas' ? 'Editing the TAS car' : 'Editing ' + msg.name + '\'s run', 'dim');
+          clearTimeout(autoTimer);
+          state.applying = null;
+          setStatus('');
         } else if (msg.text !== ta.value && !state.draftTimer) ta.value = msg.text;   // changed in the game (your own unsent typing is newer, and stays)
         render();
+        follow();
         break;
       }
       case 'time':
         state.replay = { t: msg.t, keys: msg.keys, paused: msg.paused, index: msg.index };
         $('time').textContent = fmtMs(msg.t);
         for (const i of $('keys').children) i.classList.toggle('on', !!(msg.keys & I.BIT[i.dataset.k]));
-        $('play').textContent = msg.paused ? 'paused' : 'playing';
+        if (window.TASStrip) window.TASStrip.redraw();
         follow();
         paintNow();
         break;
       case 'applied':
         if (state.car && msg.index === state.car.index) {
-          if (msg.ok) {
+          if (!msg.ok) setStatus('The car could not drive this: ' + msg.error, 'bad');
+          else {
             const was = state.applying;
             if (was && was.index === msg.index) state.car.applied = was.text;
-            setStatus('Applied in ' + msg.ms + ' ms' + (msg.from > 0 ? ' (from ' + fmtTime(msg.from) + ')' : '') + ' · '
-              + (msg.finish != null ? 'finish ' + fmtTime(msg.finish) : 'does not finish'), 'good');
-          } else setStatus('Not applied: ' + msg.error, 'bad');
+          }
         }
         state.applying = null;
         paintHeader();
         break;
       case 'detached':
-        state.attached = false; state.car = null; state.cars = [];
+        state.attached = false; state.car = null; state.cars = []; state.applying = null;
         if (W) W.detached('inputs', true);
-        setStatus('Waiting for the game…', 'dim');
+        setStatus('');
+        paintApply();
         break;
     }
   });
@@ -553,6 +617,17 @@
     actions.apply();
   });
   $('copy').addEventListener('click', () => { navigator.clipboard.writeText(ta.value).then(() => setStatus('Copied', 'good'), () => setStatus('Could not copy', 'bad')); });
+  $('discard').addEventListener('click', () => { if (state.car) replaceAll(state.car.applied); });
+  $('undo').addEventListener('click', () => { if (!bulkUndo()) { ta.focus(); document.execCommand('undo'); } ta.blur(); });
+  $('redo').addEventListener('click', () => { if (!bulkRedo()) { ta.focus(); document.execCommand('redo'); } ta.blur(); });
+  for (const b of $('keys').children) {
+    b.title = 'Hold or let go of ' + b.textContent + ' from here until the next line';
+    b.addEventListener('click', () => toggleKey(b.dataset.k));
+  }
+  $('auto').addEventListener('change', () => { state.prefs.auto = $('auto').checked; savePrefs(); autoApply(); });
+  for (const [id, what] of [['vLines', 'lines'], ['vTelemetry', 'telemetry']]) $(id).addEventListener('change', () => bridge.send({ type: 'view', what, on: $(id).checked }));
+  $('vAlign').addEventListener('click', () => bridge.send({ type: 'align', on: true }));
+  $('vUnalign').addEventListener('click', () => bridge.send({ type: 'align', on: false }));
   $('settingsBtn').addEventListener('click', openSettings);
   $('helpBtn').addEventListener('click', () => {
     const box = $('helpKeys');
@@ -571,6 +646,7 @@
   window.addEventListener('beforeunload', sendDraftNow);
 
   loadPrefs();
+  $('auto').checked = state.prefs.auto;
   applyPrefs();
   render();
   bridge.send({ type: 'hello' });

@@ -192,7 +192,7 @@
     nameOf(o) {
       if (o.kind === 'cp') return 'Checkpoint ' + (o.k + 1);
       if (o.kind === 'fin') return 'Finish';
-      return o.name || (o.nogo ? 'No-go' : 'Trigger');
+      return o.name || (o.nogo ? 'Keep-out box' : 'Target box');
     },
 
     /** The groups the score goes through, in order (disabled ones and no-gos left out; "or" joins the one above). */
@@ -253,7 +253,7 @@
     addBox(nogo) {
       const b = this.boxAtCar(nogo ? [4, 4, 4] : [10.5, 3.8, 1]);
       const n = this.model.next++;
-      const o = { id: 'b' + n, kind: 'box', name: (nogo ? 'No-go ' : 'Trigger ') + n, enabled: true, nogo: !!nogo, same: false, c: b.c, rot: b.rot, size: b.size };
+      const o = { id: 'b' + n, kind: 'box', name: (nogo ? 'Keep-out box ' : 'Target box ') + n, enabled: true, nogo: !!nogo, same: false, c: b.c, rot: b.rot, size: b.size };
       const list = this.model.objectives;
       list.splice(nogo ? list.length : this.insertIndex(b.f), 0, o);
       this.selected = o.id;
@@ -545,7 +545,7 @@
       const dec = this.decimals(), parts = [];
       const kmh = s.V.toFixed(dec) + ' km/h';
       const name = (g) => (run.groups[g] ? run.groups[g].name : '?');
-      if (!s.clean) parts.push('into ' + (run.nogos[s.touch] ? run.nogos[s.touch].name : 'a no-go') + ' at ' + secs(s.touchT));
+      if (!s.clean) parts.push('into ' + (run.nogos[s.touch] ? run.nogos[s.touch].name : 'a keep-out box') + ' at ' + secs(s.touchT));
       if (s.n === 0) parts.push(kmh);
       else if (s.hits === s.n) { parts.push(s.hits + '/' + s.n, name(s.n - 1) + ' at ' + secs(s.T), kmh); }
       else if (s.hits === 0) { parts.push(s.gap.toFixed(3) + ' m from ' + name(0), kmh); }

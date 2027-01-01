@@ -18,11 +18,13 @@
   const panes = $('panes');
   let view = VIEWS.includes(store.get('tas-window-view')) ? store.get('tas-window-view') : 'inputs';
   let lastPart = view === 'both' ? 'inputs' : view;
+  const WIDE = 820;                 // both show side by side only from this width
   const viewers = [];
   const detached = { inputs: false, brute: false, ai: false };
 
   function setView(v) {
     if (!VIEWS.includes(v)) return;
+    if (v === 'both' && window.innerWidth < WIDE) v = lastPart;
     view = v;
     panes.className = 'view-' + v;
     for (const b of document.querySelectorAll('#tabs .tab')) b.classList.toggle('on', b.dataset.view === v);
@@ -57,6 +59,31 @@
     else if (document.activeElement && document.activeElement.closest && document.activeElement.closest('#paneInputs')) document.activeElement.blur();
   });
 
+  // too narrow for both: the one last used
+  const sized = () => {
+    document.body.classList.toggle('wide', window.innerWidth >= WIDE);
+    if (view === 'both' && window.innerWidth && window.innerWidth < WIDE) setView(lastPart);
+  };
+  window.addEventListener('resize', sized);
+
+  // the lists under View and More: one open at a time, closed by a pick or a click elsewhere
+  const menus = [...document.querySelectorAll('details.menu')];
+  document.addEventListener('pointerdown', (e) => { for (const m of menus) if (!m.contains(e.target)) m.open = false; }, true);
+  window.addEventListener('blur', () => { for (const m of menus) m.open = false; });
+  for (const m of menus) m.addEventListener('click', (e) => { if (e.target.closest('div > button')) m.open = false; });
+  $('hide').addEventListener('click', () => host.hide && host.hide());
+
+  // after a click the game's keys work again: nothing but a text field keeps the keyboard, and other keys go to the game
+  const typing = (t) => !!t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && /^(text|number|search)$/.test(t.type)));
+  document.addEventListener('click', (e) => { if (e.detail && !typing(document.activeElement)) document.activeElement.blur(); });
+  document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') e.target.blur(); });
+  for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => {
+    if (e.defaultPrevented || !host.key || document.activeElement !== document.body || e.key === 'Escape' || e.metaKey || (e.ctrlKey && !/^Bracket/.test(e.code))) return;
+    if (document.querySelector('.overlay:not(.hidden)')) return;
+    e.preventDefault();
+    host.key({ type, key: e.key, code: e.code, shiftKey: e.shiftKey, ctrlKey: e.ctrlKey, altKey: e.altKey, repeat: e.repeat });
+  });
+
   // on top of the game (it was each window's own setting before they were one)
   const onTop = $('onTop');
   let top = store.get('tas-window-on-top');
@@ -65,7 +92,7 @@
   host.setOnTop(onTop.checked);
   onTop.addEventListener('change', () => { host.setOnTop(onTop.checked); store.set('tas-window-on-top', onTop.checked ? '1' : ''); });
 
-  // the split, with both showing: drag it (double-click: back to 38 %)
+  // the split, with both showing: drag it (double-click: back to 42 %)
   const split = $('split');
   const share = Number(store.get('tas-window-split'));
   if (share > 0.1 && share < 0.9) document.documentElement.style.setProperty('--split', (share * 100).toFixed(2) + '%');
@@ -83,7 +110,7 @@
     window.addEventListener('mousemove', move);
     window.addEventListener('mouseup', up);
   });
-  split.addEventListener('dblclick', () => { document.documentElement.style.setProperty('--split', '38%'); store.set('tas-window-split', ''); window.dispatchEvent(new Event('resize')); });
+  split.addEventListener('dblclick', () => { document.documentElement.style.setProperty('--split', '42%'); store.set('tas-window-split', ''); window.dispatchEvent(new Event('resize')); });
 
   window.TASWindow = {
     get view() { return view; }, setView, shows, active,
@@ -94,4 +121,5 @@
     setTitle(track) { document.title = 'TAS' + (track ? ' — ' + track : ''); },
   };
   setView(view);
+  sized();
 })();

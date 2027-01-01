@@ -89,13 +89,13 @@
   // ---- the inputs: one row each — the keys held together, the changes that may use them, and when
   function inputRow(r) {
     const tr = el('tr'), cell = (child, cls) => { const td = el('td', cls); td.append(child); return td; };
-    const keys = el('input'); keys.type = 'text'; keys.dataset.t = 'keys'; keys.maxLength = 12; keys.spellcheck = false; keys.placeholder = 'wd';
-    keys.title = 'Keys held together, written as in the input editor: wd is W and D, none is no keys';
+    const keys = el('input'); keys.type = 'text'; keys.dataset.t = 'keys'; keys.maxLength = 12; keys.spellcheck = false; keys.placeholder = 'keys';
+    keys.title = 'Keys held together: wd is W and D, none is no keys';
     keys.value = r.keys || '';
-    const ranges = el('input'); ranges.type = 'text'; ranges.dataset.t = 'ranges'; ranges.placeholder = 'whole window'; ranges.spellcheck = false;
-    ranges.title = 'Where this input may be used, in ms (e.g. 2300-2500, 4100-4300); empty: the whole window';
+    const ranges = el('input'); ranges.type = 'text'; ranges.dataset.t = 'ranges'; ranges.placeholder = 'any time'; ranges.spellcheck = false;
+    ranges.title = 'In ms, like 2300-2500, 4100-4300. Empty is the whole time above';
     ranges.value = r.ranges || '';
-    const del = el('button', 'icon', '✕'); del.title = 'Take this input off the list';
+    const del = el('button', 'icon', '✕'); del.title = 'Remove';
     del.addEventListener('click', () => { tr.remove(); settingsChanged(); });
     tr.append(cell(keys, 'k'));
     for (const t of TYPES) { const c = el('input'); c.type = 'checkbox'; c.dataset.t = t; c.checked = !!r[t]; c.addEventListener('change', settingsChanged); tr.append(cell(c)); }
@@ -145,23 +145,22 @@
   function hints() {
     const s = readSettings();
     const th = $('timeHint');
-    if (!(s.E >= s.S)) { th.textContent = 'End has to be at or after Start.'; th.className = 'hint bad'; }
+    if (!(s.E >= s.S)) { th.textContent = '"To" has to be after "From".'; th.className = 'hint bad'; }
     else {
       th.className = 'hint';
-      th.textContent = 'Changes from ' + fmtTime(s.S) + ' to ' + fmtTime(s.E) + ' s (' + fmtInt(s.E - s.S + 1) + ' ms), scored at ' + fmtTime(Math.max(s.C, s.E + 1)) + ' s'
-        + (s.C <= s.E ? ' (check moves to 1 ms after End)' : '') + '. Replay at ' + fmtTime(time) + ' s.';
+      th.textContent = 'It changes keys from ' + fmtTime(s.S) + ' to ' + fmtTime(s.E) + ' s and compares the tries at ' + fmtTime(Math.max(s.C, s.E + 1)) + ' s. The replay is at ' + fmtTime(time) + ' s.';
     }
     const a = s.alpha, ah = $('alphaHint');
-    ah.textContent = a <= 0 ? '100 % distance: the closest to the next objective, or the earliest at the last one.'
-      : a >= 100 ? '100 % speed: the fastest (objectives reached still come first).'
-        : (100 - a) + ' % distance · ' + a + ' % speed — 1 m is worth ' + (+((100 - a) / a).toFixed(3)) + ' km/h.';
+    ah.textContent = a <= 0 ? 'Only how soon it gets there counts.'
+      : a >= 100 ? 'Only speed counts, once the targets are reached.'
+        : 'Being 1 m further counts as much as ' + (+((100 - a) / a).toFixed(2)) + ' km/h more speed.';
     // the inputs: keys that do not read, one listed twice, times that do not read (checked as the game will)
     const seen = new Set();
     let problem = null;
     [...rows.children].forEach((tr, j) => {
       const kin = field(tr, 'keys'), rin = field(tr, 'ranges'), text = kin.value.trim();
       let bad = null;
-      if (!text) bad = 'Input ' + (j + 1) + ' is empty: write keys like wd, or none.';
+      if (!text) bad = 'Write keys in the empty box, like wd, or none.';
       else {
         const k = I.parseKeys(text);
         if (k.error) bad = '"' + text + '": ' + k.error + '.';
@@ -173,31 +172,30 @@
       let rbad = null;
       try { K.parseRanges(rin.value); } catch (e) { rbad = e.message; }
       rin.classList.toggle('bad', !!rbad);
-      problem = problem || bad || (rbad ? (text || 'Input ' + (j + 1)) + ': ' + rbad + '.' : null);
+      problem = problem || bad || (rbad ? (text || 'Keys ' + (j + 1)) + ': ' + rbad + '.' : null);
     });
     const ih = $('inputsHint');
-    ih.textContent = problem || (rows.children.length ? 'A try only ever puts in inputs from this list (written as in the input editor: wd is W and D together, none is no keys).'
-      : 'No inputs yet: add the keys a try may hold together, like wd.');
-    ih.className = 'hint grow' + (problem || !rows.children.length ? ' bad' : '');
+    ih.textContent = problem || (rows.children.length ? 'WD is W and D together. Write NONE for no keys.' : 'Add the keys it may hold together, like WD.');
+    ih.className = 'hint' + (problem || !rows.children.length ? ' bad' : '');
     // Iterations is the random search's: the exhaustive one goes until every pattern is tried or you stop it
     const exh = s.search === 'exhaustive';
     for (const e of document.querySelectorAll('.r-only')) e.classList.toggle('hidden', exh);
-    $('threads').title = 'Physics workers at once (0: ' + ((state && state.threadsAuto) || 'auto') + ', from this computer\'s cores)';
+    $('threads').title = '0 picks ' + ((state && state.threadsAuto) || 'a number') + ' for this computer';
     const sh = $('searchHint');
     sh.className = 'hint';
     const auto = (state && state.threadsAuto) || 1, T = s.threads || auto;
     if (exh) {
       const x = state && state.exhaustive;
       if (!x || x.error) { sh.textContent = x && x.error ? x.error : ''; sh.className = 'hint bad'; }
-      else if (x.total <= 1) { sh.textContent = 'Nothing to try: list an input that differs from the run, with times inside the window.'; sh.className = 'hint bad'; }
+      else if (x.total <= 1) { sh.textContent = 'Nothing to try. Add keys that differ from the run in that time.'; sh.className = 'hint bad'; }
       else {
-        let t = patterns(x.total, x.bits) + ' (' + fmtInt(x.ticks) + ' ms that can change, up to ' + x.most + ' choices at each)';
+        let t = patterns(x.total, x.bits) + ' to try';
         // the last run's speed, per thread, times the threads this one would have
-        if (lastRate) t += ' · ' + allTaking(x, lastRate.rate / lastRate.threads * Math.min(T, x.total)) + ' at the last speed';
-        sh.textContent = t + '. Threads: ' + T + (s.threads ? '' : ' (auto)') + '. It goes until they are all tried or you stop it.';
+        if (lastRate) t += ', ' + allTaking(x, lastRate.rate / lastRate.threads * Math.min(T, x.total)) + ' at the last speed';
+        sh.textContent = t + '.';
       }
-    } else sh.textContent = s.populations + (s.populations === 1 ? ' population' : ' populations') + ' on ' + T + ' thread' + (T === 1 ? '' : 's') + (s.threads ? '' : ' (auto)')
-      + ' · ' + (s.iterations > 0 ? fmtInt(s.iterations) + ' tries each' : 'until you stop it') + '.';
+    } else sh.textContent = '';
+    if (window.TASPowerSay) window.TASPowerSay(T);
   }
   const duration = (sec) => (sec < 90 ? Math.max(1, Math.round(sec)) + ' s' : sec < 5400 ? Math.round(sec / 60) + ' min' : sec < 172800 ? (sec / 3600).toFixed(1) + ' h'
     : sec < 63072000 ? Math.round(sec / 86400) + ' days' : fmtInt(sec / 31557600) + ' years');
@@ -215,6 +213,15 @@
     e.addEventListener('input', settingsChanged);
     e.addEventListener('change', settingsChanged);
   }
+  const more = (on) => { $('paneBrute').classList.toggle('more', on); $('advanced').textContent = on ? 'Fewer options' : 'More options'; };
+  let advanced = false;
+  try { advanced = localStorage.getItem('tas-brute-more') === '1'; } catch { }
+  more(advanced);
+  $('advanced').addEventListener('click', () => { advanced = !advanced; more(advanced); try { localStorage.setItem('tas-brute-more', advanced ? '1' : ''); } catch { } });
+  $('around').addEventListener('click', () => {
+    $('tS').value = Math.max(0, time - 500); $('tE').value = time + 500; $('tC').value = time + 1500;
+    settingsChanged();
+  });
   for (const b of document.querySelectorAll('button.now')) b.addEventListener('click', () => { $(b.dataset.for).value = time; settingsChanged(); });
 
   // number fields: the wheel steps them (Shift ×10, Ctrl ×0.1), without having to click in first
@@ -242,7 +249,7 @@
   // never in the field being typed in: a field keeps the keyboard, and a click never lands on a rebuild.
   const byId = (id) => (state ? state.objectives.find((o) => o.id === id) : null);
   const selectedObj = () => byId(state && state.selected);
-  const labelOf = (o) => (o.kind === 'box' ? o.name || (o.nogo ? 'No-go' : 'Trigger') : o.label);
+  const labelOf = (o) => (o.kind === 'box' ? o.name || (o.nogo ? 'Keep-out box' : 'Target box') : o.label);
   function colorOf(o) { return !o.enabled ? COLORS.off : o.kind === 'cp' ? COLORS.cp : o.kind === 'fin' ? COLORS.fin : o.nogo ? COLORS.nogo : COLORS.trigger; }
   function renderObjectives() { renderList(); syncEditor(); }
 
@@ -261,7 +268,7 @@
       const row = el('div', 'obj-item' + (id === state.selected ? ' sel' : '') + (o.enabled ? '' : ' off'));
       row.dataset.id = id;
       const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!o.enabled;
-      cb.title = o.enabled ? 'In use: click to leave it out' : 'Left out: click to use it';
+      cb.title = o.enabled ? 'Click to leave it out' : 'Click to use it';
       cb.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const x = byId(id); if (x) x.enabled = cb.checked;
@@ -299,10 +306,9 @@
     if (o.kind !== 'box') {
       const n = o.kind === 'cp' ? state.track.shared[o.k] : state.track.finishes;
       box.appendChild(el('div', 'about', o.kind === 'cp'
-        ? 'Checkpoint ' + (o.k + 1) + ': the game\'s own' + (n > 1 ? ', ' + n + ' gates (reaching any one counts, the nearest is aimed for)' : '') + '. It counts when the game registers it.'
-        : 'The finish' + (n > 1 ? ' (' + n + ' lines: any one counts)' : '') + '. It counts when the game registers it.'));
-      box.appendChild(el('div', 'about dim', 'It keeps its place among the checkpoints and the finish; trigger boxes can go anywhere around it. Its hitbox shows in yellow (green: the finish) while this window is open.'));
-      return;
+        ? 'The track\'s own checkpoint' + (n > 1 ? ' with ' + n + ' gates, and any of them counts' : '') + '. Untick it to leave it out.'
+        : 'The track\'s finish' + (n > 1 ? ' with ' + n + ' lines, and any of them counts' : '') + '. Untick it to leave it out.'));
+            return;
     }
     const id = o.id, cur = () => byId(id);
     const bound = [];                 // [element, its value now, a checkbox?]: shown again when the game says otherwise
@@ -331,14 +337,14 @@
       });
       l.append(r, ' ' + label); return l;
     };
-    kind.append(mk('Trigger', false), mk('No-go', true));
+    kind.append(mk('Go through it', false), mk('Stay out of it', true));
     box.appendChild(kind);
     let same = null;
     if (!o.nogo) {
       const l = el('label', 'check');
       same = el('input'); same.type = 'checkbox';
       same.addEventListener('change', () => { const x = cur(); if (x) x.same = same.checked; send({ type: 'set', objectives: [{ id, same: same.checked }] }); renderList(); });
-      l.append(same, ' Same order as the one above (either counts)');
+      l.append(same, ' This or the one above it, either counts');
       box.appendChild(l);
       bound.push([same, () => !!cur().same, true]);
     }
@@ -368,12 +374,12 @@
       xyz.append(l, field(prop, 0, step, min), field(prop, 1, step, min), field(prop, 2, step, min));
     };
     rowOf('Position', 'c', '0.1');
-    rowOf('Turn °', 'rot', '1', null, 'yaw (about up), pitch, roll — in degrees');
+    rowOf('Turn', 'rot', '1', null, 'yaw (about up), pitch, roll — in degrees');
     rowOf('Size', 'size', '0.1', '0.05');
     box.appendChild(xyz);
-    box.appendChild(el('div', 'hint', 'Turn: yaw, pitch, roll. Size: width, height, depth (metres). The wheel changes a number (Shift ×10, Ctrl ×0.1). Delete removes the picked box.'));
+    box.appendChild(el('div', 'hint', 'Size is width, height and depth in metres. Turn is in degrees. The mouse wheel changes a number.'));
     const btns = el('div', 'row');
-    const put = el('button', 'small', 'Put at car'), turn = el('button', 'small', 'Turn to car'), del = el('button', 'small', 'Delete');
+    const put = el('button', '', 'Move to car'), turn = el('button', '', 'Turn like car'), del = el('button', '', 'Delete');
     put.title = 'Move it to where the car is at the replay\'s moment, facing the way it drives';
     turn.title = 'Keep it where it is, turned the way the car drives at the replay\'s moment';
     del.title = 'Remove it (the Delete key does too)';
@@ -418,10 +424,9 @@
   }
   function addResult(r) {
     const stick = atBottom();
-    const who = r.start ? 'Start' : 'P' + (r.pop + 1);
-    const tail = r.start ? '' : '   after ' + fmtInt(r.tries) + (r.tries === 1 ? ' try' : ' tries') + ' · ' + (r.at / 1000).toFixed(1) + ' s';
-    const d = el('div', r.start ? 'start' : !r.clean ? 'nogo' : r.overall ? 'gold' : '', who.padEnd(6) + r.text + tail);
-    d.title = r.start ? 'Click: the inputs the bruteforce started from, back on the car' : 'Click: these inputs on the car' + (r.overall ? ' (an overall best)' : '');
+    const d = el('div', r.start ? 'start' : !r.clean ? 'nogo' : r.overall ? 'gold' : '', r.text);
+    d.appendChild(el('small', '', r.start ? 'The run it started from' : 'After ' + (r.at / 1000).toFixed(1) + ' s and ' + fmtInt(r.tries) + (r.tries === 1 ? ' try' : ' tries') + (readSettings().populations > 1 ? ', search ' + (r.pop + 1) : '')));
+    d.title = 'Put this run on the car';
     d.dataset.n = r.n;
     d.addEventListener('click', () => send({ type: 'apply', n: r.n }));
     lines.set(r.n, d);
@@ -434,16 +439,15 @@
     for (const d of lines.values()) { const c = d.querySelector('.chk'); if (c) c.remove(); }
     const d = lines.get(v.n);
     if (!d) return;
-    const c = el('span', 'chk' + (v.pending ? ' wait' : v.ok ? '' : ' no'), v.pending ? 'checking…' : v.ok ? '✓ the same in the game' : '✗ ' + (v.detail || 'different in the game'));
+    const c = el('span', 'chk' + (v.pending ? ' wait' : v.ok ? '' : ' no'), v.pending ? 'checking…' : v.ok ? '✓ checked in the game' : '✗ ' + (v.detail || 'different in the game'));
     c.title = v.pending ? 'The Replay Editor is running these inputs from the start' : v.ok ? 'The Replay Editor\'s own run of these inputs, from the start, scores exactly the same' : 'Please report this: the result did not replay the same';
     d.appendChild(c);
   }
   function showProgress(r) {
     if (!r) { $('progress').textContent = ''; return; }
-    let t = fmtInt(r.tries) + ' tries · ' + fmtInt(r.rate) + '/s · ' + r.msPerTry.toFixed(2) + ' ms a try';
-    if (r.total > 1e15) t += ' · of ' + patterns(r.total, r.bits);
-    else if (r.total) t += ' · ' + (100 * r.tries / r.total).toFixed(r.tries / r.total < 0.1 ? 2 : 1) + ' % of ' + fmtInt(r.total);
-    if (r.repeats) t += ' · ' + fmtInt(r.repeats) + ' repeats skipped';
+    let t = fmtInt(r.tries) + ' tries, ' + fmtInt(r.rate) + ' a second';
+    if (r.total > 1e15) t += ', of ' + patterns(r.total, r.bits);
+    else if (r.total) t += ', ' + (100 * r.tries / r.total).toFixed(r.tries / r.total < 0.1 ? 2 : 1) + ' % of ' + fmtInt(r.total);
     $('progress').textContent = t;
     if (r.tries > 50 && r.threads > 0) lastRate = { rate: r.rate, threads: r.threads };
   }
@@ -493,9 +497,7 @@
         break;
       case 'started':
         log.textContent = ''; lines.clear(); haveResults = false;
-        addInfo('Started on ' + msg.carName + ': changes from ' + fmtTime(msg.S) + ' to ' + fmtTime(msg.E) + ' s, scored at ' + fmtTime(msg.C) + ' s'
-          + (msg.speed === 'signed' ? ' (signed speed)' : '') + ' — '
-          + (msg.search === 'exhaustive' ? 'every pattern (' + count(msg.total, msg.bits) + ')' : msg.pops + (msg.pops === 1 ? ' population' : ' populations')) + ' on ' + msg.threads + (msg.threads === 1 ? ' thread' : ' threads'));
+        addInfo('Changing ' + (msg.carName === 'TAS' ? 'your TAS' : msg.carName) + ' from ' + fmtTime(msg.S) + ' to ' + fmtTime(msg.E) + ' s. Every new best shows here. Click one to put it on the car.');
         setRunning(true);
         break;
       case 'result': addResult(msg.line); break;

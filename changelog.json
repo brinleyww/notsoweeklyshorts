@@ -1,5 +1,15 @@
 [
     {
+        "version": "v15.48",
+        "changes": [
+            "The TAS tool has a new layout: its panel sits at the right and the game makes room for it, so nothing is covered. Drag its edge to resize it, or press Hide",
+            "The TAS tool opens by itself when you open a track in it, its buttons say what they do, and the main button always stays at the bottom",
+            "New key timeline in the TAS tool: see when each key is held, and drag it to move through the run",
+            "Click W, A, S, D or R in the TAS tool to hold or let go of a key from that moment. The car drives your changes as soon as you stop typing",
+            "The TAS tool's telemetry is now off until you turn it on under View"
+        ]
+    },
+    {
         "version": "v15.47",
         "changes": [
             "New TAS button in the main menu: write a run key press by key press, watch it next to runs from the leaderboard, and let the bruteforce look for faster inputs. It's PolyTrack TAS by hwadz, now on NSWS",

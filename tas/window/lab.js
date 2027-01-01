@@ -17,11 +17,11 @@
         ["every", "Decides every (ms)", 5, 100, 5, "Shorter is finer control, and slower to learn"],
         ["long", "Practice drives (s)", 1, 60, 1, "How long a practice drive that starts part of the way in lasts"],
         ["lost", "Lost when off by (m)", 3, 200, 1, "How far off the way a practice drive may go before it ends"],
-        ["fresh", "From the start (share)", 0.05, 1, 0.05, "Share of practice drives that start at the track's start"],
+        ["fresh", "Share from the start", 0.05, 1, 0.05, "Share of practice drives that start at the track's start"],
     ];
     const LEARN = [
         ["batch", "Decisions a turn", 1000, 5e5, 1000],
-        ["gpuBatch", "On the GPU", 1000, 1e6, 1000],
+        ["gpuBatch", "On the graphics card", 1000, 1e6, 1000],
         ["passes", "Passes over them", 1, 20, 1],
         ["parts", "Parts per pass", 1, 64, 1],
         ["rate", "Learning rate", 1e-5, 1e-2, 1e-5],
@@ -134,9 +134,11 @@
             load.classList.toggle("off", load.disabled);
         }
         for (const s of document.querySelectorAll(".gpu")) {
-            s.textContent = gpu ? "Use the GPU (" + state.gpu + ")" : "No GPU this browser can use";
+            s.textContent = gpu ? "Use the graphics card (" + state.gpu + ")" : "This browser can't use a graphics card";
             s.title = s.textContent;
         }
+        window.TASPowerSay?.();
+        $("aPowerSay").textContent = power(p.ai.threads, p.ai);
         for (const [key, box] of fields) {
             if (box !== document.activeElement) box.value = p.set[key];
             box.disabled = !!c?.going;
@@ -144,22 +146,29 @@
         $("aiCopy").checked = p.set.copy;
         $("aiLive").checked = p.live;
         for (const e of document.querySelectorAll("input[name=aiFrom], #aiCopy, #aThreads, #aGpu")) e.disabled = !!c?.going || (e.id === "aGpu" && !gpu) || (e.id === "aiCopy" && own());
-        $("aiCar").textContent = state.car ? state.car.name + (state.car.finish === null ? " (does not finish)" : " " + secs(state.car.finish)) : "none";
+        $("aiCar").textContent = state.car ? (state.car.name === "TAS" ? "your TAS" : state.car.name) + (state.car.finish === null ? " (does not finish)" : " " + secs(state.car.finish)) : "none";
 
         const f = state.feed;
-        $("feedHint").textContent = !f ? "" : f.note || (f.tries ? "GPU: " + count(f.tries) + " tried, " + count(f.rate) + " a second" + (f.going ? "" : " (stopped)") : f.going ? "Getting the GPU ready…" : "");
+        $("feedHint").textContent = !f ? "" : f.note || (f.tries ? "Graphics card: " + count(f.tries) + " tries" + (f.going ? ", " + count(f.rate) + " a second" : "") : f.going ? "Getting the graphics card ready…" : "");
 
         $("aiStart").disabled = !c || c.going;
-        $("aiStart").textContent = c?.learned && !c.going ? "Go on" : "Start";
+        $("aiStart").textContent = c?.learned && !c.going ? "Keep training" : "Start training";
         $("aiStop").disabled = !c?.going;
         $("aiBest").disabled = !best();
         $("aiSave").disabled = !c?.learned;
         $("aiForget").disabled = !c?.learned;
         $("aiOpen").disabled = !c || c.going;
+        $("paneAi").classList.toggle("fresh", !(c?.chart?.length > 1) && !state.results.length);
         say(c);
         log();
         if (W.view === "ai") chart(c?.chart ?? []);
     }
+    const power = (threads, p) => threads + (threads === 1 ? " thread" : " threads") + ", " + p.cpu + "%" + (state.gpu && p.gpu ? ", graphics card " + p.gpuLoad + "%" : "");
+    let bruteThreads = 0;
+    window.TASPowerSay = (n) => {
+        bruteThreads = n ?? bruteThreads;
+        if (state && bruteThreads) $("bPowerSay").textContent = power(bruteThreads, state.prefs.brute);
+    };
     function say(c) {
         const out = [], t = c?.last, gap = (ms) => (c.par >= 0 ? " (" + (ms <= c.par ? "−" : "+") + secs(Math.abs(ms - c.par)) + " s)" : "");
         const line = (cls, ...bits) => {
@@ -170,7 +179,7 @@
         if (noted) line("bad", noted);
         if (c?.note) line(c.going ? "" : "bad", c.note);
         if (c?.gpuNote) line("", c.gpuNote);
-        if (!t && !c?.note && !noted) line("", "A small neural network drives the track over and over, and leans towards what got it further, sooner (PPO). Its runs are driven in the exact physics, and stay on this computer.");
+        if (!t && !c?.note && !noted) line("", "A small neural network drives the track over and over and learns what gets it further, sooner. It works on this computer only.");
         if (t?.phase === "copy") line("", "Copying the run: presses the same keys ", (t.right * 100).toFixed(0) + "%", " of the time");
         else if (t) {
             line("", "Turn ", String(t.turn), ": ", t.finished + " of " + t.episodes, " drives reached the finish, at ", (t.pace * 100).toFixed(0) + "%", c.par >= 0 ? " of the run's pace" : " of the pace it was guessed at");
@@ -188,8 +197,9 @@
         box.replaceChildren(...state.results.map((r) => {
             const d = el("div", r.start ? "start" : r === top ? "gold" : "");
             d.textContent = r.start
-                ? "start   the TAS car's inputs from before"
-                : (r.at / 1000).toFixed(0).padStart(5) + " s  " + (r.finish >= 0 ? "finish " + secs(r.finish) : r.along.toFixed(0) + " m along") + (r.from ? "  (the run's own start, the AI from " + secs(r.from) + ")" : "  (the AI from the start)");
+                ? "Your TAS from before"
+                : r.finish >= 0 ? "Finish " + secs(r.finish) : "Gets " + r.along.toFixed(0) + " m";
+            if (!r.start) d.append(el("small", "", "After " + (r.at / 1000).toFixed(0) + " s. " + (r.from ? "The AI drives from " + secs(r.from) : "The AI drives all of it")));
             d.title = "Put this on the TAS car";
             d.addEventListener("click", () => send({ type: "apply", n: r.n }));
             return d;
@@ -218,7 +228,7 @@
         g.setLineDash([]);
         g.fillStyle = "#bac5ee";
         g.fillText("the run's pace", 6, y(1) - 5);
-        g.fillText("green: drives that finish", w - g.measureText("green: drives that finish").width - 6, h - 8);
+        g.fillText("green is how many finish", w - g.measureText("green is how many finish").width - 6, h - 8);
         g.strokeStyle = "#ffdd33";
         g.lineWidth = 2;
         g.beginPath();

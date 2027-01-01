@@ -177,93 +177,88 @@
         }
     }
 
-    // ---- The tool's own window (tas/window/): a panel over the game ----
+    // ---- The tool's own window (tas/window/): docked at the right, with the game beside it ----
     const panel = (() => {
-        let box = null;
-        let chan = null;
-        let wanted = "inputs";
-        let early = [];
+        const realWidth = Object.getOwnPropertyDescriptor(window, "innerWidth").get.bind(window);
+        const MIN = 380, GAME = 480;
+        let box = null, handle = null, chan = null;
+        let wanted = null, early = [], on = false, taken = 0, later = 0;
         const hear = { editor: [], brute: [], ai: [] };
-        const keep = (r) => localStorage.setItem("tas-panel", JSON.stringify(r));
-        const rect = () => {
-            let r = {};
-            try {
-                r = JSON.parse(localStorage.getItem("tas-panel")) ?? {};
-            } catch {}
-            // Between the Replay Editor's own boxes, where the screen has room for that.
-            const w = Math.min(Math.max(r.w || innerWidth - 740, 560), innerWidth - 16);
-            const h = Math.min(Math.max(r.h || innerHeight * 0.68, 360), innerHeight - 16);
-            return { w, h, x: Math.min(Math.max(r.x ?? innerWidth - w - 312, 128 - w), innerWidth - 120), y: Math.min(Math.max(r.y ?? 8, 0), innerHeight - 40) };
+        const kept = (k) => localStorage.getItem("tas-dock-" + k);
+        // The game sizes itself by this.
+        Object.defineProperty(window, "innerWidth", { get: () => realWidth() - taken, configurable: true });
+
+        const width = () => {
+            const all = realWidth(), w = +kept("width") || Math.min(560, Math.max(420, all * 0.3));
+            return Math.round(Math.min(Math.max(w, MIN), Math.max(all - GAME, Math.min(all, MIN))));
         };
-        const place = () => {
-            const r = rect();
-            Object.assign(box.style, { left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" });
-        };
-        function drag(e, kind) {
+        function place(soon) {
+            const w = width();
+            if (box) box.style.width = w + "px";
+            if (handle) handle.hidden = !box || on;
+            clearTimeout(later);
+            if (soon) later = setTimeout(give, 60);
+            else give();
+        }
+        // The game gets what the panel leaves, unless that is too little to play in: then the panel covers it.
+        function give() {
+            const w = box && on && realWidth() - width() >= GAME - 60 ? width() : 0;
+            if (w === taken) return;
+            taken = w;
+            document.documentElement.style.setProperty("--tas-dock", w + "px");
+            window.dispatchEvent(new Event("resize"));
+        }
+        function drag(e) {
             if (e.button) return;
             e.preventDefault();
-            const s = rect(), x0 = e.clientX, y0 = e.clientY, grip = e.currentTarget;
-            grip.setPointerCapture(e.pointerId);
+            const from = width(), x = e.clientX, edge = e.currentTarget;
+            edge.setPointerCapture(e.pointerId);
             box.classList.add("moving");
             const move = (m) => {
-                const dx = m.clientX - x0, dy = m.clientY - y0, r = { ...s };
-                if (kind === "move") (r.x += dx), (r.y += dy);
-                if (kind.includes("r")) r.w = Math.max(520, s.w + dx);
-                if (kind.includes("b")) r.h = Math.max(360, s.h + dy);
-                if (kind.includes("l")) (r.w = Math.max(520, s.w - dx)), (r.x = s.x + s.w - r.w);
-                keep(r);
+                localStorage.setItem("tas-dock-width", String(Math.max(MIN, from + x - m.clientX)));
+                place(true);
+            };
+            edge.addEventListener("pointermove", move);
+            edge.addEventListener("lostpointercapture", () => {
+                box?.classList.remove("moving");
+                edge.removeEventListener("pointermove", move);
                 place();
-            };
-            const up = () => {
-                box.classList.remove("moving");
-                grip.removeEventListener("pointermove", move);
-            };
-            grip.addEventListener("pointermove", move);
-            grip.addEventListener("lostpointercapture", up, { once: true });
+            }, { once: true });
         }
-        function build() {
-            const style = document.createElement("style");
-            style.textContent = `
-#tas-panel{position:fixed;z-index:50;display:flex;flex-direction:column;background:#192042;border:1px solid #0f1533;border-radius:2px;box-shadow:0 6px 24px rgba(8,12,32,.45);box-sizing:border-box;pointer-events:auto;}
-#tas-panel>.bar{display:flex;align-items:center;height:34px;flex-shrink:0;padding:0 0 0 17px;background:#28346a;color:#fff;cursor:move;user-select:none;touch-action:none;}
-#tas-panel>.bar>span{flex:1;font-size:17px;font-style:normal;}
-#tas-panel>.bar>button{align-self:stretch;width:40px;border:0;background:none;color:#bac5ee;font-size:20px;font-style:normal;line-height:1;cursor:pointer;}
-#tas-panel>.bar>button:hover,#tas-panel>.bar>button:focus-visible{background:#c33;color:#fff;}
-#tas-panel>iframe{flex:1;min-height:0;border:0;background:#192042;}
+        const style = document.createElement("style");
+        style.textContent = `
+body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!important;height:100%;overflow:hidden;}
+#tas-panel{position:fixed;z-index:50;top:0;right:0;bottom:0;box-sizing:border-box;background:#171f45;border-left:2px solid #0b1030;pointer-events:auto;}
+#tas-panel.off{visibility:hidden;}
+#tas-panel>iframe{display:block;width:100%;height:100%;border:0;}
 #tas-panel.moving>iframe{pointer-events:none;}
-#tas-panel>.edge{position:absolute;touch-action:none;}
-#tas-panel>.r{top:34px;right:-4px;bottom:8px;width:8px;cursor:ew-resize;}
-#tas-panel>.l{top:34px;left:-4px;bottom:8px;width:8px;cursor:ew-resize;}
-#tas-panel>.b{left:8px;right:8px;bottom:-4px;height:8px;cursor:ns-resize;}
-#tas-panel>.rb{right:-5px;bottom:-5px;width:16px;height:16px;cursor:nwse-resize;}
-#tas-panel>.lb{left:-5px;bottom:-5px;width:16px;height:16px;cursor:nesw-resize;}`;
-            document.head.appendChild(style);
+#tas-panel>.edge{position:absolute;z-index:1;top:0;bottom:0;left:-7px;width:12px;cursor:ew-resize;touch-action:none;}
+#tas-panel>.edge::after{content:"";position:absolute;top:0;bottom:0;left:5px;width:3px;background:#ffdd33;opacity:0;transition:opacity .12s;}
+#tas-panel>.edge:hover::after,#tas-panel.moving>.edge::after{opacity:1;}
+#tas-handle{position:fixed;z-index:50;right:0;top:45%;padding:18px 9px;border:0;border-radius:4px 0 0 4px;background:#ffdd33;color:#131a3a;font:18px/1 ForcedSquare,sans-serif;font-style:normal;writing-mode:vertical-rl;cursor:pointer;pointer-events:auto;}
+#tas-handle:hover{background:#ffe974;}
+#tas-handle[hidden]{display:none;}`;
+        document.head.appendChild(style);
+
+        function build() {
             box = document.createElement("div");
             box.id = "tas-panel";
-            const bar = document.createElement("div");
-            bar.className = "bar";
-            const name = document.createElement("span");
-            name.textContent = "PolyTrack TAS by hwadz";
-            const x = document.createElement("button");
-            x.type = "button";
-            x.textContent = "×";
-            x.title = "Close this window (the keys open it again)";
-            x.addEventListener("click", close);
-            x.addEventListener("pointerdown", (e) => e.stopPropagation());
-            bar.append(name, x);
-            bar.addEventListener("pointerdown", (e) => drag(e, "move"));
+            box.className = "off";
             const frame = document.createElement("iframe");
-            frame.title = "TAS window";
+            frame.title = "TAS tools";
             frame.src = SITE + "tas/window/window.html";
-            box.append(bar, frame);
-            for (const k of ["r", "l", "b", "rb", "lb"]) {
-                const g = document.createElement("div");
-                g.className = "edge " + k;
-                g.addEventListener("pointerdown", (e) => drag(e, k));
-                box.appendChild(g);
-            }
-            document.body.appendChild(box);
-            place();
+            const edge = document.createElement("div");
+            edge.className = "edge";
+            edge.title = "Drag to resize. Double-click for the usual size";
+            edge.addEventListener("pointerdown", drag);
+            edge.addEventListener("dblclick", () => (localStorage.removeItem("tas-dock-width"), place()));
+            box.append(frame, edge);
+            handle = document.createElement("button");
+            handle.id = "tas-handle";
+            handle.textContent = "TAS tools";
+            handle.title = "Show the tools";
+            handle.addEventListener("click", () => show(true));
+            document.body.append(box, handle);
             const hello = (e) => {
                 if (e.source !== frame.contentWindow || e.data !== "tas-window") return;
                 window.removeEventListener("message", hello);
@@ -275,14 +270,28 @@
             };
             window.addEventListener("message", hello);
         }
+        // Whether its bruteforce part shows: that puts the boxes in the game, which go while the panel is hidden.
+        let boxes = false;
+        function show(yes) {
+            on = yes;
+            localStorage.setItem("tas-dock-hidden", yes ? "" : "1");
+            box.classList.toggle("off", !yes);
+            for (const fn of hear.brute) fn({ type: "shown", on: yes && boxes });
+            place();
+            if (!yes) window.focus();
+        }
         function take(m) {
             if (m.ready) {
-                chan.port1.postMessage({ show: wanted });
+                if (wanted) chan.port1.postMessage({ show: wanted });
                 for (const q of early) chan.port1.postMessage(q);
                 early = null;
-            } else if (m.to) for (const fn of hear[m.to]) fn(m.msg);
-            else if (m.set) m.value == null ? localStorage.removeItem(m.set) : localStorage.setItem(m.set, m.value);
+            } else if (m.to) {
+                if (m.to === "brute" && m.msg?.type === "shown") m.msg.on = (boxes = m.msg.on) && on;
+                for (const fn of hear[m.to]) fn(m.msg);
+            } else if (m.set) m.value == null ? localStorage.removeItem(m.set) : localStorage.setItem(m.set, m.value);
             else if (m.focusGame) window.focus();
+            else if (m.hide) show(false);
+            else if (m.key) window.dispatchEvent(new KeyboardEvent(m.key.type === "keyup" ? "keyup" : "keydown", { ...m.key, bubbles: true, cancelable: true }));
             else if (m.copy != null) tell("copy", { text: m.copy });
             else if (m.file) ask("file", m.file).then((name) => chan?.port1.postMessage({ n: m.n, name }), () => chan?.port1.postMessage({ n: m.n, name: null }));
         }
@@ -290,19 +299,29 @@
             if (!box) return;
             chan?.port1.close();
             box.remove();
-            box = chan = null;
+            handle.remove();
+            box = handle = chan = wanted = null;
+            on = boxes = false;
             early = [];
+            place();
             for (const k in hear) for (const fn of hear[k]) fn({ type: "closed" });
             window.focus();
         }
         window.addEventListener("resize", () => box && place());
         return {
+            /** With a track open: the panel as it was left, shown or hidden. */
+            enter() {
+                if (!box) build();
+                show(!kept("hidden"));
+            },
             open(part) {
                 wanted = part;
                 if (!box) build();
                 else if (!early) chan.port1.postMessage({ show: part });
+                if (!on) show(true);
                 box.querySelector("iframe").focus();
             },
+            shown: () => on,
             send: (to, msg) => box && (early ? early.push({ to, msg }) : chan.port1.postMessage({ to, msg })),
             on: (to, fn) => hear[to].push(fn),
             close,
@@ -398,6 +417,9 @@
     }
     const TOP_CSS = `
 .tas-top{flex-shrink:0;}
+#ui .button.tas-open{font-size:32px;line-height:1.2;white-space:nowrap;}
+#ui .button.tas-open>img{width:30px;height:30px;margin:0 10px -4px 0;}
+#ui .button.tas-open.busy{opacity:.6;pointer-events:none;}
 .tas-mine{position:fixed;inset:64px 0 0 0;z-index:20;display:flex;flex-direction:column;gap:10px;padding:16px max(16px,calc(50% - 420px));background:var(--surface-color);color:var(--text-color);pointer-events:auto;}
 .tas-mine>.head{display:flex;gap:10px;}
 .tas-mine input{flex:1;min-width:0;padding:0 14px;border:0;font:inherit;font-size:22px;color:inherit;background:var(--surface-tertiary-color);}
@@ -416,6 +438,11 @@
             ctx.play.style.display = ctx.watch.style.display = "none";
             page.call(this, { ...ctx, trackData: from?.trackData, type: from?.type });
             const b = ctx.root.querySelector(".tas-open");
+            // Where the game's Play button was.
+            if (b && b.parentNode !== ctx.play.parentNode) {
+                b.className = ctx.play.className + " tas-open";
+                ctx.play.before(b);
+            }
             if (b && window.__nswsRocketTrack?.(ctx.trackId)) {
                 b.disabled = true;
                 b.title = "The TAS tool can't do Rocket League tracks yet";
