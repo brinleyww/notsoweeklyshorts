@@ -2,7 +2,7 @@
 // (credited on the tool's page); what is new here is that a car steps the way the site's own simulation steps it,
 // so Better Editor blocks and Royale resets work, and that a try can come from the graphics card.
 // Loaded by simulation_worker.bundle.js in a worker named tas-lane or tas-brute, inside the tool's sealed frame only.
-importScripts("tas/tas-brute-core.js");
+importScripts("tas/tas-brute-core.js", "tas/tas-fx.js");
 (() => {
 const I = self.__nswsSimInternals, t = I.module, e = I.cars, i = I.stateAddr, Qa = I.Recording, tr = I.Controls, Ki = { UpdateResult: I.UpdateResult };
 const own = onmessage;
@@ -10,21 +10,29 @@ onmessage = (ev) => { const d = ev.data; d && d.__tas ? __tasMsg(d) : own(ev); }
 
 /* What a car's state holds outside the physics' memory: Better Editor's record of it, and how far Royale's resets are. */
 function __tasOwn(c) {
-  const r = I.royale.get(c.id);
-  return { tm: I.active.has(c.id) ? self.TM.fxSave(c.id) : null, royale: r ? r.passed : 0 };
+  const r = I.royale.get(c.id), fx = __tasFxOf(c);
+  return { tm: fx ? null : I.active.has(c.id) ? self.TM.fxSave(c.id) : null, fx: fx ? fx.save() : null, royale: r ? r.passed : 0 };
 }
 function __tasOwnBack(c, o) {
+  if (null != o.fx) __tasFxOf(c).load(o.fx);
   if (null != o.tm) self.TM.fxLoad(c.id, o.tm);
   const r = I.royale.get(c.id);
   if (r) r.passed = o.royale;
 }
+/* Better Editor's effects on this car when the fast frame makes them (tas-fx.js). */
+function __tasFxOf(c) { const F = self.__tasFastOn; return F && F.fx && F.car === c.id ? F.fx : null; }
 /* One frame for the bruteforce, its state left at i. An ordinary track's car needs nothing but the physics' own call. */
 const KEYS = { up: !1, right: !1, down: !1, left: !1, reset: !1, rocket: 0 };
 // The state's 227 bytes and the 9 of the modes after them (i is a multiple of 8).
 const STATE = { heap: null, words: new Int32Array(59) };
+// The same bytes where the physics left them, for a Better Editor that takes them there (be-fast.js).
+const PLACE = { b: null, v: null, u: null,
+  at() { const b = t.HEAPU8.buffer; if (this.b !== b) { this.b = b; this.v = new DataView(b, i, 236); this.u = new Uint8Array(b, i, 236); } return this; },
+  get view() { return this.at().v; }, get bytes() { return this.at().u; }, slice() { return this.at().u.slice().buffer; } };
 function __tasDrive(c, k) {
   const id = c.id;
   if (!I.active.has(id) && !I.royale.has(id)) return void t._updateCarModel(id, 0 != (1 & k), 0 != (8 & k), 0 != (4 & k), 0 != (2 & k), 0 != (16 & k), i);
+  if (__tasFxOf(c)) { const F = __tasFastMem(self.__tasFastOn); F.keys[0] = k; F.k.run(id, 1, i); return; }
   KEYS.up = 0 != (1 & k); KEYS.left = 0 != (2 & k); KEYS.down = 0 != (4 & k); KEYS.right = 0 != (8 & k); KEYS.reset = 0 != (16 & k);
   if (I.royale.has(id) || I.det.has(id)) {
     const s = I.step(c, KEYS);
@@ -36,6 +44,7 @@ function __tasDrive(c, k) {
   const q = TM.fxControls(id, KEYS), held = TM.fxSkip(id, h);
   if (null != held) { h.set(new Uint8Array(held, 0, 227), i); return; }
   t._updateCarModel(id, !!q.up, !!q.right, !!q.down, !!q.left, !!q.reset, i);
+  if (TM.fxStep.inPlace?.(id)) return void TM.fxStep(id, t.HEAPU8, PLACE);
   let w = STATE.heap;
   if (null == w || w.buffer !== t.HEAPU8.buffer) w = STATE.heap = new Int32Array(t.HEAPU8.buffer);
   const a = STATE.words, o = i >> 2;
@@ -54,10 +63,10 @@ function __tasFastOf(c) {
   if (!P || !m || !P.tab || 'function' == typeof m.then) return null;
   let F = self.__tasFastOn;
   if (!F) {
-    const g = { ray: P.tab.get(482), near: P.tab.get(2), tri: P.tab.get(130), update: t._updateCarModel, wake: P.wake, gate: P.gate, malloc: t._malloc, free: t._free };
+    const g = { ray: P.tab.get(482), near: P.tab.get(2), tri: P.tab.get(130), update: t._updateCarModel, wake: P.wake, gate: P.gate, malloc: t._malloc, free: t._free,
+      atan2: Math.atan2, asin: Math.asin, exp: Math.exp, tan: Math.tan, sin: Math.sin, pow: (a, b) => a ** b, need: (kind, x, y, z) => F.fx.need(kind, x, y, z) };
     const k = new WebAssembly.Instance(m, { g, env: { memory: P.j, table: P.tab, abort() { throw new Error('the fast frame stopped'); } } }).exports;
-    const bytes = k.blockBytes(), block = (t._malloc(bytes + 16384) + 8191) & ~4095;
-    F = self.__tasFastOn = { k, block, p0: (block >> 12) - 1, p1: ((block + bytes) >> 12) + 2, mem: null, res: null, resf: null, keys: null, notes: null };
+    F = self.__tasFastOn = { k, list: self.__tasFx.listOf(m), at: 0, room: 0, block: 0, p0: 0, p1: 0, fx: null, car: -1, mem: null, res: null, resf: null, keys: null, notes: null };
     P.tab.set(482, k.ray); P.tab.set(2, k.near); P.tab.set(130, k.tri);
     t._updateCarModel = k.update;
     // The game's sine (a table of a whole turn with straight lines between) without its two divisions' remainders, where they change nothing.
@@ -74,8 +83,18 @@ function __tasFastOf(c) {
     Math.sqrt = (x) => root(x);
     if (/^\(\.\.\.t\) ?=> ?\{\s*let e = 0;/.test(String(Math.hypot))) Math.hypot = (a, b, c = 0, d = 0) => root(a * a + b * b + c * c + d * d);
   }
+  const own = F.k.blockBytes(), parts = I.active.has(c.id) && !I.royale.has(c.id) && !I.det.has(c.id) && I.sines.length === 360 ? self.__tasFx.partsOf(self.TM, c.id) : null;
+  const bytes = own + (parts ? self.__tasFx.Fx.bytes(F.k, F.list, parts) : 0);
+  if (bytes > F.room) {
+    if (F.at) t._free(F.at);
+    F.at = t._malloc(bytes + 16384); F.room = bytes; F.mem = null;
+    F.block = (F.at + 8191) & ~4095; F.p0 = (F.block >> 12) - 1; F.p1 = ((F.block + bytes) >> 12) + 2;
+  }
   F.k.setup(F.block, I.carPointer(c.id));
   F.k.bind(c.id);
+  F.car = c.id; F.fx = null;
+  if (parts) F.fx = new self.__tasFx.Fx(F.k, F.list, parts, () => t.HEAPU8, F.block + own, I.sines);
+  else F.k.fxSetup(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
   return F;
 }
 /** Where its many frames in one call are to watch for the car (the tracker's spots). */
@@ -224,7 +243,7 @@ function __tasBruteMsg(m) {
   if ('brute-stop' === m.__tas) { if (S0.B) { S0.B.stopped = !0; postMessage({ __tas: 'brute-stopped', id: S0.B.id }); } return; }
   if ('brute-best' === m.__tas) {
     const B = S0.B, p = B && B.pops.find((x) => x.id === m.pop);
-    if (p && K.better(m.score, p.score)) { __tasBruteDrop(B, p); p.win = new Uint8Array(m.win); p.score = m.score; }
+    if (p && K.better(m.score, p.score)) { if (p.was) __tasBruteDrop(B, p); else if (p.snaps) { p.was = { win: p.win, snaps: p.snaps }; p.snaps = null; } p.win = new Uint8Array(m.win); p.score = m.score; }
     return;
   }
   // the share of the time this worker may keep the processor busy
@@ -251,7 +270,7 @@ function __tasBruteMsg(m) {
     tries: 0, frames: 0, skipped: 0, keeps: 0, busy: 0, restore: 0, lastReport: 0, port: null, scratch: null,
     marks: new Uint8Array(P.tasmarks.buffer), marks32: new Uint32Array(P.tasmarks.buffer), sp: P.tassp, sp0: 0,
     state: null, gen: 0, cap: 0, tgt: null, slot: null, done: null, pool: [], fulls: 0, traps: 0, lastTrap: null, mismatches: 0,
-    check: !!m.check, checked: 0, badPages: 0,
+    check: !!m.check, checked: 0, badPages: 0, lost: 0, spared: 0, fullAt: 0, carAt: null, gain: null,
     duty: m.duty > 0 ? m.duty : 1, picks: [], picked: 0, tried: [],
   };
   B.scratch = new Uint8Array(B.win0.length);
@@ -260,7 +279,7 @@ function __tasBruteMsg(m) {
   tr.reset();
   tr.begin(m.start.p[0], m.start.p[1], m.start.p[2], m.start.q[0], m.start.q[1], m.start.q[2], m.start.q[3], 0);
   B.fast = __tasFastOf(c);
-  B.plain = null != B.fast && !I.active.has(c.id) && !I.royale.has(c.id);
+  B.plain = null != B.fast && (!I.active.has(c.id) && !I.royale.has(c.id) || null != B.fast.fx);
   B.spots = Float64Array.from(B.tracker.spots().flat());
   B.fast && __tasFastSpots(B.fast, B.tracker.spots());
   const ctl = __tasControls(m.channels);
@@ -304,7 +323,7 @@ function __tasBruteMsg(m) {
   const ch = new MessageChannel();
   ch.port1.onmessage = __tasBruteSlice;
   B.port = ch.port2;
-  const rest = B.duty < 1 ? (now - t0) * (1 / B.duty - 1) : 0;
+  const rest = B.duty < 1 ? (performance.now() - t0) * (1 / B.duty - 1) : 0;
   if (rest >= 1) setTimeout(() => B.port.postMessage(0), rest); else B.port.postMessage(0);
 }
 
@@ -358,16 +377,22 @@ function __tasBruteRestore(B, to, full) {
       else if (q < bp) h.set(snap.subarray(o, o + 4096), o);
       else h.fill(0, o, o + 4096);
     };
+    // A mark is for the page a store began in: of the page after it, no more than the first 7 bytes can have changed.
+    const lip = (q) => {
+      if (q >= n || done[q] === G || (q >= p0 && q < p1)) return;
+      const o = q << 12, from = tgt[q] === G ? to.data : q < bp ? snap : null, s = tgt[q] === G ? slot[q] << 12 : o;
+      for (let k = 0; k < 8; k++) h[o + k] = from ? from[s + k] : 0;
+    };
     const m32 = B.marks32, words = (n + 3) >> 2;
     for (let w = 0; w < words; w++) {
       const v = m32[w];
       if (0 === v) continue;
       m32[w] = 0;
       const q = w << 2;                                       // four pages a word, the first in the low byte
-      if (v & 0xff) { put(q); put(q + 1); }
-      if (v & 0xff00) { put(q + 1); put(q + 2); }
-      if (v & 0xff0000) { put(q + 2); put(q + 3); }
-      if (v & 0xff000000) { put(q + 3); put(q + 4); }
+      if (v & 0xff) { put(q); lip(q + 1); }
+      if (v & 0xff00) { put(q + 1); lip(q + 2); }
+      if (v & 0xff0000) { put(q + 2); lip(q + 3); }
+      if (v & 0xff000000) { put(q + 3); lip(q + 4); }
     }
     if (F) { const l = __tasFastMem(F).notes; for (let k = 0; k < noted; k++) { put(l[k]); put(l[k] + 1); } F.k.wipe(!1); F.k.forget(); }
     if (prev && prev !== to) for (let k = 0; k < prev.pages.length; k++) put(prev.pages[k]);
@@ -408,9 +433,10 @@ function __tasBruteBuf(B, bytes) {
   for (let j = 0; j < B.pool.length; j++) { const b = B.pool[j]; if (b.length >= bytes && b.length <= 2 * bytes) { B.pool.splice(j, 1); return b; } }
   return new Uint8Array(Math.ceil(bytes / 65536) * 65536);
 }
-function __tasBruteRelease(B, snaps) { if (snaps && snaps !== B.baseSnaps) for (const s of snaps) if (B.pool.length < 64) B.pool.push(s.data); }
+// A state can be in the lists of several bests (uses): its buffer is free after the last of them.
+function __tasBruteRelease(B, snaps) { if (snaps && snaps !== B.baseSnaps) for (const s of snaps) if (0 === --s.uses && B.pool.length < 64) B.pool.push(s.data); }
 /** A population's saved states no longer fit its best (another one replaced it): given back, kept again when next needed. */
-function __tasBruteDrop(B, p) { __tasBruteRelease(B, p.snaps); p.snaps = null; }
+function __tasBruteDrop(B, p) { __tasBruteRelease(B, p.snaps); p.snaps = null; if (p.was) __tasBruteRelease(B, p.was.snaps), p.was = null; }
 
 /**
  * A saved state at frame f: the pages that differ from the start time — those of the state the memory was put
@@ -421,22 +447,27 @@ function __tasBruteTake(B, f) {
   if (own) for (let k = 0; k < own.pages.length; k++) mine[own.pages[k]] = G;
   const F = B.fast, p0 = F ? F.p0 : -1, p1 = F ? F.p1 : -1;
   if (F) { const l = __tasFastMem(F).notes; for (let k = 0, e = F.k.notes(); k < e; k++) mine[l[k]] = mine[l[k] + 1] = G; }
-  for (let q = 0; q < n; q++) if ((mine[q] === G || marks[q] || (q > 0 && marks[q - 1])) && !(q >= p0 && q < p1)) list.push(q);
+  const snap = B.snap, lip = (q) => { const o = q << 12; for (let k = 0; k < 8; k++) if (h[o + k] !== (q < B.basePages ? snap[o + k] : 0)) return !0; return !1; };
+  for (let q = 0; q < n; q++) if ((mine[q] === G || marks[q] || (q > 0 && marks[q - 1] && lip(q))) && !(q >= p0 && q < p1)) list.push(q);
   const pages = Int32Array.from(list), data = __tasBruteBuf(B, pages.length << 12);
   for (let k = 0; k < pages.length; k++) { const o = pages[k] << 12; data.set(h.subarray(o, o + 4096), k << 12); }
-  return { f, pages, data, tr: B.tracker.save(), own: __tasOwn(B.car) };
+  return { f, pages, data, tr: B.tracker.save(), own: __tasOwn(B.car), uses: 1 };
 }
 
 /**
  * A window run from a full copy of the memory at the start time (exact whatever the marks say), saving its
  * state every B.every frames inside the window when `save`: its score and its saved states.
+ * near: a best whose saved states are at hand ({ win, snaps }). The run then starts at the last of them that is this
+ * window's too, as a try does, and shares the ones up to there.
  */
-function __tasBruteKeep(B, win, save) {
-  __tasBruteRestore(B, null, !0);
+function __tasBruteKeep(B, win, save, near) {
+  const from = near ? __tasBruteFrom(near.snaps, near.win, win, B.S) : null;
+  __tasBruteRestore(B, from, !near);
   const tr = B.tracker, snaps = save ? [] : null;
-  tr.load(B.s0);
-  const S = B.S, E = B.E, C = B.C, tail = B.tail, every = B.every;
-  let f = S, next = S + every;
+  tr.load(from ? from.tr : B.s0);
+  const S = B.S, E = B.E, C = B.C, tail = B.tail, every = B.every, f0 = from ? from.f : S;
+  if (snaps && from) for (const s of near.snaps) { if (s.f > f0) break; s.uses++; snaps.push(s); }
+  let f = f0, next = f0 + every;
   try {
     while (f < C) {
       if (snaps && f === next && f <= E) { snaps.push(__tasBruteTake(B, f)); next += every; }
@@ -444,8 +475,8 @@ function __tasBruteKeep(B, win, save) {
       if (g < 0) { f = -g; break; }
       f = g;
     }
-  } catch (x) { B.frames += f - S; __tasBruteRelease(B, snaps); return { score: __tasBruteTrap(B, x), snaps: null }; }
-  B.frames += f - S; B.keeps++;
+  } catch (x) { B.frames += f - f0; __tasBruteRelease(B, snaps); return { score: __tasBruteTrap(B, x), snaps: null }; }
+  B.frames += f - f0; B.keeps++;
   // the physics' own JavaScript wrote memory on the way: these states could miss a page
   if (self.__tasJsTouched) { __tasBruteRelease(B, snaps); return { score: tr.result(), snaps: null }; }
   return { score: tr.result(), snaps };
@@ -474,8 +505,28 @@ function __tasBruteGo(B, win, f, to) {
   return f + n;
 }
 
-/** One try: from a saved state (null: the start time), the try's keys inside the window and the run's own after it, to the check time. */
-function __tasBruteTry(B, win, from) {
+// What a car may still gain, when a try is judged hopeless: m/s at once, and m/s each second. Far over what driving gives:
+// an engine pulls 20 at most and a fall 16, Better Editor's strongest plates push 110 and its bumpers throw 60 at once.
+const GAIN = [20, 60], GAIN_BE = [75, 160];
+const LOST = { clean: !1, hits: -1, n: 0, D: -Infinity, V: 0, T: Infinity, gap: null, at: 0, touch: -1, touchT: 0, value: -Infinity, times: [], speeds: [], lost: !0 };
+/** Whether a try can be left at frame f: it cannot beat `best` any more. A respawn moves the car anywhere, so not with one to come. */
+function __tasBruteLost(B, win, f, best) {
+  const h = t.HEAPU8;
+  if (null == B.carAt) { B.carAt = I.carPointer(B.car.id); B.gain = I.active.has(B.car.id) ? GAIN_BE : GAIN; }
+  if (!B.carAt) return !1;
+  let dv = B.dv;
+  if (null == dv || dv.buffer !== h.buffer) dv = B.dv = new DataView(h.buffer);
+  const rb = dv.getInt32(B.carAt + 36, !0), x = dv.getFloat32(rb + 312, !0), y = dv.getFloat32(rb + 316, !0), z = dv.getFloat32(rb + 320, !0);
+  if (!B.tracker.hopeless(best, f, Math.sqrt(x * x + y * y + z * z), B.gain[0], B.gain[1])) return !1;
+  for (let k = f - B.S; k < win.length; k++) if (16 & win[k]) return !1;
+  for (let k = Math.max(0, f - B.E - 1); k < B.tail.length; k++) if (16 & B.tail[k]) return !1;
+  if (B.gain === GAIN_BE) { const fx = __tasFxOf(B.car), own = fx ? { fragile: fx.get('fragile'), pulseReset: fx.get('pulseReset') } : self.TM.fxSave(B.car.id); if (own && (own.fragile || own.pulseReset)) return !1; }
+  B.lost++; B.spared += B.C - f;
+  return !0;
+}
+
+/** One try: from a saved state (null: the start time), the try's keys inside the window and the run's own after it, to the check time (or until it cannot beat `best`). */
+function __tasBruteTry(B, win, from, best) {
   __tasBruteRestore(B, from);
   const tr = B.tracker;
   tr.load(from ? from.tr : B.s0);
@@ -486,6 +537,7 @@ function __tasBruteTry(B, win, from) {
       const g = __tasBruteGo(B, win, f, C);
       if (g < 0) { f = -g; break; }
       f = g;
+      if (best && f < C && __tasBruteLost(B, win, f, best)) { B.frames += f - f0; B.skipped += f0 - S; return LOST; }
     }
   } catch (x) { B.frames += f - f0; return __tasBruteTrap(B, x); }
   B.frames += f - f0; B.skipped += f0 - S;
@@ -496,13 +548,13 @@ function __tasBruteTry(B, win, from) {
  * An exhaustive pattern: from the saved state at variable `from`'s tick (-1: the start time), saving the
  * state at each later variable's tick as it gets there (from keepFrom on; the next pattern starts at one of them).
  */
-function __tasBrutePattern(B, win, from) {
+function __tasBrutePattern(B, win, from, best) {
   const st = from >= 0 ? B.at[from] : null;
   __tasBruteRestore(B, st);
   const tr = B.tracker;
   tr.load(st ? st.tr : B.s0);
   const S = B.S, E = B.E, C = B.C, tail = B.tail, vars = B.vars, V = vars.length, f0 = st ? st.f : S;
-  let f = f0, next = from + 1;
+  let f = f0, next = from + 1, lost = !1;
   B.atOk = from + 1;
   try {
     while (f < C) {
@@ -516,12 +568,13 @@ function __tasBrutePattern(B, win, from) {
       const g = __tasBruteGo(B, win, f, next < V && vars[next].t > f ? Math.min(C, vars[next].t) : C);
       if (g < 0) { f = -g; break; }
       f = g;
+      if (best && next >= V && f < C && __tasBruteLost(B, win, f, best)) { lost = !0; break; }
     }
   } catch (x) { B.frames += f - f0; B.atOk = from + 1; return __tasBruteTrap(B, x); }
   B.frames += f - f0; B.skipped += f0 - S;
   // the physics' own JavaScript wrote memory on the way: the states saved here could miss a page
   if (self.__tasJsTouched) B.atOk = from + 1;
-  return tr.result();
+  return lost ? LOST : tr.result();
 }
 
 /** A try that stopped the physics (it trapped): the memory and the stack put back whole, and a score that never wins. */
@@ -544,7 +597,16 @@ function __tasBruteFrom(snaps, parent, win, S) {
 }
 
 /** A try that beat its population's best, run again from a full copy (with saved states of its own when `save`): the score that is reported. */
-function __tasBruteConfirm(B, win, fast, save) {
+function __tasBruteConfirm(B, win, fast, save, near, theirs) {
+  // From a full copy once every ten seconds; the ones in between from the saved states, and again from a full copy when the
+  // score differs. theirs: another thread's best, which coming out the same here is a check of both.
+  const now = performance.now();
+  if (near && near.snaps && (theirs || now - B.fullAt < 10000)) {
+    const c = __tasBruteKeep(B, win, save, near);
+    if (JSON.stringify(c.score) === JSON.stringify(fast)) return c;
+    __tasBruteRelease(B, c.snaps);
+  }
+  B.fullAt = now;
   const c = __tasBruteKeep(B, win, save);
   if (JSON.stringify(c.score) !== JSON.stringify(fast)) B.mismatches++;
   return c;
@@ -561,7 +623,7 @@ function __tasBruteStep(B) {
     if (j < 0) return !1;
     B.left--; B.k++;
     const win = K.patternWindow(B.win0, B.S, B.vars, B.digits, B.scratch), p = B.pops[0], at = Math.min(j, B.atOk - 1);
-    const s = __tasBrutePattern(B, win, at >= B.keepFrom ? at : -1);
+    const s = __tasBrutePattern(B, win, at >= B.keepFrom ? at : -1, p.score);
     B.tries++; p.tries++;
     if (K.better(s, p.score)) {
       const c = __tasBruteConfirm(B, win, s, !1);
@@ -573,18 +635,22 @@ function __tasBruteStep(B) {
   if (!open.length) return !1;
   const p = open[B.tries % open.length], pick = B.picks.length ? B.picks.shift() : null;
   // a best from another thread: its saved states, once
-  if (null == p.snaps) { const c = __tasBruteConfirm(B, p.win, p.score, !0); p.snaps = c.snaps || []; }
+  if (null == p.snaps) {
+    const c = __tasBruteConfirm(B, p.win, p.score, !0, p.was, !0);
+    if (p.was) __tasBruteRelease(B, p.was.snaps), p.was = null;
+    p.snaps = c.snaps || [];
+  }
   const win = pick || K.mutate(p.win, B.ctx, B.rng, B.scratch);
   if (null == win) { if (++B.idle > 5000) throw new Error('no change fits the settings (check the keys, their times and the change types)'); return !0; }
   B.idle = 0;
   const hk = K.hashWindow(win) || 1, slot = hk % B.seen.length;
   if (B.seen[slot] === hk) { B.repeats++; if (pick) B.tried.push({ win: pick, score: null }); return !0; }
   B.seen[slot] = hk;
-  const s = __tasBruteTry(B, win, __tasBruteFrom(p.snaps, p.win, win, B.S));
+  const s = __tasBruteTry(B, win, __tasBruteFrom(p.snaps, p.win, win, B.S), pick ? null : p.score);
   B.tries++; p.tries++;
   if (pick) { B.picked++; B.tried.push({ win: pick, score: s }); }
   if (K.better(s, p.score)) {
-    const c = __tasBruteConfirm(B, win, s, !0);
+    const c = __tasBruteConfirm(B, win, s, !0, p);
     if (K.better(c.score, p.score)) {
       __tasBruteDrop(B, p);
       p.win = win.slice(); p.score = c.score; p.snaps = c.snaps || [];
@@ -618,7 +684,7 @@ function __tasBruteSlice() {
     if (B.at) for (const s of B.at) if (s) saved += s.data.length;
     postMessage({ __tas: 'brute-progress', id: B.id, tries: B.tries, frames: B.frames, skipped: B.skipped, keeps: B.keeps, busy: B.busy, restore: B.restore, repeats: B.repeats,
       pops: B.pops.map((p) => [p.id, p.tries]), k: B.k, heap: t.HEAPU8.length, saved, fulls: B.fulls, traps: B.traps, lastTrap: B.lastTrap, mismatches: B.mismatches,
-      checked: B.checked, badPages: B.badPages, js: self.__tasJsCalls || 0, picked: B.picked });
+      checked: B.checked, badPages: B.badPages, lost: B.lost, spared: B.spared, js: self.__tasJsCalls || 0, picked: B.picked });
   }
   if (!more) { B.stopped = !0; postMessage({ __tas: 'brute-done', id: B.id }); return; }
   const rest = B.duty < 1 ? (now - t0) * (1 / B.duty - 1) : 0;

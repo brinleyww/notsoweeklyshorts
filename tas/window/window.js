@@ -75,7 +75,7 @@
 
   // after a click the game's keys work again: nothing but a text field keeps the keyboard, and other keys go to the game
   const typing = (t) => !!t && (t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && /^(text|number|search)$/.test(t.type)));
-  document.addEventListener('click', (e) => { if (e.detail && !typing(document.activeElement)) document.activeElement.blur(); });
+  document.addEventListener('click', (e) => { if (e.detail && !typing(document.activeElement) && document.activeElement.tagName !== 'SELECT') document.activeElement.blur(); });
   document.addEventListener('change', (e) => { if (e.target.tagName === 'SELECT') e.target.blur(); });
   for (const type of ['keydown', 'keyup']) window.addEventListener(type, (e) => {
     if (e.defaultPrevented || !host.key || document.activeElement !== document.body || e.key === 'Escape' || e.metaKey || (e.ctrlKey && !/^Bracket/.test(e.code))) return;

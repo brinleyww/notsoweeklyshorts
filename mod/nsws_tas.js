@@ -249,7 +249,11 @@
             case "tracks":
                 return answer(tracks());
             case "track":
-                return answer(Promise.resolve(window.__nswsTracks?.get(String(m.id))).then((t) => ((c.code = t?.code ?? null), t ? { code: t.code, mode: t.mode, trackId: t.trackId, name: clean(t.name, 80), author: clean(t.author, 60) } : null)));
+                return answer(track(String(m.id)).then((t) => ((c.code = t?.code ?? null), t && { id: String(m.id), code: t.code, mode: t.mode, name: clean(t.name, 80), author: clean(t.author, 60) })));
+            case "import":
+                return answer(c.importing ? { tracks: [], error: "Still reading the last one." } : ((c.importing = true), bring(m.text).finally(() => (c.importing = false))));
+            case "forget":
+                return answer(/^here:/.test(m.id) ? here("readwrite", (s) => s.delete(m.id)).then(() => true) : false);
             case "up":
                 c.up = true;
                 c.host.querySelector("p").remove();
@@ -262,9 +266,55 @@
                 close();
         }
     }
+    // ---- Custom tracks ----
+    // The player's own (only read), and ones brought in from the tool, which stay in this browser in a list of the tool's own.
+    const PIC = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/=]{1,400000}$/;
+    const MOST = 200;
+    async function here(mode, run) {
+        const db = await new Promise((resolve, reject) => {
+            const r = indexedDB.open("nsws-tas-tracks", 1);
+            r.onupgradeneeded = () => r.result.createObjectStore("tracks", { keyPath: "id" });
+            r.onsuccess = () => resolve(r.result);
+            r.onerror = () => reject(r.error);
+        });
+        try {
+            return await new Promise((resolve, reject) => {
+                const r = run(db.transaction("tracks", mode).objectStore("tracks"));
+                r.onsuccess = () => resolve(r.result);
+                r.onerror = () => reject(r.error);
+            });
+        } finally {
+            db.close();
+        }
+    }
     async function tracks() {
-        const all = (await window.__nswsTracks?.list?.()) ?? [];
-        return all.filter((t) => t.mode !== "rocket").map((t) => ({ id: String(t.id), name: clean(t.name, 80), author: clean(t.author, 60) }));
+        const own = (await window.__nswsTracks?.list?.()) ?? [];
+        const brought = (await here("readonly", (s) => s.getAll()).catch(() => [])).sort((a, b) => b.added - a.added);
+        const say = (t, more) => ({ id: String(t.id), name: clean(t.name, 80), author: clean(t.author, 60), thumb: [t.image, t.thumb].find((p) => typeof p === "string" && PIC.test(p)) ?? null, ...more });
+        return [...brought.map((t) => say(t, { here: true })), ...own.filter((t) => t.mode !== "rocket").map((t) => say(t))];
+    }
+    const track = async (id) => (/^here:/.test(id) ? here("readonly", (s) => s.get(id)) : window.__nswsTracks?.get(id)) ?? null;
+    async function bring(given) {
+        const T = window.__nswsTracks;
+        if (!T || typeof given !== "string" || given.length > MAX_FILE) return { tracks: [], error: "That can't be read." };
+        const r = await T.importText(given);
+        const out = { tracks: [], failed: r.failed.length, error: r.failed[0]?.error ?? (r.club ? "That's a club's code, not a track's." : "There's no track code or link in that.") };
+        const miss = (why) => (out.failed++, (out.error = why));
+        let room = MOST - (await here("readonly", (s) => s.count()));
+        for (const t of r.tracks) {
+            const info = await T.parseAsync(t.code);
+            if (!info.ok) miss(info.error);
+            else if (t.mode === "rocket") miss("The TAS tool can't do Rocket League tracks yet.");
+            else {
+                const id = "here:" + (await sha(info.code)).slice(0, 32), had = await here("readonly", (s) => s.getKey(id));
+                if (!had && room-- <= 0) miss("The tool keeps " + MOST + " imported tracks at most. Remove some first.");
+                else {
+                    await here("readwrite", (s) => s.put({ id, code: info.code, mode: t.mode ?? "normal", name: info.name, author: info.author, image: typeof t.image === "string" && PIC.test(t.image) ? t.image : null, added: Date.now() }));
+                    out.tracks.push(id);
+                }
+            }
+        }
+        return out;
     }
 
     // ---- The frame ----

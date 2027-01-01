@@ -248,9 +248,19 @@ window.__tasBeFast = (() => {
 `],
         ],
     };
+    const PARTS = 'SURFACES VEHICLES TYRES TURBO REACTOR REACTOR_PLATES REACTOR_PICK REACTOR_AIR NOGRIP WATER AIR FLIGHT BUMPER BOUNCE MAGNET SLIDE SLIDE_DRIVE SLIDE_TECH ICE_BRAKE ICE_TOP TURN_BUILD BUG KICK OVER FX_BOX DECK_REACH ZONE_PAD ZONE_CELL G PAGE_OVER TEST cars cellKey oneGround overFaces';
+    const CODE = 'fxControls suspension fxSkip fxStep settleSpawn turnVelocity turnBy turnCar turnBody turnBodyBy engineKeep speedKinds neoGround slippery lerpTable smooth clear cellAt carCell oneGround faceGap overFaces closestOnTri plasticNormal magnetNear iceTop zoneList zoneReach zoneFar zoneHas fxTouch boxesMeet bumperTouch groundPoints reactorPick cellKey carPointer';
     return (js) => {
         js = js.replace(/\r\n/g, "\n");
         for (const g of Object.values(GROUPS)) if (g.every(([a]) => js.includes(a))) for (const [a, b] of g) js = js.split(a).join(b);
+        // The search's worker gives the car's state where the physics left it (view, bytes) in place of a copy of it.
+        if (js.includes('  function fxStep(carId, heap, stateBuffer) {\n')) {
+            js = js.replace('  function fxStep(carId, heap, stateBuffer) {\n', (m) => `  fxStep.inPlace = (id) => !cars.get(id)?.gates?.length;\n${m}`);
+            js = js.split('new DataView(stateBuffer)').join('(stateBuffer.view ?? new DataView(stateBuffer))').split('new Uint8Array(stateBuffer)').join('(stateBuffer.bytes ?? new Uint8Array(stateBuffer))');
+        }
+        // Its tables, its cars, and the text of everything that makes its physics: the fast frame does the same sums itself where it knows the text (tas-fx.js).
+        const all = (names) => names.split(' ').map((n) => `${n}: typeof ${n} == 'undefined' ? null : ${n}`).join(', ');
+        js = js.replace('  function fxStep(carId, heap, stateBuffer) {\n', (m) => `  fxStep.parts = () => ({ ${all(PARTS)}, text: [Object.values({ ${all(CODE)} }), TYRES.heatOf, TYRES.row, TYRES.step, TYRES.factor].flat().join('\\n') });\n${m}`);
         // A saved car leaves out the track's magnet faces too: they are the track's, and never change.
         return js.replace(/const \{ (zones, cells(?:, \w+)*), \.\.\.own \} = c;/, (m, l) => (/\bmags\b/.test(l) ? m : `const { ${l}, mags, ...own } = c;`));
     };

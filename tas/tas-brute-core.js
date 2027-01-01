@@ -379,6 +379,50 @@
     cpMember(k) { for (const g of this.cfg.groups) for (const m of g.members) if (m.kind === 'cp' && m.k === k) return m; return this.cfg.cpBoxes && this.cfg.cpBoxes[k] ? { boxes: this.cfg.cpBoxes[k] } : null; }
     finMember() { for (const g of this.cfg.groups) for (const m of g.members) if (m.kind === 'fin') return m; return this.cfg.finBoxes ? { boxes: this.cfg.finBoxes } : null; }
 
+    /**
+     * Whether a try can no longer be better than `best`, at frame f (after its pose was given): the car, moving at v m/s,
+     * would have to gain more than `jump` m/s at once and `push` m/s each second after that to be in time. Says no whenever
+     * that is not certain: a best that touched a no-go, or a goal whose place is not known.
+     */
+    hopeless(best, f, v, jump, push) {
+      const cfg = this.cfg, n = this.n, g = this.g, left = (cfg.C - f) / 1000;
+      if (!best || !best.clean || !(left > 0) || !(v >= 0)) return false;
+      const far = (s) => (v + jump) * s + push / 2 * s * s;
+      let way = 0;
+      if (g < best.hits) {
+        way = this.wayTo(g, best.hits);
+        if (way > far(left)) return true;
+      }
+      if (best.hits < n) return false;
+      // with every goal reached: the most its score can still become
+      const top = (v + jump + push * left) * 3.6, want = best.value;
+      let T = g > 0 ? this.hitT[g - 1] : f;
+      if (g < n) { const a = push / 2, b = v + jump; T = f + (way > 0 ? 1000 * (Math.sqrt(b * b + 4 * a * way) - b) / (2 * a) : 0) - 1; }
+      const D = (cfg.C - T) / 1000 * (cfg.vref || 10) / 3.6, V = cfg.mode === 'hit' && g === n ? this.hitV[n - 1] : top;
+      return (1 - cfg.alpha) * D + cfg.alpha * V < want - 1e-6;
+    }
+    /** The least the car's own point has to move to touch the groups g to `to` - 1 one after the other (0: not known). */
+    wayTo(g, to) {
+      const own = CAR_RADIUS + Math.hypot(CAR_CENTER[0], CAR_CENTER[1], CAR_CENTER[2]) + 0.05;
+      const boxes = (k) => { const l = []; for (const m of this.cfg.groups[k].members) { const b = m.kind === 'box' ? [m.box] : m.boxes; if (!b || !b.length) return null; l.push(...b); } return l; };
+      const at = boxes(g);
+      if (!at) return 0;
+      let way = Infinity;
+      for (const b of at) way = Math.min(way, pointBoxDist2(this.prev, b));
+      way = Math.max(0, Math.sqrt(way) - own);
+      if (!this.legs) {
+        this.legs = [];
+        for (let k = 0; k + 1 < this.n; k++) {
+          const a = boxes(k), b = boxes(k + 1);
+          let d = a && b ? Infinity : 0;
+          if (d) for (const p of a) for (const q of b) d = Math.min(d, Math.hypot(p.c[0] - q.c[0], p.c[1] - q.c[1], p.c[2] - q.c[2]) - p.r - q.r - 2 * own);
+          this.legs.push(Math.max(0, d));
+        }
+      }
+      for (let k = g; k + 1 < to; k++) way += this.legs[k];
+      return way;
+    }
+
     /** The gap from the car's box (at the current pose) to the nearest member of group g. */
     gapTo(g) {
       let best = Infinity;

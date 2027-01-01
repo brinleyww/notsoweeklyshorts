@@ -54,7 +54,6 @@
       <button id="redo" title="Redo (Ctrl+Y)">Redo</button>
       <button id="compact" title="The same run in as few lines as possible">Compact</button>
       <button id="sort" title="Put the lines in time order">Sort</button>
-      <button id="revert" title="Back to this run's own inputs">Revert</button>
       <span class="grow"></span>
       <details class="menu" id="moreMenu">
         <summary>File</summary>
@@ -62,6 +61,7 @@
           <button id="open">Open inputs…</button>
           <button id="save">Save inputs…</button>
           <button id="copy">Copy inputs</button>
+          <button id="revert" title="Undo every change to this player's run">Revert to the original run</button>
         </div>
       </details>
     </div>
@@ -70,7 +70,7 @@
       <div id="code">
         <div id="nowline"></div>
         <div id="hl" aria-hidden="true"><pre id="hlText"></pre></div>
-        <textarea id="text" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" placeholder="Each line is a time and the keys held from then on:&#10;&#10;0,w&#10;1000,wd&#10;1450,w&#10;&#10;Type here, or move the replay and&#10;click W A S D above.&#10;&#10;To change someone else's run, pick it&#10;in the list at the top."></textarea>
+        <textarea id="text" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" placeholder="Each line is a time in ms, and&#10;the keys held from then on:&#10;&#10;0,w&#10;1000,wd&#10;1450,w&#10;&#10;Type here, or move the replay and&#10;click W A S D above.&#10;&#10;To start from someone else's run,&#10;pick it in the list at the top."></textarea>
       </div>
     </div>
     <section id="problems"></section>
@@ -249,8 +249,8 @@
 2000,none    nothing held</pre>
     <p>Keys are <b>w a s d</b> and <b>r</b> (reset), in any order. A line lists everything held: a key that is not written is not held. Lines can be in any order; at the same time, the later line wins.</p>
     <p><b>#</b> starts a comment. A <b>tap</b> line alternates keys with whatever was held before it:</p>
-    <pre>tap 3000 3400 a 20 30   from 3.000 to 3.400 s: A for 20 ms,
-                        then back for 30 ms, and again…</pre>
+    <pre>tap 3000 3400 a 20 30</pre>
+    <p>From 3.000 to 3.400 s: A for 20 ms, then back for 30 ms, and again.</p>
     <p>With <b>Apply as I edit</b> on, the car drives your changes a moment after you stop typing. With it off, press <b>Apply</b>. It drives exactly as the game would.</p>
     <h3>Shortcuts <small>change them in Settings</small></h3>
     <div id="helpKeys"></div>

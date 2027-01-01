@@ -253,15 +253,15 @@
   }
 
   function renderCars() {
-    const sel = $('car');
-    sel.textContent = '';
-    for (const c of state.cars) {
-      const o = document.createElement('option');
-      o.value = c.index;
-      o.textContent = (c.kind === 'tas' ? 'Your TAS' : c.name) + (c.modified ? ' (edited)' : '');
-      sel.appendChild(o);
-    }
-    sel.value = state.focus;
+    // Only what changed: filling a list anew closes it when it is open.
+    const sel = $('car'), names = state.cars.map((c) => (c.kind === 'tas' ? 'Your TAS' : c.name) + (c.done && c.finish != null ? '  ' + fmtTime(c.finish) : '') + (c.modified ? ' (edited)' : ''));
+    while (sel.options.length > names.length) sel.remove(names.length);
+    names.forEach((name, k) => {
+      const o = sel.options[k] || sel.appendChild(document.createElement('option')), value = String(state.cars[k].index);
+      if (o.value !== value) o.value = value;
+      if (o.textContent !== name) o.textContent = name;
+    });
+    if (sel.value !== String(state.focus)) sel.value = state.focus;
     if (W) W.setTitle(state.track ? state.track.name : '');
   }
 

@@ -1,7 +1,9 @@
 // A whole millisecond of the car, as the physics' own _updateCarModel does it, for the frames where the car's body touches nothing.
 // Line for line the same sums in the same order, so the results are the same to the last bit. Anything else goes to the originals.
 import { I, F, near, ray, H, car, touch, KEYS, KEYBUF, RES, SPOT, forget as forgetList } from "./rays";
+import { on as fx, controls, held, whole, after } from "./fx";
 export { blockBytes, setup, notes, noteList, wipe, ray, near, tri} from "./rays";
+export { fxRecord, fxWork, fxHash, fxZone, fxUsed, fxSetup, fxFlush } from "./fx";
 @external("g", "update") declare function realUpdate(id: i32, up: i32, right: i32, down: i32, left: i32, reset: i32, out: i32): void;
 @external("g", "wake") declare function realWake(track: i32, pos: i32): void;
 @external("g", "gate") declare function realGate(out: i32, track: i32, box: i32, index: i32): void;
@@ -326,7 +328,7 @@ export function update(id: i32, up: i32, right: i32, down: i32, left: i32, reset
   const done = I(car + 168) != -1;
   if (!pp || reset || I(car + 172) > 5999998) { realUpdate(id, up, right, down, left, reset, out); return; }
   const rb = I(car + 36), veh = I(car + 32), wh = I(veh + 144), track = I(car + 24), w = I(track + 4), cp = car + 124;
-  touch(pp); touch(car); touch(rb); touch(veh); touch(wh); touch(w); touch(I(w + 68)); touch(I(rb + 480)); touch(I(rb + 188)); touch(out); touch(19552);
+  if (full || pp != lastPp) { lastPp = pp; touch(pp); touch(car); touch(rb); touch(veh); touch(wh); touch(w); touch(I(w + 68)); touch(I(rb + 480)); touch(I(rb + 188)); touch(out); touch(19552); }
   if ((abs(F(pp) - F(cp)) + abs(F(pp + 4) - F(cp + 4))) + abs(F(pp + 8) - F(cp + 8)) > 1.5) {
     C(pp + 8, cp + 8); C(pp, cp);
     if (wakes(track, cp)) { wake(track, cp); W(H + 48, -1); }
@@ -393,7 +395,7 @@ export function update(id: i32, up: i32, right: i32, down: i32, left: i32, reset
     S(wh + 516, turn); S(wh + 232, turn);
   }
   for (let k = 0, p = wh; k < 4; k++, p += 284) { const v: f32 = F(p + 32) < -0.200000003 ? 200 : 50; if (v != F(p + 216)) S(p + 216, v); }
-  store<u8>(car + 184, 0);
+  store<u8>(car + 184, 0); own = true;
 
   world(w, rb, 0.00100000005);
   wheels(veh, wh, rb, 0.00100000005);
@@ -409,8 +411,9 @@ export function update(id: i32, up: i32, right: i32, down: i32, left: i32, reset
   quat(own);
   S(car + 140, qx); S(car + 144, qy); S(car + 148, qz); S(car + 152, qw);
   if (!done) passed();
-  write(id, up0, right0, down0, left0, out);
+  if (full) write(id, up0, right0, down0, left0, out);
 }
+let full: bool = true;
 
 // @ts-ignore
 @inline function over(a: i32, b: i32): bool { return F(a) <= F(b + 16) && F(a + 16) >= F(b) && F(a + 4) <= F(b + 20) && F(a + 20) >= F(b + 4) && F(a + 8) <= F(b + 24) && F(a + 24) >= F(b + 8); }
@@ -622,10 +625,12 @@ function wheels(veh: i32, wh: i32, rb: i32, dt: f32): void {
 }
 let ax_: f32 = 0, ay: f32 = 0, az: f32 = 0;
 // The wheel's axle in the world: one column of its turned and steered pose.
+let wasH: i32 = 0, wasS: f32 = 0, wasC: f32 = 1;
 function axle(p: i32): void {
   const v14 = F(p + 60), v16 = F(p + 56), v17 = F(p + 52), v8 = F(p + 76), v13 = F(p + 72), v12 = F(p + 68), half = F(p + 232) * 0.5;
-  let v6 = sinf(half);
-  const v4 = cosf(half), v9 = -v17, spin = F(p + 236) * -0.5, v7 = sinf(spin) / sqrt<f32>((v8 * v8) + ((v12 * v12) + (v13 * v13))), v10 = v12 * v7, v5 = v8 * v7, v15 = cosf(spin), v18 = v13 * v7;
+  if (reinterpret<i32>(half) != wasH) { wasH = reinterpret<i32>(half); wasS = sinf(half); wasC = cosf(half); }
+  let v6 = wasS;
+  const v4 = wasC, v9 = -v17, spin = F(p + 236) * -0.5, v7 = sinf(spin) / sqrt<f32>((v8 * v8) + ((v12 * v12) + (v13 * v13))), v10 = v12 * v7, v5 = v8 * v7, v15 = cosf(spin), v18 = v13 * v7;
   const v21: f32 = <f32>2 / ((v15 * v15) + ((v5 * v5) + ((v10 * v10) + (v18 * v18)))), v11 = v5 * v21, v19 = v10 * v11, v25 = v18 * v21, v22 = v15 * v25, v30 = v19 - v22;
   v6 = v6 / sqrt<f32>((v14 * v14) + ((v17 * v17) + (v16 * v16)));
   const a = v9 * v6, c = v6 * -v14, b = v6 * -v16, v20: f32 = <f32>2 / ((v4 * v4) + ((c * c) + ((a * a) + (b * b)))), v24 = a * v20, v32 = a * v24, v27 = b * v20, v33 = b * v27, v28 = v18 * v25, v29 = v5 * v11, v31: f32 = <f32>1 - (v28 + v29), cs = c * v20, v34 = a * cs, v35 = v4 * v27, v36 = b * cs, v37 = v4 * v24, v38 = v10 * v25, v39 = v15 * v11, l25 = v38 + v39, v40 = v18 * v11, xs = v10 * v21, v41 = v15 * xs, l15 = v40 + v41, l18 = v38 - v39, xx = v10 * xs, l10: f32 = <f32>1 - (xx + v29), l21: f32 = <f32>1 - (xx + v28), l26 = v19 + v22, l6 = v40 - v41;
@@ -724,17 +729,34 @@ export function results(): i32 { return H + RES; }
 export function spots(): i32 { return H + SPOT; }
 export function run(id: i32, n: i32, out: i32): void {
   let q = H + RES;
+  const spots = I(H + SPOT), s0 = H + SPOT + 16, s1 = s0 + spots * 16;
   for (let k = 0; k < n; k++, q += 40) {
-    const v = B(H + KEYBUF + k);
-    update(id, v & 1, (v >> 3) & 1, (v >> 2) & 1, (v >> 1) & 1, (v >> 4) & 1, out);
-    const fl = B(out + 11), p = out + 12 + (fl & 2 ? 3 : 0);
-    store<i32>(q, I(out + 7)); store<i32>(q + 4, fl); store<i32>(q + 8, load<u16>(p));
-    for (let a = 0; a < 28; a += 4) store<i32>(q + 12 + a, I(p + 2 + a));
-    const n = I(H + SPOT), x = F(q + 12), y = F(q + 16), z = F(q + 20);
-    let by = n < 0;
-    for (let s = H + SPOT + 16, e = s + n * 16; s < e && !by; s += 16) { const dx = x - F(s), dy = y - F(s + 4), dz = z - F(s + 8); by = !(dx * dx + dy * dy + dz * dz > F(s + 12)); }
-    if (by) store<i32>(q + 4, fl | 256);
+    let v = B(H + KEYBUF + k);
+    full = k == n - 1; own = false; if (!k) lastPp = 0;
+    let still = false;
+    if (fx) { v = controls(v); still = held(out); if (whole()) full = true; }
+    if (!still) {
+      update(id, v & 1, (v >> 3) & 1, (v >> 2) & 1, (v >> 1) & 1, (v >> 4) & 1, out);
+      if (fx) after(own, out);
+    }
+    let fl: i32;
+    if (own) {
+      fl = I(car + 168) != -1 ? 2 : 0;
+      store<i32>(q, I(I(car + 32) + 112)); store<i32>(q + 8, load<u16>(car + 176));
+      C(q + 12, car + 124); store<i32>(q + 20, I(car + 132)); C(q + 24, car + 140); C(q + 32, car + 148);
+    } else {
+      fl = B(out + 11);
+      const p = out + 12 + (fl & 2 ? 3 : 0);
+      store<i32>(q, I(out + 7)); store<i32>(q + 8, load<u16>(p));
+      for (let a = 0; a < 28; a += 4) store<i32>(q + 12 + a, I(p + 2 + a));
+    }
+    const x = F(q + 12), y = F(q + 16), z = F(q + 20);
+    let by = spots < 0;
+    for (let s = s0; s < s1 && !by; s += 16) { const dx = x - F(s), dy = y - F(s + 4), dz = z - F(s + 8); by = !(dx * dx + dy * dy + dz * dz > F(s + 12)); }
+    store<i32>(q + 4, by ? fl | 256 : fl);
   }
+  full = true;
 }
+let own: bool = false, lastPp: i32 = 0;
 // The square root in one instruction, for the worker's Math (whose own gives the same, slowly).
 export function root(x: f64): f64 { return sqrt<f64>(x); }

@@ -356,7 +356,7 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
             b.addEventListener("click", run);
             bar.appendChild(b);
         };
-        button("load", "My tracks", () => myTracks());
+        button("load", "My tracks", mine.open);
         button("settings", "Settings", () => {
             list.classList.add("hidden");
             document.querySelector(".nsws-mb-settings")?.click();
@@ -364,70 +364,13 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
             own?.scrollIntoView();
         });
     }
-    async function openTrack(t) {
-        if (t.mode && t.mode !== "normal") window.__nswsTracks.registerModes([{ trackId: t.trackId, mode: t.mode }]);
-        if (t.code.startsWith("PolyTrackBE")) await window.__nswsTM.ensure(t.code);
-        const d = window.__nswsTrackHooks.parse(t.code);
-        if (!d) throw new Error("That track's code can't be read.");
-        const data = d.trackData ?? d;
-        const id = data.getId();
-        mine.set(id, t);
-        if (!window.__nswsTrackHooks.openTrack({ name: t.name || "Track", author: t.author || null, lastModified: null }, data, id)) throw new Error("That track didn't open.");
-    }
-    const mine = new Map();
-    self.__tasReopen = (id) => mine.has(id) && openTrack(mine.get(id)).catch((e) => window.TAS.toast(e.message));
-    async function myTracks() {
-        document.querySelector(".tas-mine")?.remove();
-        const box = make("div", "tas-mine");
-        const head = make("div", "head");
-        const find = Object.assign(make("input"), { type: "search", placeholder: "Search your custom tracks" });
-        const x = make("button", "button", "Close");
-        const list = make("div", "list");
-        const shut = () => box.remove();
-        x.addEventListener("click", shut);
-        box.addEventListener("keydown", (e) => {
-            if (e.code === "Escape") shut();
-            e.stopPropagation();
-        });
-        head.append(find, x);
-        box.append(head, list);
-        document.getElementById("ui").appendChild(box);
-        find.focus();
-        list.textContent = "Loading...";
-        const all = await ask("tracks").catch(() => []);
-        const draw = () => {
-            const q = find.value.trim().toLowerCase();
-            const rows = all.filter((t) => (t.name + " " + t.author).toLowerCase().includes(q));
-            list.replaceChildren(...rows.map((t) => {
-                const b = make("button", "button", t.name || "Untitled");
-                if (t.author) b.append(make("small", "", t.author));
-                b.addEventListener("click", async () => {
-                    shut();
-                    try {
-                        await openTrack(await ask("track", { id: t.id }));
-                    } catch (e) {
-                        window.TAS.toast(e.message, 4000);
-                    }
-                });
-                return b;
-            }));
-            if (!rows.length) list.append(make("p", "", all.length ? "No track has that name." : "No custom tracks yet. Add some under Custom Tracks in the main menu, and they show here."));
-        };
-        find.addEventListener("input", draw);
-        draw();
-    }
+    const mine = window.__tasMyTracks(ask);
+    self.__tasReopen = mine.reopen;
     const TOP_CSS = `
 .tas-top{flex-shrink:0;}
 #ui .button.tas-open{font-size:32px;line-height:1.2;white-space:nowrap;}
 #ui .button.tas-open>img{width:30px;height:30px;margin:0 10px -4px 0;}
-#ui .button.tas-open.busy{opacity:.6;pointer-events:none;}
-.tas-mine{position:fixed;inset:64px 0 0 0;z-index:20;display:flex;flex-direction:column;gap:10px;padding:16px max(16px,calc(50% - 420px));background:var(--surface-color);color:var(--text-color);pointer-events:auto;}
-.tas-mine>.head{display:flex;gap:10px;}
-.tas-mine input{flex:1;min-width:0;padding:0 14px;border:0;font:inherit;font-size:22px;color:inherit;background:var(--surface-tertiary-color);}
-.tas-mine .button{margin:0;}
-.tas-mine>.list{flex:1;overflow:auto;display:flex;flex-direction:column;gap:6px;}
-.tas-mine>.list>.button{display:flex;justify-content:space-between;align-items:center;flex-shrink:0;width:calc(100% - 12px);text-align:left;}
-.tas-mine small{font-size:16px;opacity:.7;}`;
+#ui .button.tas-open.busy{opacity:.6;pointer-events:none;}`;
 
     // What the tool does on this site that it didn't do in its own app.
     function adapt() {
@@ -466,7 +409,8 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
         new MutationObserver(() => {
             const list = document.querySelector(".track-selection-ui");
             if (list) topButtons(list);
-        }).observe(document.getElementById("ui"), { childList: true, subtree: true });
+            mine.place();
+        }).observe(document.getElementById("ui"), { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
         // Better Editor turns gates by 45 degrees too.
         const K = window.TASBruteCore;
         const square = K.partBox;

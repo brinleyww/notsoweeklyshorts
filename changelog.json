@@ -1,5 +1,15 @@
 [
     {
+        "version": "v15.52",
+        "changes": [
+            "You can import tracks in the TAS tool: press My tracks, then Import track, and paste a PolyTrack code, a Better Editor code or an NSWS track link, or open a file",
+            "My tracks in the TAS tool is a page of its own now, with pictures. Back or Escape closes it, and leaving a track brings you back to it",
+            "Fixed the list of runs in the TAS tool closing itself when you click it. It also shows each run's time",
+            "The TAS bruteforce tries about twice as many runs a second or more on Better Editor tracks, and a bit more on normal ones",
+            "Fixed the TAS tool's File menu opening off the edge of the panel"
+        ]
+    },
+    {
         "version": "v15.51",
         "changes": [
             "The game asks you once to back up your account, in case your browser's data gets cleared. Press \"Show me how\" to copy your account key or save it as a file, and to see how to get your account back with it",
