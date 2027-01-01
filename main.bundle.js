@@ -28868,31 +28868,37 @@ window.__nswsAutoGhostNote = function(trackId) {
                     i.set(this, void 0);
                     const t = [];
                     for (const [n,i,r] of e)
-                        t.push([n, i, r]);
+                        t.push(n, i, r);
                     r.set(this, i, t, "f")
                 }
                 rotated(e, t) {
                     if (e % 1 != 0 && null != self.TM?.turnTiles)
-                        return new s(self.TM.turnTiles(r.get(this, i, "f"), e, t));
+                        return new s(self.TM.turnTiles(this.list(((n, i, r) => [n, i, r])), e, t));
                     e = Math.floor(e);
-                    return new s(r.get(this, i, "f").map(( ([n,i,r]) => TrackPartTransform.rotatePartGridPosition(n, i, r, e, t))))
+                    return new s(this.list(((n, i, r) => TrackPartTransform.rotatePartGridPosition(n, i, r, e, t))))
+                }
+                list(e) {
+                    const t = [];
+                    this.forEach(((n, i, r) => {
+                        t.push(e(n, i, r))
+                    }
+                    ));
+                    return t
                 }
                 forEach(e) {
-                    for (let t = 0; t < r.get(this, i, "f").length; t++) {
-                        const [n,a,s] = r.get(this, i, "f")[t];
-                        e(n, a, s, t)
-                    }
+                    const t = r.get(this, i, "f");
+                    for (let n = 0; n < t.length; n += 3)
+                        e(t[n], t[n + 1], t[n + 2], n / 3)
                 }
                 some(e) {
-                    for (let t = 0; t < r.get(this, i, "f").length; t++) {
-                        const [n,a,s] = r.get(this, i, "f")[t];
-                        if (e(n, a, s, t))
-                            return !0
-                    }
+                    const t = r.get(this, i, "f");
+                    for (let n = 0; n < t.length; n += 3)
+                        if (e(t[n], t[n + 1], t[n + 2], n / 3))
+                            return !0;
                     return !1
                 }
                 get length() {
-                    return r.get(this, i, "f").length
+                    return r.get(this, i, "f").length / 3
                 }
             }
             i = new WeakMap;
@@ -34010,6 +34016,57 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 return chunks
             }
+            // On a big Better Editor track the sealed chunks are 110 MB here and as much again on the graphics card. Once a
+            // race has settled, the arrays only the card reads go: nothing else looks at a chunk's normals or ranks, and of
+            // its colours only the few Prism samples for glowing blocks (_sampleDistinctVertexColors) are kept. The
+            // triangles stay (snow, the cinematic camera and the night lights read those). Building the chunks again makes
+            // new arrays, which a restored graphics context needs too.
+            const SLIM_AFTER_MS = 8e3
+              , slimTracks = new WeakMap;
+            function slimChunks(track, v, render, job) {
+                const attrs = v.slimAttrs;
+                v.slimAttrs = null;
+                if (null == attrs || 0 == attrs.length)
+                    return;
+                v.slimTimer = setTimeout(( () => {
+                    v.slimTimer = null,
+                    job.chunks = null;
+                    for (const a of attrs)
+                        a.slimNow = !0,
+                        a.slimUp && slimAttribute(a);
+                    const seen = slimTracks.get(render);
+                    slimTracks.set(render, new WeakRef(track)),
+                    null == seen && render.addContextRestoredEventListener(( () => {
+                        const t = slimTracks.get(render)?.deref();
+                        null != t && null == trackRenderStates.get(t)?.slimTimer && trackRenderStates.get(t)?.ownGeometries.length > 0 && t.generateMeshes()
+                    }
+                    ))
+                }
+                ), SLIM_AFTER_MS)
+            }
+            function slimWatch(v, a) {
+                (v.slimAttrs ??= []).push(a),
+                a.onUpload(( () => {
+                    a.slimUp = !0,
+                    a.slimNow && slimAttribute(a)
+                }
+                ))
+            }
+            function slimAttribute(a) {
+                if (0 == a.array.length)
+                    return;
+                if (3 == a.itemSize) {
+                    const step = Math.max(1, Math.floor(a.count / 400))
+                      , few = [];
+                    for (let i = 0; i < a.count; i += step)
+                        few.push(a.getX(i), a.getY(i), a.getZ(i));
+                    const at = (i, c) => few[3 * Math.min(few.length / 3 - 1, Math.round(i / step)) + c];
+                    a.getX = i => at(i, 0),
+                    a.getY = i => at(i, 1),
+                    a.getZ = i => at(i, 2)
+                }
+                a.array = new a.array.constructor(0)
+            }
             // Chunk width in 5 m tiles (5/3 of the cull distance), so far chunks drop out instead of staying drawn for one close part.
             function trackChunkSpan(e) {
                 return (e.getTrackCullDistance?.() ?? 1 / 0) / 3
@@ -34047,6 +34104,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                     coplanarSwap: null,
                     sealedSwap: null,
                     sealedTimer: null,
+                    slimTimer: null,
+                    slimAttrs: null,
                     rankSwap: null,
                     bakeTimer: null,
                     flatMaterial: null,
@@ -34743,6 +34802,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                             setRanks(a, e.ranks),
                             a.setIndex(new THREE.BufferAttribute(e.index,1)),
                             a.name = "sealed",
+                            slimWatch(v, a.attributes.normal),
+                            slimWatch(v, a.attributes.color),
+                            null != e.ranks && slimWatch(v, a.attributes.zfRanks),
                             a.computeBoundingBox(),
                             a.computeBoundingSphere(),
                             v.ownGeometries.push(a);
@@ -34750,6 +34812,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             t.setMatrixAt(0, identity[0]),
                             addMesh(a, t, identity, null)
                         }
+                        slimChunks(this, v, d, sealedJob)
                     }
                     null != merged?.chunks ? addMerged(merged.chunks, v.blockMeshes) : null != merged && (v.blockSwap = chunks => {
                         v.blockSwap = null;
@@ -34962,7 +35025,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                     e.dispose?.();
                 m.get(this, u, "f").length = 0;
                 const e = trackRenderStates.get(this);
-                null != e && (e.flatMaterial?.dispose(),
+                null != e && (clearTimeout(e.slimTimer),
+                e.slimTimer = e.slimAttrs = null,
+                e.flatMaterial?.dispose(),
                 e.flatMaterial = null,
                 e.geometries.forEach(releaseSharedGeometry),
                 e.geometries = [],
@@ -43730,18 +43795,18 @@ window.__nswsAutoGhostNote = function(trackId) {
             }
             if (t && C.get(this, A, "f").hasLoaded()) {
                 if (null == C.get(this, b, "f")) {
-                    const e = this.getBuffer("music");
+                    const e = this.theme ? null : this.getBuffer("music");
                     if (null == e && null != this.musicOnDemand && "running" == this.context?.state && C.get(this, v, "f").getSettingFloat(R.A.MusicVolume) > 0 && C.get(this, v, "f").getSettingFloat(R.A.MasterVolume) > 0) {
                         const files = this.musicOnDemand;
                         this.musicOnDemand = null,
-                        this.loadLater("music", files)
+                        this.loadTheme(files)
                     }
-                    if (null != e && null != this.context && null != this.destinationMaster) {
-                        const t = this.context.createBufferSource();
-                        t.buffer = e,
-                        t.loop = !0,
+                    if ((null != e || null != this.theme) && null != this.context && null != this.destinationMaster) {
+                            const t = this.theme?.() ?? this.context.createBufferSource();
+                            null != e && (t.buffer = e,
+                            t.loop = !0,
                         // audio/music ends on the bars just before 48.94 s, so the intro plays once
-                        t.loopStart = 48.94;
+                        t.loopStart = THEME_LOOP);
                         const n = this.context.createGain();
                         n.gain.value = 0,
                         t.connect(n),
@@ -43759,11 +43824,125 @@ window.__nswsAutoGhostNote = function(trackId) {
                 }
                 C.set(this, w, 0, "f")
             } else
-                null != C.get(this, b, "f") && (C.get(this, b, "f").gain.gain.setTargetAtTime(0, 0, .5),
-                C.get(this, w, "f") >= 5 ? (C.get(this, b, "f").source.stop(),
-                C.set(this, b, null, "f")) : C.set(this, w, C.get(this, w, "f") + e, "f"))
+                    null != C.get(this, b, "f") ? (C.get(this, b, "f").gain.gain.setTargetAtTime(0, 0, .5),
+                    C.get(this, w, "f") >= 5 ? (C.get(this, b, "f").source.stop(),
+                    C.set(this, b, null, "f")) : C.set(this, w, C.get(this, w, "f") + e, "f")) : null != this.getBuffer("music") && (C.get(this, w, "f") >= 5 ? this.musicAway() : C.set(this, w, C.get(this, w, "f") + e, "f"))
         }
         ;
+        // The menu song is 54 MB once decoded, so only the seconds about to play are. An Ogg file is a run of pages (one
+        // a second here) that each say how many samples end with them: some pages behind the file's headers are a file of
+        // their own, decoded with a page of run-up and placed by where they end. null: this browser can't read it that
+        // way, and the whole song is decoded as before.
+        const THEME_LOOP = 48.94
+          , THEME_PIECE = 8
+          , THEME_FADE = .02;
+        async function openTheme(ctx, bytes) {
+            const view = new DataView(bytes)
+              , heads = []
+              , pages = [];
+            for (let at = 0; at < bytes.byteLength; ) {
+                if (0x4f676753 !== view.getUint32(at))
+                    return null;
+                const n = view.getUint8(at + 26)
+                  , samples = Number(view.getBigInt64(at + 6, !0));
+                let size = 27 + n;
+                for (let i = 0; i < n; i++)
+                    size += view.getUint8(at + 27 + i);
+                // A packet that runs over two pages would be cut in half.
+                if (1 & view.getUint8(at + 5) || samples < 0)
+                    return null;
+                (samples > 0 ? pages : heads).push({ bytes: new Uint8Array(bytes,at,size), samples }),
+                at += size
+            }
+            if (0 == heads.length || pages.length < 2 * THEME_PIECE)
+                return null;
+            const rate = view.getUint32(heads[0].bytes.byteOffset + 40, !0)
+              , endOf = i => i < 0 ? 0 : pages[i].samples / rate
+              , length = endOf(pages.length - 1)
+              , decode = async k => {
+                const a = k * THEME_PIECE
+                  , b = Math.min(a + THEME_PIECE, pages.length)
+                  , from = Math.max(a - 1, 0)
+                  , buffer = await ctx.decodeAudioData(await new Blob([...heads, ...pages.slice(from, b)].map((p => p.bytes))).arrayBuffer())
+                  , spare = buffer.duration - (endOf(b - 1) - endOf(from - 1));
+                if (spare < -.1 || spare > .01)
+                    throw new Error("The song's pieces don't line up");
+                return { buffer, start: endOf(a - 1), end: endOf(b - 1), last: b == pages.length }
+            }
+              , pieceAt = s => {
+                let i = 0;
+                for (; i < pages.length - 1 && endOf(i) <= s; )
+                    i++;
+                return Math.floor(i / THEME_PIECE)
+            };
+            await decode(0),
+            await decode(1);
+            return () => {
+                let out = null
+                  , timer = null
+                  , busy = !1
+                  , song = 0
+                  , when = 0
+                  , joined = !1;
+                const playing = new Set;
+                const pump = async () => {
+                    if (busy || null == timer)
+                        return;
+                    busy = !0;
+                    try {
+                        for (; null != timer && when < ctx.currentTime + THEME_PIECE; ) {
+                            const p = await decode(pieceAt(song));
+                            if (null == timer)
+                                return;
+                            // Timers nearly stop in a hidden tab: the song goes on from where it ran out.
+                            when < ctx.currentTime && (when = ctx.currentTime + .05,
+                            joined = !1);
+                            const fade = joined ? THEME_FADE : 0
+                              , source = ctx.createBufferSource()
+                              , gain = ctx.createGain()
+                              , stop = when + p.end - song;
+                            source.buffer = p.buffer,
+                            source.connect(gain),
+                            gain.connect(out),
+                            fade && (gain.gain.setValueAtTime(0, when - fade),
+                            gain.gain.linearRampToValueAtTime(1, when)),
+                            p.last || (gain.gain.setValueAtTime(1, stop - THEME_FADE),
+                            gain.gain.linearRampToValueAtTime(0, stop)),
+                            source.start(when - fade, p.buffer.duration - (p.end - song) - fade),
+                            source.stop(stop),
+                            playing.add(source),
+                            source.onended = () => {
+                                playing.delete(source),
+                                gain.disconnect()
+                            }
+                            ,
+                            when = stop,
+                            song = p.last ? THEME_LOOP : p.end,
+                            joined = !p.last
+                        }
+                    } catch (e) {
+                        console.error(e)
+                    } finally {
+                        busy = !1
+                    }
+                }
+                ;
+                return {
+                    connect: e => out = e,
+                    start() {
+                        when = ctx.currentTime + .1,
+                        timer = setInterval(pump, 1e3),
+                        pump()
+                    },
+                    stop() {
+                        clearInterval(timer),
+                        timer = null;
+                        for (const e of playing)
+                            e.stop()
+                    }
+                }
+            }
+        }
         const I = class {
             constructor(e, t) {
                 m.add(this),
@@ -43825,6 +44004,19 @@ window.__nswsAutoGhostNote = function(trackId) {
                     C.get(this, y, "f").set(e, t)
                 }
                 ))
+            }
+            // 54 MB once decoded: not kept through a race, and read again when the menu plays it next.
+            async loadTheme(files) {
+                let theme = null;
+                if (null != this.context)
+                    try {
+                        theme = await openTheme(this.context, await fetch(files[0]).then((r => r.arrayBuffer())))
+                    } catch (e) {}
+                null != theme ? this.theme = theme : this.loadLater("music", files)
+            }
+            musicAway() {
+                C.get(this, y, "f").delete("music"),
+                this.musicOnDemand = this.musicFiles ?? null
             }
             getBuffer(e) {
                 return null == this.context ? null : C.get(this, y, "f").has(e) ? C.get(this, y, "f").get(e) ?? null : null
@@ -66420,8 +66612,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
               , l = new I(t,r);
             t.addCompleteListener(( () => {
                 const files = ["audio/music.ogg", "audio/music.mp3"];
-                // 51 MB once decoded, so phones wait until it is about to play.
-                window.__nswsPhone ? l.musicOnDemand = files : l.loadLater("music", files)
+                    l.musicFiles = files,
+                    window.__nswsPhone ? l.musicOnDemand = files : l.loadTheme(files)
             }
             )),
             l.load("click", ["audio/click.ogg", "audio/click.mp3"]),
@@ -66528,7 +66720,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const countedBlocks = (r, ctrl) => {
                     if (!r.ok || !r.body)
                         return r;
-                    const total = Number(self.TM_DATA?.binBytes) || Number(r.headers.get("content-length")) || 0
+                    const total = Number(fileBytes()) || Number(r.headers.get("content-length")) || 0
                       , reader = r.body.getReader();
                     let got = 0
                       , idle = null;
@@ -66555,7 +66747,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const cachedBlocks = async load => {
                     const hash = self.TM_DATA?.hash
                       , url = (self.TM_BASE || "") + "models/tm_blocks.bin"
-                      , key = hash ? location.origin + "/nsws-be-blocks/" + hash + "-" + self.TM_DATA.binBytes : null;
+                      , key = hash ? location.origin + "/nsws-be-blocks/" + hash + "-" + fileBytes() : null;
                     let cache = null
                       , hit = null;
                     if (key && self.caches)
@@ -66575,7 +66767,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         if (B && hash)
                             return B.get({
                                 hash,
-                                bytes: self.TM_DATA.binBytes,
+                                bytes: fileBytes(),
                                 base: self.TM_BASE,
                                 onProgress: blocksBar.progress
                             }).then((buf => buf ? new Response(buf) : direct.apply(this, arguments)));
@@ -66630,19 +66822,134 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 };
                 // While a copy holds only some parts, the workers get those parts' bytes back to back, with where each run
                 // of them goes: the file as a blob was its whole 85 MB, nearly all zeros, copied again in every worker.
+                // The bytes of some parts of a block file, each where the file has them, without the ~90 MB in between.
+                class PartBytes {
+                    constructor(length) {
+                        this.length = length,
+                        this.runs = []
+                    }
+                    set(bytes, at) {
+                        this.runs.push([at, at + bytes.length, bytes])
+                    }
+                    subarray(a, e) {
+                        for (let k = this.runs.length; k-- > 0; ) {
+                            const [from, to, bytes] = this.runs[k];
+                            if (from <= a && e <= to)
+                                return bytes.subarray(a - from, e - from)
+                        }
+                        throw new Error("Blocks that were never loaded")
+                    }
+                    // Down to these ranges, back to back in one buffer. Each run keeps its place in a 4-byte word.
+                    close(ranges) {
+                        const runs = joined(ranges, 0);
+                        let size = 0;
+                        const to = runs.map(( ([a, e]) => {
+                            const at = size += a - size & 3;
+                            size += e - a;
+                            return [a, e, at]
+                        }
+                        ))
+                          , data = new Uint8Array(size)
+                          , place = a => {
+                            let lo = 0
+                              , hi = to.length;
+                            for (; hi - lo > 1; ) {
+                                const mid = lo + hi >> 1;
+                                to[mid][0] <= a ? lo = mid : hi = mid
+                            }
+                            return to[lo][2] + a - to[lo][0]
+                        };
+                        for (const [a, e] of ranges)
+                            e > a && data.set(this.subarray(a, e), place(a));
+                        this.runs = to.map(( ([a, e, at]) => [a, e, data.subarray(at, at + e - a)]));
+                        return { data, place }
+                    }
+                }
+                // Better Editor's catalog: every block's tiles and surface boxes are 400,000 little arrays (45 MB), and a track uses a
+                // few dozen blocks. Each block's are kept as text and read when something asks for them.
+                function packLists(D) {
+                    for (const p of D?.parts ?? [])
+                        for (const k of ["c", "r"]) {
+                            const v = p[k];
+                            if (!Array.isArray(v) || v.length == 0) continue;
+                            const text = JSON.stringify(v);
+                            let ref = null;
+                            Object.defineProperty(p, k, {
+                                configurable: true,
+                                enumerable: true,
+                                get() {
+                                    let v = ref?.deref();
+                                    return v || (ref = new WeakRef(v = JSON.parse(text))), v;
+                                },
+                                set: (value) => void Object.defineProperty(p, k, { value, writable: true, configurable: true, enumerable: true })
+                            });
+                        }
+                }
+                // tm_runtime.js reads a part's blocks at the places tm_parts.js lists. While the page holds only some parts
+                // those places are moved to match PartBytes' buffer; placesBack undoes that, right before the whole file goes in.
+                let places = null;
+                const fileBytes = () => places?.bytes ?? self.TM_DATA?.binBytes
+                  , placesBack = () => {
+                    if (null == places)
+                        return;
+                    for (const [m, a, e] of places.meshes)
+                        m[1] = a,
+                        m[3] = e;
+                    self.TM_DATA.binBytes = places.bytes,
+                    places = null
+                }
+                  , filePlaces = new Map
+                  , rangesInFile = id => {
+                    let r = filePlaces.get(id);
+                    null == r && filePlaces.set(id, r = self.TM.rangesOf(id));
+                    return r
+                }
+                  , usePart = (bytes, ids) => {
+                    const D = self.TM_DATA
+                      , {data, place} = bytes.close(ids.flatMap(rangesInFile));
+                    placesBack();
+                    const byId = new Map(D.parts.map((p => [p.i, p])))
+                      , was = { bytes: D.binBytes, meshes: [] };
+                    for (const id of ids) {
+                        const ms = meshesIn(byId.get(id));
+                        if (meshRanges(byId.get(id)).join() !== rangesInFile(id).join())
+                            throw new Error("Better Editor's parts are laid out another way");
+                        for (const m of ms)
+                            was.meshes.push([m, m[1], m[3]])
+                    }
+                    for (const [m, a, e] of was.meshes)
+                        m[1] = place(a),
+                        m[3] = place(e);
+                    D.binBytes = data.length,
+                    places = was;
+                    self.TM.useBlocks(data.buffer, ids)
+                }
+                  , loadWhole = () => null == places ? self.TM.load() : fetch((self.TM_BASE || "") + "models/tm_blocks.bin").then((r => {
+                    if (!r.ok)
+                        throw new Error("Better Editor's blocks: " + r.status);
+                    return r.arrayBuffer()
+                }
+                )).then((b => {
+                    if (b.byteLength !== fileBytes())
+                        throw new Error("models/tm_blocks.bin does not match tm_parts.js");
+                    placesBack(),
+                    partBuf = null,
+                    self.TM.useBlocks(b, null)
+                }
+                ));
                 const packOf = (buf, parts, rangesOf, last, list) => {
                     const key = parts.join();
                     if (last?.key === key)
                         return last;
                     const runs = joined(parts.flatMap(rangesOf), 0)
-                      , url = URL.createObjectURL(new Blob(runs.map((([a, e]) => new Uint8Array(buf,a,e - a)))));
+                      , url = URL.createObjectURL(new Blob(runs.map((([a, e]) => buf.subarray(a, e)))));
                     // The one before stays: a worker may not have read it yet.
                     list.push(url) > 2 && URL.revokeObjectURL(list.shift());
-                    return { key, message: { url, runs, parts: [...parts], bytes: buf.byteLength } }
+                    return { key, message: { url, runs, parts: [...parts], bytes: buf.length } }
                 };
                 const packBlocks = () => {
                     const parts = partBuf && self.TM?.blocksParts?.();
-                    return parts ? (packed = packOf(partBuf, parts, self.TM.rangesOf, packed, packs)).message : null
+                    return parts ? (packed = packOf(partBuf, parts, rangesInFile, packed, packs)).message : null
                 };
                 const RANGE_GAP = 32768
                   , RANGE_JOBS = 8;
@@ -66694,7 +67001,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     }
                 };
                 const size = rs => rs.reduce(( (n, [a, e]) => n + e - a), 0);
-                // Writes the bytes of parts `ids` into `bytes` (a copy the size of the whole file): out of the whole file when
+                // Writes the bytes of parts `ids` into `bytes` (PartBytes): out of the whole file when
                 // Cache Storage has it (`whole`), else each part's own stored bytes, else by Range requests to `url`, which are
                 // then stored per part. plan(n): n more bytes to download; took(n): n of them arrived.
                 const fillParts = async ({ids, rangesOf, bytes, url, store, keyOf, whole, prune, plan, took, gap=RANGE_GAP}) => {
@@ -66783,12 +67090,12 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     if (TM.hasBlocks(ids))
                         return !0;
                     const held = new Set(TM.blocksParts() ?? [])
-                      , key = location.origin + "/nsws-be-blocks/" + D.hash + "-" + D.binBytes
-                      , buf = partBuf ?? new ArrayBuffer(D.binBytes);
+                      , key = location.origin + "/nsws-be-blocks/" + D.hash + "-" + fileBytes()
+                      , buf = partBuf ?? new PartBytes(fileBytes());
                     await fillParts({
                         ids: ids.filter((id => !held.has(id))),
-                        rangesOf: TM.rangesOf,
-                        bytes: new Uint8Array(buf),
+                        rangesOf: rangesInFile,
+                        bytes: buf,
                         url: (self.TM_BASE || "") + "models/tm_blocks.bin",
                         store: "nsws-be-blocks",
                         keyOf: id => key + "/" + id,
@@ -66800,7 +67107,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         took
                     });
                     partBuf = buf;
-                    TM.useBlocks(buf, [...new Set([...held, ...ids])]);
+                    usePart(buf, [...new Set([...held, ...ids])].filter((id => TM.isTM(id))));
                     return !0
                 };
                 // A pinned week (__nswsWeekBE) races on an older Better Editor commit once the live one has other physics, and
@@ -66809,7 +67116,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 // those workers. Without them each of those workers downloads that whole file.
                 const BE_RAW = "https://raw.githubusercontent.com/brinleyww/Better-Editor-PT/"
                   , pins = new Map
-                  , meshRanges = p => p ? [...p.m, p.ph, p.bw, p.mg].filter(Boolean).flatMap((m => [[m[1], m[1] + 4 * m[2]], [m[3], m[3] + 2 * m[4]]])) : [];
+                  , meshesIn = p => p ? [...p.m, p.ph, p.bw, p.mg].filter(Boolean) : []
+                  , meshRanges = p => meshesIn(p).flatMap((m => [[m[1], m[1] + 4 * m[2]], [m[3], m[3] + 2 * m[4]]]));
                 let pinsPruned = !1;
                 const pinCommits = () => {
                     const all = new Set;
@@ -66829,23 +67137,23 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         return r.text()
                     })).then((text => {
                         const j = JSON.parse(text.slice(text.indexOf("{", text.indexOf("TM_DATA")), text.lastIndexOf("}") + 1));
-                        return { hash: j.hash, bytes: j.binBytes, byId: new Map(j.parts.map((p => [p.i, p]))) }
+                        return { hash: j.hash, bytes: j.binBytes, byId: new Map(j.parts.map((p => [p.i, meshRanges(p)]))) }
                     })).catch((e => {
                         throw pin.cat = null, e
                     }));
                     const cat = await pin.cat;
                     // The same file as the live one: the page's own copy does for them.
-                    if (pin.same = cat.hash === self.TM_DATA?.hash && cat.bytes === self.TM_DATA.binBytes)
+                    if (pin.same = cat.hash === self.TM_DATA?.hash && cat.bytes === fileBytes())
                         return;
                     const want = ids.filter((id => cat.byId.has(id) && !pin.held.has(id)));
                     if (!want.length)
                         return;
-                    pin.buf ??= new ArrayBuffer(cat.bytes);
-                    pin.rangesOf ??= id => meshRanges(cat.byId.get(id));
+                    pin.buf ??= new PartBytes(cat.bytes);
+                    pin.rangesOf ??= id => cat.byId.get(id) ?? [];
                     await fillParts({
                         ids: want,
                         rangesOf: pin.rangesOf,
-                        bytes: new Uint8Array(pin.buf),
+                        bytes: pin.buf,
                         url: BE_RAW + be.commit + "/models/tm_blocks.bin",
                         store: "nsws-be-pinned",
                         keyOf: id => location.origin + "/nsws-be-pinned/" + be.commit + "/" + id,
@@ -66858,7 +67166,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         gap: 262144
                     });
                     for (const id of want)
-                        pin.held.add(id)
+                        pin.held.add(id);
+                    pin.buf.close([...pin.held].flatMap(pin.rangesOf))
                 };
                 const pinPack = b => {
                     const pin = pins.get(b);
@@ -66868,6 +67177,26 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 const register = () => {
                     registered || (d.addTMParts(i(405).registerTM(self.TM)),
                     registered = !0)
+                };
+                // TM.surfaceIndex lists the parts in every cell of a track, an array a cell (270,000 on a big one). The cells a
+                // part has to itself can all share one.
+                const slimmed = new WeakSet
+                  , slimSurfaces = () => {
+                    const own = self.TM.surfaceIndex;
+                    "function" == typeof own && !own.slim && ((self.TM.surfaceIndex = track => {
+                        const cells = own(track);
+                        if (cells instanceof Map && !slimmed.has(cells)) {
+                            slimmed.add(cells);
+                            const lists = new Map;
+                            for (const [k, l] of cells)
+                                if (1 == l.length && null == l.over) {
+                                    const one = lists.get(l[0]);
+                                    null == one ? lists.set(l[0], l) : cells.set(k, one)
+                                }
+                        }
+                        return cells
+                    }
+                    ).slim = !0)
                 };
                 const from = async (b, code) => {
                     if (self.TM_BASE !== b || !self.TM) {
@@ -66879,6 +67208,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     window.__nswsSimWorkersSync?.();
                     if (!self.TM_DATA && (await script(b + "tm_parts.js" + query), !self.TM_DATA))
                         throw new Error("Couldn't load " + b + "tm_parts.js");
+                    self.TM || packLists(self.TM_DATA);
                     if (!self.TM && (await script(b + "tm_runtime.js" + query), !self.TM))
                         throw new Error("Couldn't load " + b + "tm_runtime.js");
                     // tm_water.js only draws (physics is in tm_runtime.js) and reaches three.js by the Better Editor's short export names.
@@ -66896,6 +67226,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         };
                         await script(b + "tm_water.js" + query).catch((e => console.warn(e)))
                     }
+                    slimSurfaces();
                     self.TM.water && !self.TM.vehicles && await script(b + "tm_vehicles.js" + query).catch((e => console.warn(e)));
                     self.TM.water && !self.TM.hud && await script(b + "tm_hud.js" + query).catch((e => console.warn(e)));
                     self.TM.hud?.setWheels(window.__nswsSettingBoolean?.("WheelInfo") === true);
@@ -66919,7 +67250,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         part = await partBlocks(track.ids, plan, took).catch((e => (console.warn(e), !1)));
                         await pinned
                     }
-                    part || await cachedBlocks(() => self.TM.load());
+                    part || await cachedBlocks(loadWhole);
                     // The physics workers read the page's copy of the block file (mod/nsws_tracks.js sends them its address,
                     // which lists the parts in it when it holds only some).
                     window.__nswsSimWorkersSync?.()

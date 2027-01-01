@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.54",
+        "changes": [
+            "The game uses a lot less memory on big Better Editor tracks: Temple Run takes less than half of what it did, and watching 6 cars on it about a quarter",
+            "Watching several cars on a big track starts faster, since they all share one copy of the track",
+            "The menu music uses less memory and isn't kept in memory while you race"
+        ]
+    },
+    {
         "version": "v15.53",
         "changes": [
             "You can edit a chat message 10 times at most",

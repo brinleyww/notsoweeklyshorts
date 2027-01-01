@@ -6,7 +6,7 @@
 
     const HEX64 = /^[0-9a-f]{64}$/;
     const NATIVE = /\{\s*\[native code\]\s*\}\s*$/;
-    const FILES = ["index.html", "main.bundle.js", "simulation_worker.bundle.js", "polytrack_physics.wasm", "mod/nsws_guard.js",
+    const FILES = ["index.html", "main.bundle.js", "simulation_worker.bundle.js", "polytrack_physics.wasm", "polytrack_physics_packed.wasm", "mod/nsws_guard.js",
         "mod/nsws_macro.js", "mod/nsws_practice.js", "mod/nsws_tracks.js", "mod/nsws_traffic.js"];
     const FILES_AFTER_MS = 8000;
     const SCAN_AFTER_MS = 3000, SCAN_EVERY_MS = 30000;

@@ -10876,14 +10876,14 @@ try {
                 ro.set(this, void 0);
                 const e = [];
                 for (const [i,r,s] of t)
-                    e.push([i, r, s]);
+                    e.push(i, r, s);
                 Xi(this, ro, e, "f")
             }
             rotated(t, e) {
                 if (t % 1 != 0 && null != self.TM?.turnTiles)
-                    return new so(self.TM.turnTiles(ji(this, ro, "f"), t, e));
+                    return new so(self.TM.turnTiles(this.list(((i, r, s) => [i, r, s])), t, e));
                 t = Math.floor(t);
-                return new so(ji(this, ro, "f").map(( ([i,r,s]) => function(t, e, i, r, s) {
+                return new so(this.list(( (i, r, s) => function(t, e, i, r, s) {
                     if (s == Ka.YNegative || s == Ka.XNegative || s == Ka.ZNegative)
                         switch (r) {
                         case 0:
@@ -10920,22 +10920,28 @@ try {
                     [t, e, i]
                 }(i, r, s, t, e))))
             }
-            forEach(t) {
-                for (let e = 0; e < ji(this, ro, "f").length; e++) {
-                    const [i,r,s] = ji(this, ro, "f")[e];
-                    t(i, r, s, e)
+            list(t) {
+                const e = [];
+                this.forEach(((i, r, s) => {
+                    e.push(t(i, r, s))
                 }
+                ));
+                return e
+            }
+            forEach(t) {
+                const e = ji(this, ro, "f");
+                for (let i = 0; i < e.length; i += 3)
+                    t(e[i], e[i + 1], e[i + 2], i / 3)
             }
             some(t) {
-                for (let e = 0; e < ji(this, ro, "f").length; e++) {
-                    const [i,r,s] = ji(this, ro, "f")[e];
-                    if (t(i, r, s, e))
-                        return !0
-                }
+                const e = ji(this, ro, "f");
+                for (let i = 0; i < e.length; i += 3)
+                    if (t(e[i], e[i + 1], e[i + 2], i / 3))
+                        return !0;
                 return !1
             }
             get length() {
-                return ji(this, ro, "f").length
+                return ji(this, ro, "f").length / 3
             }
         }
         ro = new WeakMap;
@@ -11165,12 +11171,32 @@ try {
           , fo = ho.filter((t => null != t.startOffset)).map((t => t.id));
         // Better Editor blocks (~BE1 save strings): loaded and added to the part table the first time such a track arrives.
         let __nswsTMReady = !1;
+        // Better Editor's catalog: every block's tiles and surface boxes are 400,000 little arrays (45 MB), and a track uses a
+        // few dozen blocks. Each block's are kept as text and read when something asks for them.
+        function __packLists(D) {
+            for (const p of D?.parts ?? [])
+                for (const k of ["c", "r"]) {
+                    const v = p[k];
+                    if (!Array.isArray(v) || v.length == 0) continue;
+                    const text = JSON.stringify(v);
+                    let ref = null;
+                    Object.defineProperty(p, k, {
+                        configurable: true,
+                        enumerable: true,
+                        get() {
+                            let v = ref?.deref();
+                            return v || (ref = new WeakRef(v = JSON.parse(text))), v;
+                        },
+                        set: (value) => void Object.defineProperty(p, k, { value, writable: true, configurable: true, enumerable: true })
+                    });
+                }
+        }
         function __nswsTMLoad() {
             if (__nswsTMReady)
                 return !0;
             try {
                 self.TM_BASE = __nswsTMBase;
-                self.TM_DATA || importScripts(__nswsTMBase + "tm_parts.js" + __nswsTMQuery);
+                self.TM_DATA || (importScripts(__nswsTMBase + "tm_parts.js" + __nswsTMQuery), __packLists(self.TM_DATA));
                 self.TM || importScripts(__nswsTMBase + "tm_runtime.js" + __nswsTMQuery);
                 const TM = self.TM;
                 if (!co.has(TM.parts[0].i)) {
@@ -13114,30 +13140,100 @@ try {
         let __nswsTMQuery = "";
         // The page's blocks for the tracks it has loaded (mod/nsws_tracks.js), until __nswsTMBlocksTake puts them in place.
         let __nswsTMPack = null;
-        function __nswsTMBlocksTake() {
+        // tm_runtime.js wants a buffer the size of the whole file (~90 MB) with the track's parts (1 MB) at their places in
+        // it. They go in back to back instead, with the places tm_parts.js lists moved to match; the real ones come back
+        // before anything else is read from the file.
+        let __nswsTMPlaces = null;
+        function __nswsTMPlacesBack() {
+            const was = __nswsTMPlaces;
+            if (null == was)
+                return;
+            __nswsTMPlaces = null;
+            for (const [m, a, e] of was.meshes)
+                m[1] = a,
+                m[3] = e;
+            self.TM_DATA.binBytes = was.bytes
+        }
+        function __nswsTMPlacesClose(p) {
+            const D = self.TM_DATA
+              , byId = new Map(D.parts.map((q => [q.i, q])))
+              , was = { bytes: D.binBytes, meshes: [] }
+              , to = [];
+            let size = 0;
+            for (const [a, e] of p.runs)
+                size += a - size & 3,
+                to.push([a, e, size]),
+                size += e - a;
+            const move = a => {
+                let lo = 0
+                  , hi = to.length;
+                for (; hi - lo > 1; ) {
+                    const mid = lo + hi >> 1;
+                    to[mid][0] <= a ? lo = mid : hi = mid
+                }
+                if (!(a >= to[lo][0] && a <= to[lo][1]))
+                    throw new Error("a part's blocks are missing");
+                return to[lo][2] + a - to[lo][0]
+            }
+              , done = new Set
+              , next = [];
+            for (const id of p.parts) {
+                const q = byId.get(id);
+                if (null == q)
+                    continue;
+                const ms = [...q.m, q.ph, q.bw, q.mg].filter(Boolean);
+                if (ms.flatMap((m => [m[1], m[1] + 4 * m[2], m[3], m[3] + 2 * m[4]])).join() !== self.TM.rangesOf(id).flat().join())
+                    throw new Error("another layout");
+                for (const m of ms)
+                    done.has(m) || (done.add(m),
+                    was.meshes.push([m, m[1], m[3]]),
+                    next.push([m, move(m[1]), move(m[3])]))
+            }
+            for (const [m, a, e] of next)
+                m[1] = a,
+                m[3] = e;
+            D.binBytes = size,
+            __nswsTMPlaces = was;
+            return { size, to }
+        }
+        function __nswsTMBlocksTake(track) {
             const p = __nswsTMPack
               , TM = self.TM;
-            if (null == p || null == TM)
-                return;
-            __nswsTMPack = null;
-            if ("function" != typeof TM.useBlocks || TM.hasBlocks())
-                return;
-            try {
-                const x = new XMLHttpRequest;
-                x.open("GET", p.url, !1),
-                x.responseType = "arraybuffer",
-                x.send(null);
-                const data = new Uint8Array(x.response);
-                if (data.length !== p.runs.reduce(( (n, [a, e]) => n + e - a), 0))
-                    throw new Error("wrong length");
-                const file = new Uint8Array(p.bytes);
-                let o = 0;
-                for (const [a, e] of p.runs)
-                    file.set(data.subarray(o, o += e - a), a);
-                TM.useBlocks(file.buffer, p.parts)
-            } catch (e) {
-                // prepareCar then downloads the file itself.
-                console.warn("Couldn't take the page's Better Editor blocks:", e)
+            if (null != TM && null != p && "function" == typeof TM.useBlocks && !TM.hasBlocks()) {
+                __nswsTMPack = null,
+                __nswsTMPlacesBack();
+                try {
+                    const x = new XMLHttpRequest;
+                    x.open("GET", p.url, !1),
+                    x.responseType = "arraybuffer",
+                    x.send(null);
+                    const data = new Uint8Array(x.response);
+                    if (data.length !== p.runs.reduce(( (n, [a, e]) => n + e - a), 0))
+                        throw new Error("wrong length");
+                    let file, o = 0;
+                    try {
+                        const {size, to} = __nswsTMPlacesClose(p);
+                        file = new Uint8Array(size);
+                        for (const [a, e, at] of to)
+                            file.set(data.subarray(o, o += e - a), at)
+                    } catch (e) {
+                        console.warn(e),
+                        file = new Uint8Array(p.bytes),
+                        o = 0;
+                        for (const [a, e] of p.runs)
+                            file.set(data.subarray(o, o += e - a), a)
+                    }
+                    TM.useBlocks(file.buffer, p.parts)
+                } catch (e) {
+                    // prepareCar then downloads the file itself.
+                    __nswsTMPlacesBack(),
+                    console.warn("Couldn't take the page's Better Editor blocks:", e)
+                }
+            }
+            if (null != TM && null != __nswsTMPlaces) {
+                const ids = new Set;
+                track.forEachPart(( (x, y, z, id) => ids.add(id))),
+                TM.hasBlocks([...ids]) || __nswsTMPlacesBack()
             }
         }
         function __nswsModesMessage(t) {
@@ -13173,7 +13269,19 @@ try {
         ,
         // The TAS tool's own workers (tas/) bring a physics build that notes what it writes.
         /^tas-/.test(self.name) && importScripts("tas/tas-physics.js");
-        PolyTrackPhysics(self.__tasPhysicsOptions?.()).then((async t => {
+        // The TAS tool and Cuppa's bots read and copy the physics' memory themselves, so theirs stays the plain one.
+        let __packedOn = !1;
+        const __packedPhysics = () => "nsws-cuppa-bots" === self.name || /^tas-/.test(self.name) ? void 0 : {
+            instantiateWasm(imports, done) {
+                const load = file => fetch(file, { credentials: "same-origin" }).then((r => {
+                    if (!r.ok)
+                        throw new Error(r.status + " " + file);
+                    return r.arrayBuffer()
+                })).then((b => WebAssembly.instantiate(b, imports)));
+                load("polytrack_physics_packed.wasm").then((r => (__packedOn = !0, r)), (e => (console.warn(e), load("polytrack_physics.wasm")))).then((r => done(r.instance, r.module)))
+            }
+        };
+        PolyTrackPhysics(self.__tasPhysicsOptions?.() ?? __packedPhysics()).then((async t => {
             await async function() {
                 const t = Uint8Array.from(atob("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"), (t => t.charCodeAt(0)))
                   , e = await WebAssembly.compile(t)
@@ -13318,6 +13426,7 @@ try {
                             throw new Error("Track has no starting point");
                         const l = e.carId;
                         // rocketVersion: the anti-cheat replaying a Rocket League run with another physics version.
+                        __worldKey = e.trackData,
                         r(l, e.mountainVertices, new R(e.mountainOffset.x,e.mountainOffset.y,e.mountainOffset.z), i, o, e.rocketVersion ?? s.rocketVersion);
                         const h = {
                             id: l,
@@ -13341,6 +13450,7 @@ try {
                         __tmActive.delete(l),
                         __tmFree(l),
                         t.ccall("deleteCarModel", "void", ["number"], [l]),
+                        __worldLeave(l),
                         __det.delete(l),
                         n.dispose()
                     }(s);
@@ -13391,7 +13501,8 @@ try {
                             throw new Error("Track has no starting point");
                         const l = t.carId
                           , parked = __parkTake(l, t.trackData, version, i, t.mountainVertices, t.mountainOffset);
-                        null == parked && (r(l, t.mountainVertices, new R(t.mountainOffset.x,t.mountainOffset.y,t.mountainOffset.z), i, o, version),
+                        null == parked && (__worldKey = t.trackData,
+                        r(l, t.mountainVertices, new R(t.mountainOffset.x,t.mountainOffset.y,t.mountainOffset.z), i, o, version),
                         __parkKeep(l, t.trackData, version, t.mountainVertices, t.mountainOffset)),
                         e.push({
                             id: parked ?? l,
@@ -13427,6 +13538,7 @@ try {
                                 __tmActive.delete(r),
                                 __tmFree(r),
                                 t.ccall("deleteCarModel", "void", ["number"], [r]),
+                                __worldLeave(r),
                                 __det.delete(r),
                                 e.splice(i, 1);
                                 break
@@ -13536,7 +13648,8 @@ try {
                 __park = { wid: id, save, version, hill: __parkHill(hill, hillAt), heap, tm: null == heap ? null : tm, parked: !1, stepped: !1 }
             }
             // A big track's heap is hundreds of MB, nearly all of which driving can't change or doesn't care about, so the
-            // copy leaves out two kinds of malloc (dlmalloc) block:
+            // copy leaves out three kinds of malloc (dlmalloc) block:
+            // - the packed track (__worldStore), which nothing writes to;
             // - free blocks of 1 MB up, but for their bookkeeping: what is in free memory doesn't matter;
             // - blocks in use of 8 MB up that hold no detector list: the collision world's triangles and its tree, only
             //   written while a car is built. One word a KB of these is kept, and if any differs the car is built again.
@@ -13548,7 +13661,11 @@ try {
                   , topEnd = top + U[19056 >> 2]
                   , lists = []
                   , skip = []
-                  , fixed = [];
+                  , fixed = []
+                  , packed = new Set;
+                for (const w of __worlds)
+                    for (const q of w.blocks)
+                        packed.add(q);
                 for (const d of __det.values())
                     for (const L of d.lists)
                         lists.push(L.b);
@@ -13562,7 +13679,9 @@ try {
                         p = 0;
                         break
                     }
-                    if (2 & head)
+                    if (packed.has(p + 8))
+                        size >= 1024 && skip.push([p + 64, end - 16]);
+                    else if (2 & head)
                         size >= 8388608 && !lists.some((b => b >= p && b < end)) && (skip.push([p + 64, end - 16]), fixed.push([p + 64, end - 16]));
                     else
                         size >= 1048576 && skip.push([p + 64, end - 16]);
@@ -13635,7 +13754,8 @@ try {
                 __collide.delete(p.wid),
                 __det.delete(p.wid),
                 __tmFree(p.wid),
-                t.ccall("deleteCarModel", "void", ["number"], [p.wid]))
+                t.ccall("deleteCarModel", "void", ["number"], [p.wid]),
+                __worldLeave(p.wid))
             }
             // Checkpoint and finish detectors. Every frame the physics tests the car against each detector in a list
             // (the finish list once every checkpoint is in, else the checkpoint list) and takes the first hit, keeping a
@@ -13835,51 +13955,491 @@ try {
                     console.warn("Couldn't free a car's Better Editor tables:", err)
                 }
             }
+            // One track, one copy. Each car used to get its own collision world for the whole track, in Bullet's own layout:
+            // on a big Better Editor track 768 MB a car, while every car's was the same. Such a track's triangles are packed
+            // once per worker (__pack) and every car's physics reads that copy: createCarModel gets one triangle with the same
+            // bounds in their place, and __worldPut then points that shape at the packed ones. The physics is
+            // polytrack_physics_packed.wasm: polytrack_physics.wasm, whose two walks of the track's tree (functions 142 and
+            // 326) hand a tree marked -1 to packRay and packBox (physics-packed/). They visit the same triangles in the same
+            // order with the same sums, so a car drives bit for bit as it did; anything that changes that breaks every record.
+            const __worlds = new Set
+              , __worldOf = new Map
+              , __WORLD_MIN = 9e4;
+            let __worldKey = null;
+            // Gives an array's memory back now instead of when the collector gets to it.
+            const __letGo = (...arrays) => {
+                for (const a of arrays)
+                    try {
+                        a.buffer.transfer(0)
+                    } catch (e) {}
+            };
+            // v: 9 floats a triangle. Tree and triangle order as btQuantizedBvh::buildTree makes them, float32 rounding included.
+            function __pack(v) {
+                const f = Math.fround
+                  , imul = Math.imul
+                  , K = 8
+                  , n = v.length / 9
+                  , C = [new Float32Array(n), new Float32Array(n), new Float32Array(n)]
+                  , [X, Y, Z] = C
+                  , bits = new Uint32Array(v.buffer,v.byteOffset,v.length)
+                  , idx = new Uint32Array(3 * n);
+                let cap = 1024;
+                for (; cap < 3 * n; )
+                    cap *= 2;
+                const H = new Int32Array(cap).fill(-1);
+                let uq = 0
+                  , V = new Uint32Array(3 * Math.ceil(1.8 * n) + 30);
+                for (let i = 0, c = 0; c < 3 * n; i += 3,
+                c++) {
+                    const a = bits[i]
+                      , b = bits[i + 1]
+                      , d = bits[i + 2];
+                    let h = imul(a, 73856093) ^ imul(b, 19349663) ^ imul(d, 83492791);
+                    h ^= h >>> 15,
+                    h = imul(h, 739982445),
+                    h ^= h >>> 13,
+                    h &= cap - 1;
+                    let q;
+                    for (; (q = H[h]) >= 0 && (V[3 * q] !== a || V[3 * q + 1] !== b || V[3 * q + 2] !== d); )
+                        h = h + 1 & cap - 1;
+                    if (q < 0) {
+                        if (q = H[h] = uq++,
+                        3 * uq > V.length) {
+                            const W = new Uint32Array(9 * n);
+                            W.set(V),
+                            __letGo(V),
+                            V = W
+                        }
+                        V[3 * q] = a,
+                        V[3 * q + 1] = b,
+                        V[3 * q + 2] = d
+                    }
+                    idx[c] = q
+                }
+                __letGo(H);
+                const mn = [1 / 0, 1 / 0, 1 / 0]
+                  , mx = [-1 / 0, -1 / 0, -1 / 0];
+                for (let a = 0; a < 3; a++) {
+                    const c = C[a];
+                    for (let t = 0, i = a; t < n; t++,
+                    i += 9) {
+                        const x = v[i]
+                          , y = v[i + 3]
+                          , z = v[i + 6]
+                          , l = Math.min(x, y, z)
+                          , h = Math.max(x, y, z);
+                        if (!(h - l < 1 / 0))
+                            throw new Error("a corner that is not a number");
+                        c[t] = f(f(h + l) * .5),
+                        l < mn[a] && (mn[a] = l),
+                        h > mx[a] && (mx[a] = h)
+                    }
+                }
+                const step = [0, 1, 2].map((a => f(Math.max((mx[a] - mn[a]) / 65500, 1e-7))))
+                  , org = [0, 1, 2].map((a => f(mn[a] - 4 * step[a])))
+                  , at = new Uint32Array(n);
+                for (let i = 0; i < n; i++)
+                    at[i] = i;
+                // Node boxes may only ever round outwards.
+                const lo = (x, a) => {
+                    let q = Math.min(65535, Math.floor((x - org[a]) / step[a]));
+                    for (; q >= 0 && f(org[a] + f(q * step[a])) > x; )
+                        q--;
+                    if (!(q >= 0))
+                        throw new Error("out of range");
+                    return q
+                }
+                  , hi = (x, a) => {
+                    let q = Math.max(0, Math.ceil((x - org[a]) / step[a]));
+                    for (; q <= 65535 && f(org[a] + f(q * step[a])) < x; )
+                        q++;
+                    if (!(q <= 65535))
+                        throw new Error("out of range");
+                    return q
+                }
+                  , split = (s, e) => {
+                    const c = e - s
+                      , inv = f(1 / c)
+                      , inv1 = f(1 / (c - 1));
+                    let best = 0
+                      , m = 0
+                      , S = X;
+                    for (let a = 0; a < 3; a++) {
+                        const T = C[a];
+                        let mean = 0
+                          , d = 0;
+                        for (let i = s; i < e; i++)
+                            mean = f(mean + T[i]);
+                        mean = f(mean * inv);
+                        for (let i = s; i < e; i++) {
+                            const x = f(T[i] - mean);
+                            d = f(d + f(x * x))
+                        }
+                        d = f(d * inv1),
+                        // The widest axis; of equal ones the first.
+                        (0 == a || d > best) && (best = d,
+                        m = mean,
+                        S = T)
+                    }
+                    let k = s;
+                    for (let i = s; i < e; i++)
+                        if (S[i] > m) {
+                            const t = at[i], x = X[i], y = Y[i], z = Z[i];
+                            at[i] = at[k], X[i] = X[k], Y[i] = Y[k], Z[i] = Z[k],
+                            at[k] = t, X[k] = x, Y[k] = y, Z[k++] = z
+                        }
+                    const third = c / 3 | 0;
+                    return k <= s + third || k >= e - 1 - third ? s + (c >> 1) : k
+                }
+                  , order = (s, e) => {
+                    if (e - s < 2)
+                        return;
+                    const k = split(s, e);
+                    order(s, k),
+                    order(k, e)
+                };
+                let nodes = new ArrayBuffer(16 * Math.max(64, Math.ceil(.4 * n)))
+                  , N16 = new Uint16Array(nodes)
+                  , N32 = new Int32Array(nodes)
+                  , nn = 0;
+                const go = (s, e) => {
+                    const me = nn++;
+                    if (16 * nn > nodes.byteLength) {
+                        const was = N16
+                          , b = new ArrayBuffer(2 * nodes.byteLength);
+                        new Uint16Array(b).set(was),
+                        __letGo(was),
+                        nodes = b,
+                        N16 = new Uint16Array(b),
+                        N32 = new Int32Array(b)
+                    }
+                    if (e - s <= K) {
+                        order(s, e);
+                        const b = [1 / 0, 1 / 0, 1 / 0, -1 / 0, -1 / 0, -1 / 0];
+                        for (let i = s; i < e; i++)
+                            for (let p = 9 * at[i], c = 0; c < 9; c++) {
+                                const x = v[p + c]
+                                  , a = c % 3;
+                                x < b[a] && (b[a] = x),
+                                x > b[a + 3] && (b[a + 3] = x)
+                            }
+                        for (let a = 0; a < 3; a++)
+                            N16[8 * me + a] = lo(b[a], a),
+                            N16[8 * me + 3 + a] = hi(b[a + 3], a);
+                        N32[4 * me + 3] = 2147483648 | e - s - 1 << 28 | s;
+                        return
+                    }
+                    const k = split(s, e)
+                      , l = nn;
+                    go(s, k);
+                    const r = nn;
+                    go(k, e);
+                    for (let a = 0; a < 3; a++)
+                        N16[8 * me + a] = Math.min(N16[8 * l + a], N16[8 * r + a]),
+                        N16[8 * me + 3 + a] = Math.max(N16[8 * l + 3 + a], N16[8 * r + 3 + a]);
+                    N32[4 * me + 3] = nn - me
+                };
+                go(0, n);
+                // createCarModel's own figure for the mesh: how near its nearest corner is to the middle.
+                let near = 1 / 0;
+                for (let i = 0; i < 9 * n; i += 3) {
+                    const d = f(f(v[i + 2] * v[i + 2]) + f(f(v[i] * v[i]) + f(v[i + 1] * v[i + 1])));
+                    d < near && (near = d)
+                }
+                __letGo(...C);
+                return { n, near: f(Math.sqrt(near)), verts: V.subarray(0, 3 * uq), idx, order: at, nodes: N16.subarray(0, 8 * nn), nn, org, step,
+                    standIn: Float32Array.of(mn[0], mn[1], mn[2], mx[0], mx[1], mx[2], mn[0], mx[1], mn[2]) }
+            }
+            // The packed arrays into the physics' memory, and the header packBox and packRay read.
+            function __worldStore(p) {
+                const blocks = []
+                  , put = bytes => {
+                    const q = t._malloc(bytes);
+                    if (0 == q)
+                        throw new Error("Failed to allocate memory for the track");
+                    blocks.push(q);
+                    return q
+                };
+                try {
+                    for (const a of [p.nodes, p.order, p.idx, p.verts]) {
+                        const q = put(a.byteLength);
+                        t.HEAPU8.set(new Uint8Array(a.buffer,a.byteOffset,a.byteLength), q),
+                        __letGo(a)
+                    }
+                    const h = put(48) >> 2
+                      , U = new Uint32Array(t.HEAPU8.buffer)
+                      , F = t.HEAPF32;
+                    U[h] = blocks[0],
+                    U[h + 1] = p.nn,
+                    U[h + 2] = blocks[1],
+                    U[h + 3] = blocks[2],
+                    U[h + 4] = blocks[3];
+                    for (let a = 0; a < 3; a++)
+                        F[h + 5 + a] = p.org[a],
+                        F[h + 8 + a] = p.step[a]
+                } catch (e) {
+                    for (const q of blocks)
+                        t._free(q);
+                    throw e
+                }
+                return blocks
+            }
+            // Swaps the packed triangles in for the stand-in createCarModel just built. 11280 and 3644: the vtables of Bullet's
+            // triangle mesh shape and of a static body. The stand-in's own arrays stay where deleteCarModel frees them.
+            function __worldPut(w) {
+                const U = new Uint32Array(t.HEAPU8.buffer)
+                  , F = t.HEAPF32
+                  , end = U[19068 >> 2] >> 2
+                  , start = U[19060 >> 2] >> 2;
+                for (let i = start; i < end; i++) {
+                    if (11280 !== U[i] || 21 !== U[i + 1])
+                        continue;
+                    const im = U[U[i + 12] + 32 >> 2] >> 2
+                      , v = U[im + 4] >> 2
+                      , stride = U[im + 5] >> 2;
+                    if (1 !== U[im] || !w.standIn.every(((x, k) => F[v + (k / 3 | 0) * stride + k % 3] === x)))
+                        continue;
+                    for (let r = start; r < end; r++)
+                        if (U[r] === 4 * i && 3644 === U[U[r - 1] >> 2]) {
+                            const b = U[i + 13] >> 2;
+                            U[im] = w.n,
+                            U[im + 1] = w.blocks[2],
+                            U[im + 2] = 12,
+                            U[im + 3] = w.corners,
+                            U[im + 4] = w.blocks[3],
+                            U[im + 5] = 12,
+                            F[r + 6] = w.near,
+                            U[b + 14] = 4294967295,
+                            U[b + 42] = w.blocks[4];
+                            return
+                        }
+                }
+                throw new Error("The track's stand-in was not found")
+            }
+            function __worldJoin(w, id) {
+                w.cars.add(id),
+                __worldOf.set(id, w)
+            }
+            // After deleteCarModel. The last car's track stays for the next car (a restart) until another track needs building.
+            function __worldLeave(id) {
+                const w = __worldOf.get(id);
+                null != w && (__worldOf.delete(id),
+                w.cars.delete(id),
+                0 == w.cars.size && __worldsIdle(null == w.key ? null : w))
+            }
+            function __worldsIdle(keep) {
+                for (const w of __worlds)
+                    if (0 == w.cars.size && w !== keep) {
+                        __worlds.delete(w);
+                        for (const q of w.blocks)
+                            t._free(q)
+                    }
+            }
+            const __sameFloats = (a, b) => a.length === b.length && a.every(((x, k) => x === b[k] || x !== x && b[k] !== b[k]));
+            // Better Editor's per-car records (a Map inside tm_runtime.js), caught as it adds one: a car on a track already
+            // here gets a fresh record over the same tables. What is in __WORLD_TABLES is the track's and never written to.
+            const __WORLD_TABLES = new Set(["zones", "cells", "spawns", "floors", "walls", "tops", "mags", "gates", "mod"]);
+            let __tmCars = null;
+            function __tmCarsFind() {
+                if (null != __tmCars || null == self.TM)
+                    return;
+                const set = Map.prototype.set
+                  , id = -7;
+                Map.prototype.set = function(k, v) {
+                    k === id && null != v?.cells && null != v.zones && (__tmCars = this);
+                    return set.call(this, k, v)
+                }
+                ;
+                try {
+                    __tmFree(id)
+                } finally {
+                    Map.prototype.set = set
+                }
+                __tmCars?.delete(id)
+            }
+            function __tmFresh(rec) {
+                const own = { ...rec };
+                for (const k in own)
+                    null != own[k] && "object" == typeof own[k] && !__WORLD_TABLES.has(k) && (own[k] = structuredClone(own[k]));
+                return own
+            }
+            // tm_runtime.js keeps the whole unpacked array to work out, when a wheel first rests where parts overlap, which of
+            // their triangles are near (overTris). This answers the same from the packed copy. Only for a tm_runtime.js whose
+            // overTris reads exactly as the one copied here.
+            const __OVER_SOURCE = "function overTris(l, e, cx, cy, cz) { let T = l.over.get(e); if (T) return T; const L = []; if (e.span) { const { out, x, y, z } = l.source, R = OVER.reach; for (let i = e.span[0]; i < e.span[1]; i += 9) { const ax = out[i] + x, bx = out[i + 3] + x, gx = out[i + 6] + x; if (Math.floor((Math.min(ax, bx, gx) - R) / 5) > cx || Math.floor((Math.max(ax, bx, gx) + R) / 5) < cx) continue; const az = out[i + 2] + z, bz = out[i + 5] + z, gz = out[i + 8] + z; if (Math.floor((Math.min(az, bz, gz) - R) / 5) > cz || Math.floor((Math.max(az, bz, gz) + R) / 5) < cz) continue; const ay = out[i + 1] + y, by = out[i + 4] + y, gy = out[i + 7] + y; if (Math.floor((Math.min(ay, by, gy) - R) / 5) > cy || Math.floor((Math.max(ay, by, gy) + R) / 5) < cy) continue; L.push(ax, ay, az, bx, by, bz, gx, gy, gz); } } T = new Float64Array(L); l.over.set(e, T); return T; }"
+              , __OVER_ALSO = ["const OVER = { reach: 0.5,", "const cellKey = (x, y, z) => (x + 50000) * 1e10 + (y + 5000) * 1e5 + (z + 50000);", "l.source = source ??= { out, x: off.x, y: off.y, z: off.z };"];
+            let __overKnown = null;
+            function __overIsKnown() {
+                if (null == __overKnown) {
+                    __overKnown = !1;
+                    try {
+                        const x = new XMLHttpRequest;
+                        x.open("GET", (self.TM_BASE || "") + "tm_runtime.js" + __nswsTMQuery, !1),
+                        x.send(null);
+                        const bare = s => s.replace(/\s+/g, "")
+                          , text = bare(x.responseText);
+                        __overKnown = [__OVER_SOURCE, ...__OVER_ALSO].every((s => text.includes(bare(s))))
+                    } catch (e) {}
+                }
+                return __overKnown
+            }
+            class __NearFaces {
+                constructor(w, key, at) {
+                    this.w = w,
+                    this.at = at,
+                    this.key = key,
+                    this.had = null
+                }
+                get(e) {
+                    const had = this.had?.get(e);
+                    if (null != had)
+                        return had;
+                    const {w, key} = this
+                      , {x, y, z} = this.at
+                      , cx = Math.floor(key / 1e10) - 50000
+                      , cy = Math.floor(key / 1e5) % 1e5 - 5000
+                      , cz = key % 1e5 - 50000
+                      , U = new Uint32Array(t.HEAPU8.buffer)
+                      , F = t.HEAPF32
+                      , I = w.blocks[2] >> 2
+                      , V = w.blocks[3] >> 2
+                      , L = []
+                      , out = (min, max, c) => Math.floor((min - .5) / 5) > c || Math.floor((max + .5) / 5) < c;
+                    if (e.span)
+                        for (let i = e.span[0] / 3; i < e.span[1] / 3; i += 3) {
+                            const a = V + 3 * U[I + i]
+                              , b = V + 3 * U[I + i + 1]
+                              , g = V + 3 * U[I + i + 2]
+                              , ax = F[a] + x
+                              , bx = F[b] + x
+                              , gx = F[g] + x;
+                            if (out(Math.min(ax, bx, gx), Math.max(ax, bx, gx), cx))
+                                continue;
+                            const az = F[a + 2] + z
+                              , bz = F[b + 2] + z
+                              , gz = F[g + 2] + z;
+                            if (out(Math.min(az, bz, gz), Math.max(az, bz, gz), cz))
+                                continue;
+                            const ay = F[a + 1] + y
+                              , by = F[b + 1] + y
+                              , gy = F[g + 1] + y;
+                            out(Math.min(ay, by, gy), Math.max(ay, by, gy), cy) || L.push(ax, ay, az, bx, by, bz, gx, gy, gz)
+                        }
+                    const T = new Float64Array(L);
+                    (this.had ??= new Map).set(e, T);
+                    return T
+                }
+                set() {}
+            }
+            // Slims a track's surface cells: one list for all the cells a part has to itself, and no unpacked array.
+            // True when nothing needs that array any more.
+            function __cellsSlim(w, cells) {
+                const known = __overIsKnown()
+                  , lists = new Map;
+                let free = !0;
+                for (const [k, l] of cells)
+                    if (null != l.source)
+                        known && 0 === l.over?.size ? (l.over = new __NearFaces(w,k,{ x: l.source.x, y: l.source.y, z: l.source.z }),
+                        l.source = null) : free = !1;
+                    else if (1 == l.length && null == l.over) {
+                        const one = lists.get(l[0]);
+                        null == one ? lists.set(l[0], l) : one !== l && cells.set(k, one)
+                    } else
+                        null != l.over && (free = !1);
+                return free
+            }
             function r(e, i, r, s, n, rocketVersion) {
                 const ovAt = __ovMeasure();
                 __ovBuild(e, i, r, s, n, rocketVersion),
                 __ovMeasured(ovAt)
             }
             function __ovBuild(e, i, r, s, n, rocketVersion) {
-                const tmCar = null == self.TM ? null : (__tmAddProxies(),
-                __nswsTMBlocksTake(),
-                self.TM.prepareCar(e, i, r, s, ( (t, e, i) => Ao(t).tiles.rotated(e, i)), t));
-                null != tmCar && tmCar.vertices !== i ? (__tmActive.add(e),
-                i = tmCar.vertices) : __tmActive.delete(e);
+                const key = __worldKey
+                  , hill = Float32Array.from(i);
+                __worldKey = null;
+                let w = null;
+                for (const x of __worlds)
+                    null != key && x.key === key && x.at[0] === r.x && x.at[1] === r.y && x.at[2] === r.z && __sameFloats(x.hill, hill) && (w = x);
+                let list = w?.list
+                  , tmCar = null;
+                if (null != w)
+                    w.tmActive ? __tmActive.add(e) : __tmActive.delete(e),
+                    null != w.tm && __tmCars.set(e, __tmFresh(w.tm)),
+                    i = w.standIn;
+                else {
+                    __worldsIdle();
+                    tmCar = null == self.TM ? null : (__tmAddProxies(),
+                    __tmCarsFind(),
+                    __nswsTMBlocksTake(s),
+                    self.TM.prepareCar(e, i, r, s, ( (t, e, i) => Ao(t).tiles.rotated(e, i)), t));
+                    null != tmCar && tmCar.vertices !== i ? (__tmActive.add(e),
+                    i = tmCar.vertices) : __tmActive.delete(e);
+                    if (__packedOn && i.length > __WORLD_MIN)
+                        try {
+                            const p = __pack(i);
+                            w = { key, at: [r.x, r.y, r.z], hill, cars: new Set, standIn: p.standIn, n: p.n, corners: p.verts.length / 3, near: p.near, tmActive: __tmActive.has(e), tm: null, list: null, blocks: null },
+                            w.blocks = __worldStore(p)
+                        } catch (err) {
+                            // That car then gets a world of its own, as before.
+                            console.warn("Couldn't pack the track:", err),
+                            w = null
+                        }
+                    if (null != w) {
+                        const rec = __tmCars?.get(e);
+                        if (null != self.TM)
+                            try {
+                                w.tm = null == rec ? null : __tmFresh(rec)
+                            } catch (err) {
+                                console.warn(err)
+                            }
+                        // Without the record its tables can't be shared, so this copy is for this car only.
+                        null != self.TM && null == w.tm && (w.key = null),
+                        null != rec && __cellsSlim(w, rec.cells) && __tmActive.has(e) && __letGo(i),
+                        i = w.standIn,
+                        __worlds.add(w)
+                    }
+                }
                 const a = t.ccall("malloc", "number", ["number"], [4 * i.length]);
                 if ("number" != typeof a || 0 == a)
                     throw new Error("Failed to allocate memory for mountain vertices");
                 t.HEAPF32.set(i, a / 4);
-                const o = null != tmCar ? tmCar.records : s.numberOfParts
+                const o = null != list ? list.length / 19 : null != tmCar ? tmCar.records : s.numberOfParts
                   , l = t.ccall("malloc", "number", ["number"], [19 * o]);
                 if ("number" != typeof l || 0 == l)
                     throw new Error("Failed to allocate memory for track data");
-                let h = l;
-                const c = new DataView(t.HEAPU8.buffer);
-                s.forEachPart(( (t, e, i, r, s, n, a, o) => {
-                    if (null != tmCar && (r = self.TM.physicsId(r, s),
-                    null == r))
-                        return;
-                    c.setUint8(h, r),
-                    h++,
-                    c.setInt32(h, t, !0),
-                    h += 4,
-                    c.setInt32(h, e, !0),
-                    h += 4,
-                    c.setInt32(h, i, !0),
-                    h += 4,
-                    c.setUint8(h, s),
-                    h++,
-                    c.setUint8(h, n),
-                    h++;
-                    const l = o ?? -1;
-                    c.setInt32(h, l, !0),
-                    h += 4
+                if (null != list)
+                    t.HEAPU8.set(list, l);
+                else {
+                    let h = l;
+                    const c = new DataView(t.HEAPU8.buffer);
+                    s.forEachPart(( (t, e, i, r, s, n, a, o) => {
+                        if (null != tmCar && (r = self.TM.physicsId(r, s),
+                        null == r))
+                            return;
+                        c.setUint8(h, r),
+                        h++,
+                        c.setInt32(h, t, !0),
+                        h += 4,
+                        c.setInt32(h, e, !0),
+                        h += 4,
+                        c.setInt32(h, i, !0),
+                        h += 4,
+                        c.setUint8(h, s),
+                        h++,
+                        c.setUint8(h, n),
+                        h++;
+                        const l = o ?? -1;
+                        c.setInt32(h, l, !0),
+                        h += 4
+                    }
+                    )),
+                    null != w && (w.list = t.HEAPU8.slice(l, l + 19 * o))
                 }
-                )),
                 t.ccall("createCarModel", "void", ["number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number", "number"], [e, a, i.length, r.x, r.y, r.z, l, o, n.position.x, n.position.y, n.position.z, n.quaternion.x, n.quaternion.y, n.quaternion.z, n.quaternion.w]),
                 t.ccall("free", "void", ["number"], [a]),
                 t.ccall("free", "void", ["number"], [l]),
+                null != w && (__worldPut(w),
+                __worldJoin(w, e)),
                 __royaleInit(e, s),
                 __rocketInit(e, s, rocketVersion),
                 __detInit(e)

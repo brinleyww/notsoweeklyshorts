@@ -7,7 +7,7 @@ const HEX64 = /^[0-9a-f]{64}$/;
 const HEX16 = /^[0-9a-f]{16}$/;
 
 // Must match FILES in mod/nsws_guard.js.
-export const GUARD_FILES = new Set(["index.html", "main.bundle.js", "simulation_worker.bundle.js", "polytrack_physics.wasm",
+export const GUARD_FILES = new Set(["index.html", "main.bundle.js", "simulation_worker.bundle.js", "polytrack_physics.wasm", "polytrack_physics_packed.wasm",
     "mod/nsws_guard.js", "mod/nsws_macro.js", "mod/nsws_practice.js", "mod/nsws_tracks.js", "mod/nsws_traffic.js"]);
 const PAST = new Set(Object.entries(PAST_FILES).flatMap(([file, hashes]) => hashes.split(" ").map((h) => file + "|" + h)));
 // A version of the file from the repo's history: a page on an old cached copy.
