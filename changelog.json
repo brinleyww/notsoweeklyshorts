@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.46",
+        "changes": [
+            "No graphics card, or hardware acceleration turned off? Very heavy Better Editor tracks now run about twice as smoothly: CM - Track 5 from Ali express stays around 30 fps or better on two processor cores"
+        ]
+    },
+    {
         "version": "v15.45",
         "changes": [
             "The cars driving round the Holiday Campaign's town are now the real cars of the players named above them: body, rims, paint and all",

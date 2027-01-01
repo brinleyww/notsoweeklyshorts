@@ -6439,6 +6439,10 @@ window.__nswsAutoGhostNote = function(trackId) {
                 isTrackCullingEnabled() {
                     return autoTrackSetting(i.get(this, x, "f"), W.A.TrackCulling)
                 }
+                // How many rows of pixels are really drawn: fewer than the window has at a low render scale.
+                getDrawnHeight() {
+                    return i.get(this, k, "f").domElement.height || window.innerHeight
+                }
                 isLowPerformance() {
                     return i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1
                 }
@@ -34050,7 +34054,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     null == t ? byGeometry.set(e.geometry, {geometry: e.geometry, material: e.material, from: [e], parts: e.parts.slice()}) : (t.from.push(e),
                     t.parts.push(...e.parts))
                 }
-                const heavy = Detail.heavy([...byGeometry.values()])
+                const heavy = Detail.heavy([...byGeometry.values()], render.isUsingSoftwareRenderer)
                   , drawn = new Set
                   , draw = () => {
                     const add = (levels, material, matrices, spheres, ranks, options, set) => {
@@ -34129,7 +34133,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     // The next rebuild draws them if this one is gone by now.
                     v.detail === now && list.length > 0 && draw()
                 }
-                ))
+                , render.isUsingSoftwareRenderer))
             }
             const DETAIL_SHADOW_SPAN = 60;
             function updateDetail(v, render, camera) {
@@ -34139,7 +34143,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                     far: render.getTrackViewDistance(),
                     fog,
                     band: null != sky && sky.visible ? render.scene.fog?.skyBand ?? 0 : 0
-                }, render.isLowPerformance() ? 1.5 : 1, Math.min(window.innerHeight, 1440))
+                }, render.isLowPerformance() ? 1.5 : 1, Math.min(render.getDrawnHeight(), window.innerHeight, 1440))
             }
             // Hides split meshes whose bounds lie wholly beyond the draw distance (fully fogged there when fog is on).
             function cullTrackByDistance(e, t, n) {
@@ -34619,6 +34623,16 @@ window.__nswsAutoGhostNote = function(trackId) {
                     sealedWait(sealedJob),
                     null == sealedJob && (null != v.coplanarSwap || !sealedCulls.has(this) && sealedDone.has(this)) && sealedLater(sealedDone.has(this) ? SEALED_EDIT_WAIT_MS : 500);
                     const small = [];
+                    let apart = null;
+                    if (A && d.isUsingSoftwareRenderer && null != self.NswsDetail) {
+                        const e = [];
+                        for (const [t, n] of y)
+                            for (const [i, r] of n) {
+                                const n = t.colors.get(i)?.geometry;
+                                n?.userData.nswsDetail && e.push([n, r.length])
+                            }
+                        apart = self.NswsDetail.apart(e)
+                    }
                     for (const e of m.get(this, s, "f").getAllParts())
                         for (const t of e.colors.keys()) {
                             let i = y.get(e)?.get(t);
@@ -34641,7 +34655,7 @@ window.__nswsAutoGhostNote = function(trackId) {
                             i = sealedDrop(i);
                             if (0 == i.length)
                                 continue;
-                            bakeable(n) ? small.push([n, i]) : addInstanced(n, i, null)
+                            bakeable(n) && !apart?.has(n.geometry) ? small.push([n, i]) : addInstanced(n, i, null)
                         }
                     // An edited track (the editor rebuilds its meshes on every edit) is baked once the edits pause.
                     let baked = null;

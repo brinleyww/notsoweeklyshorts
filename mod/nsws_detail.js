@@ -6,16 +6,23 @@
     "use strict";
 
     // How far a surface may move (units), one level each. A level is used from where that is about a pixel.
-    const ERRORS = [0.1, 0.25, 0.6];
+    const ERRORS = [0.1, 0.25, 0.6, 1.5];
     const MIN_TRACK_TRIS = 6e5; // lighter tracks are left alone
     const MIN_TYPE_TRIS = 4e3; // a type and colour's triangles on the whole track
     const MIN_PART_TRIS = 100;
+    // Without a graphics card the processor draws every triangle, so nearly every track and type gets levels.
+    const SOFT = { track: 1e5, type: 1e3, part: 40, errors: [...ERRORS, 3] };
+    // The paints that glow at night (nsws_nightlights.js: KEY_HEX and TINT_HEX), as the renderer has them.
+    const LIGHTS = ["#ffd98a", "#ff3b30", "#35e06a", "#3d8bff"].map((h) => [1, 3, 5].map((i) => {
+        const c = parseInt(h.slice(i, i + 2), 16) / 255;
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    }));
     const MOVED = 4, TURNED = 0.1, ZOOMED = 0.03; // the camera's change before the parts are picked again
 
     // Slides corners onto neighbouring corners for as long as every surface a corner ever belonged to stays within the
     // error. Colour borders and open edges count as surfaces too, so paint keeps its shape and blocks still meet.
     // pos, col: three numbers per vertex. Returns the corner positions and, per error, [a, b, c, source triangle] runs.
-    function simplifyMesh(pos, col, index, epsList) {
+    function simplifyMesh(pos, col, index, epsList, soft) {
         const ids = new Map(), P = [], cornerOf = new Int32Array(index.length);
         for (let i = 0; i < index.length; i++) {
             const j = 3 * index[i], k = Math.round(pos[j] * 2e3) + "," + Math.round(pos[j + 1] * 2e3) + "," + Math.round(pos[j + 2] * 2e3);
@@ -150,15 +157,21 @@
             return left[top(u)] - lost >= keep[top(u)];
         };
         const out = [], levels = epsList.map((e, i) => [e, i]).sort((a, b) => a[0] - b[0]);
-        const snap = () => {
+        // soft: a piece smaller than the error (about a pixel) goes, unless it is a light: those show from far away.
+        const lit = new Set();
+        if (soft) for (let t = 0; t < nT; t++) {
+            const j = 3 * index[3 * src[t]];
+            LIGHTS.some((c) => Math.abs(c[0] - col[j]) + Math.abs(c[1] - col[j + 1]) + Math.abs(c[2] - col[j + 2]) < 0.03) && lit.add(top(T[3 * t]));
+        }
+        const snap = (error) => {
             const r = [];
-            for (let t = 0; t < nT; t++) dead[t] || r.push(T[3 * t], T[3 * t + 1], T[3 * t + 2], src[t]);
+            for (let t = 0; t < nT; t++) dead[t] || soft && 4 * loose(T[3 * t]) < error && !lit.has(top(T[3 * t])) || r.push(T[3 * t], T[3 * t + 1], T[3 * t + 2], src[t]);
             return r;
         };
         let at = 0;
         for (; heap.length; ) {
             const h = pop();
-            for (; at < levels.length && h[1] > levels[at][0]; ) out[levels[at][1]] = snap(), at++;
+            for (; at < levels.length && h[1] > levels[at][0]; ) out[levels[at][1]] = snap(levels[at][0]), at++;
             if (at >= levels.length) break;
             const u = h[2], v = h[3];
             if (gone[u] || gone[v] || stamp[u] !== h[4] || stamp[v] !== h[5]) continue;
@@ -178,7 +191,7 @@
             gone[u] = 1, tris[u] = [], tris[v] = tris[v].filter(t => !dead[t]), stamp[v]++;
             for (const w of around(v)) offer(v, w), offer(w, v);
         }
-        for (; at < levels.length; at++) out[levels[at][1]] = snap();
+        for (; at < levels.length; at++) out[levels[at][1]] = snap(levels[at][0]);
         return { P, faces, levels: out };
     }
 
@@ -213,17 +226,22 @@
     }
 
     function work(e) {
-        const { id, geoms, errors } = e.data;
-        const out = geoms.map(({ pos, col, index }) => {
+        const { id, geoms, errors, soft } = e.data;
+        let out = [], from = 0, sent = performance.now();
+        geoms.forEach(({ pos, col, index }, i) => {
             try {
-                const { P, faces, levels } = simplifyMesh(pos, col, index, errors);
-                return levels.map((run) => levelArrays(P, faces, run, pos, col, index));
+                const { P, faces, levels } = simplifyMesh(pos, col, index, errors, soft);
+                out.push(levels.map((run) => levelArrays(P, faces, run, pos, col, index)));
             } catch (err) {
                 console.error("Detail levels:", err);
-                return null;
+                out.push(null);
             }
+            // The first ones save the most, so they don't wait for the rest (many seconds on a slow processor).
+            const last = i === geoms.length - 1;
+            if (!last && performance.now() - sent < 150) return;
+            postMessage({ id, out, from, last });
+            out = [], from = i + 1, sent = performance.now();
         });
-        postMessage({ id, out });
     }
 
     let worker, lastId = 0;
@@ -231,12 +249,12 @@
     function start() {
         if (void 0 !== worker) return worker;
         try {
-            const url = URL.createObjectURL(new Blob([simplifyMesh + "\n" + levelArrays + "\nonmessage = " + work], { type: "text/javascript" }));
+            const url = URL.createObjectURL(new Blob(["const LIGHTS = " + JSON.stringify(LIGHTS) + ";\n" + simplifyMesh + "\n" + levelArrays + "\nonmessage = " + work], { type: "text/javascript" }));
             worker = new Worker(url);
             worker.onmessage = (e) => {
                 const done = jobs.get(e.data.id);
-                jobs.delete(e.data.id);
-                done?.(e.data.out);
+                e.data.last && jobs.delete(e.data.id);
+                done?.(e.data.out, e.data.from);
             };
             worker.onerror = () => {
                 worker = null; // every part keeps its full mesh
@@ -255,17 +273,18 @@
     // Makes the levels of these part geometries, then calls done. A level is kept only if it saves a fair share.
     // A track's meshes are often rebuilt while the worker is busy, so everyone waiting hears about every finished job.
     let waiting = [];
-    function prepare(T, geometries, done) {
+    function prepare(T, geometries, done, soft) {
         const todo = geometries.filter((g) => !levelsOf.has(g));
         if (!start()) return;
+        const errors = soft ? SOFT.errors : ERRORS;
         if (todo.length || geometries.some((g) => "pending" === levelsOf.get(g))) waiting.push(done);
         if (!todo.length) return;
         for (const g of todo) levelsOf.set(g, "pending");
         const id = ++lastId;
-        jobs.set(id, (out) => {
-            todo.forEach((g, i) => {
-                const list = [{ geometry: g, error: 0 }];
-                out[i]?.forEach((a, k) => {
+        jobs.set(id, (out, from) => {
+            out.forEach((made, i) => {
+                const g = todo[from + i], list = [{ geometry: g, error: 0 }];
+                made?.forEach((a, k) => {
                     if (!(a.index.length / 3 < 0.85 * trisOf(list[list.length - 1].geometry))) return;
                     const q = new T.BufferGeometry();
                     // A mesh can lose its last triangle (a thin truss): nothing is drawn of it that far away.
@@ -277,17 +296,18 @@
                     q.setIndex(new T.BufferAttribute(a.index, 1));
                     q.boundingBox = g.boundingBox;
                     q.boundingSphere = g.boundingSphere;
-                    list.push({ geometry: q, error: ERRORS[k] });
+                    list.push({ geometry: q, error: errors[k] });
                 });
                 levelsOf.set(g, list);
             });
             const all = waiting;
-            waiting = [];
+            jobs.size || (waiting = []);
             for (const f of all) f();
         });
         worker.postMessage({
             id,
-            errors: ERRORS,
+            soft,
+            errors,
             geoms: todo.map((g) => {
                 const pos = g.attributes.position.array;
                 return { pos, col: g.attributes.color.array, index: g.index ? g.index.array : Uint32Array.from({ length: pos.length / 3 }, (_, i) => i) };
@@ -380,7 +400,7 @@
             for (let i = 0; i < 11; i++) turned = Math.max(turned, Math.abs(e[i] - was.e[i]));
             if (turned < TURNED && Math.hypot(e[12] - was.e[12], e[13] - was.e[13], e[14] - was.e[14]) < MOVED && Math.abs(p[0] / was.p0 - 1) < ZOOMED && Math.abs(p[5] / was.p5 - 1) < ZOOMED) return;
         }
-        const warm = was?.groups !== groups;
+        const fresh = groups.filter((g) => !g.warmed), warm = fresh.length > 0;
         state.detailAt = { groups, far: view.far, fog: view.fog, height, warm, e: Array.from(e), p0: p[0], p5: p[5] };
         // The four side planes, facing in.
         const m = camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse).elements, planes = new Float64Array(16);
@@ -389,15 +409,26 @@
             for (let c = 0; c < 4; c++) planes[4 * k + c] = q[c] / l;
         }
         const eye = [e[12], e[13], e[14]], focal = (p[5] * height) / 2 / pixels;
-        for (const g of groups) g.pick(eye, planes, focal, view), warm && g.warm();
+        for (const g of groups) g.pick(eye, planes, focal, view);
+        for (const g of fresh) g.warmed = true, g.warm();
     }
 
     self.NswsDetail = {
-        // Which of a track's instanced parts get levels: [{ geometry, parts }] in, the heavy ones out.
-        heavy(list) {
+        // Which of a track's instanced parts get levels: [{ geometry, parts }] in, the heavy ones out, those that save the
+        // most for the time they take first. soft: there is no graphics card.
+        heavy(list, soft) {
+            const min = soft ? SOFT : { track: MIN_TRACK_TRIS, type: MIN_TYPE_TRIS, part: MIN_PART_TRIS };
+            const worth = ({ geometry, parts }) => parts.length / trisOf(geometry) ** 0.3;
             let all = 0;
             for (const { geometry, parts } of list) all += trisOf(geometry) * parts.length;
-            return all < MIN_TRACK_TRIS ? [] : list.filter(({ geometry, parts }) => trisOf(geometry) >= MIN_PART_TRIS && trisOf(geometry) * parts.length >= MIN_TYPE_TRIS);
+            return all < min.track ? [] : list.filter(({ geometry, parts }) => trisOf(geometry) >= min.part && trisOf(geometry) * parts.length >= min.type).sort((a, b) => worth(b) - worth(a));
+        },
+        // Without a graphics card: the small types that get their own meshes instead of being merged, so they can have
+        // levels. list: [geometry, how many] each.
+        apart(list) {
+            let all = 0;
+            for (const [g, n] of list) all += trisOf(g) * n;
+            return new Set(all < SOFT.track ? [] : list.filter(([g, n]) => trisOf(g) >= SOFT.part && trisOf(g) * n >= SOFT.type).map(([g]) => g));
         },
         levels: (geometry) => (Array.isArray(levelsOf.get(geometry)) ? levelsOf.get(geometry) : null),
         prepare,
