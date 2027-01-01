@@ -60,6 +60,7 @@ uniform float snOn, snAmount, snDepth, snRange, snTopBias, snIce, snThick, snFin
 uniform sampler2D snMelt, snTop, snNoise;
 uniform vec4 snMeltBox, snTopBox;
 varying vec3 snW;
+varying float snFar;
 // The slope of what is too small to be real height: crumbs, grain, and ripples across the wind. px: a pixel in metres.
 vec2 snGrain(vec2 xz, vec2 dx, vec2 dy, float px, float wide) {
   vec2 t = (textureGrad(snNoise, xz.yx * 0.21, dx.yx * 0.21, dy.yx * 0.21).ba - 0.5) * 0.75;
@@ -160,8 +161,10 @@ float snDrift(vec2 r, float wide, float up, float open) {
 }
 void main() {`;
 
-    const VERT_DECL = "varying vec3 snW;\nuniform float snDepth, snRange;\nvoid main() {";
+    // nswsFar: 1 on a far block's simplified mesh (nsws_detail.js), whose big triangles are shaded by their normals.
+    const VERT_DECL = "attribute float nswsFar;\nvarying float snFar;\nvarying vec3 snW;\nuniform float snDepth, snRange;\nvoid main() {";
     const VERT_BASE = `#include <project_vertex>
+  snFar = nswsFar;
   {
     vec4 snP = vec4(transformed, 1.0);
     #ifdef USE_INSTANCING
@@ -191,6 +194,12 @@ void main() {`;
   if (snOn > 0.0) {
     vec3 snDx = dFdx(snW), snDy = dFdy(snW), snN = normalize(cross(snDx, snDy));
     if (dot(snN, snW - cameraPosition) > 0.0) snN = -snN;
+    #ifndef FLAT_SHADED
+      if (snFar > 0.5) {
+        vec3 snS = normalize((vec4(vNormal, 0.0) * viewMatrix).xyz);
+        snN = dot(snS, snN) < 0.0 ? -snS : snS;
+      }
+    #endif
     float snUp = smoothstep(0.4, 0.75, snN.y);
     if (snUp > 0.0 && !snWet(snW)) {
       vec4 snR = textureGrad(snNoise, snW.xz * 0.03125, snDx.xz * 0.03125, snDy.xz * 0.03125);

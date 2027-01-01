@@ -6430,6 +6430,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 isTrackCullingEnabled() {
                     return autoTrackSetting(i.get(this, x, "f"), W.A.TrackCulling)
                 }
+                isLowPerformance() {
+                    return i.get(this, x, "f")?.getSettingBoolean(W.A.LowPerformanceMode) ?? !1
+                }
                 isTrackCullingAuto() {
                     return "auto" == i.get(this, x, "f")?.getSetting(W.A.TrackCulling)
                 }
@@ -34018,10 +34021,116 @@ window.__nswsAutoGhostNote = function(trackId) {
                     bakeTimer: null,
                     flatMaterial: null,
                     cull: null,
+                    detail: [],
+                    detailGroups: [],
+                    detailAt: null,
                     distanceCulled: !1,
                     warm: !1
                 }),
                 t
+            }
+            // Detail levels for heavy Better Editor blocks (mod/nsws_detail.js). The meshes they stand in for stay in the
+            // scene for what reads them (snow, the cinematic camera), on no layer, so no camera draws them.
+            function detailParts(track, v, render, {scene, list, h, w}) {
+                const Detail = self.NswsDetail;
+                if (null == Detail)
+                    return;
+                const byGeometry = new Map;
+                for (const e of v.detail) {
+                    const t = byGeometry.get(e.geometry);
+                    null == t ? byGeometry.set(e.geometry, {geometry: e.geometry, material: e.material, from: [e], parts: e.parts.slice()}) : (t.from.push(e),
+                    t.parts.push(...e.parts))
+                }
+                const heavy = Detail.heavy([...byGeometry.values()])
+                  , drawn = new Set
+                  , draw = () => {
+                    const add = (levels, material, matrices, spheres, ranks, options, set) => {
+                        const g = new Detail.Group(THREE,levels,material,matrices,spheres,ranks,{
+                            ...options,
+                            share: e => {
+                                const t = shareGeometry(e);
+                                return v.geometries.push(t),
+                                t
+                            }
+                        });
+                        for (const e of g.meshes)
+                            set(e),
+                            setTrackCut(e, v.cut),
+                            scene.add(e),
+                            list.push(e);
+                        v.detailGroups.push(g)
+                    }
+                      , ball = new THREE.Sphere
+                      , box = new THREE.Box3
+                      , corner = new THREE.Vector3
+                      , full = new THREE.Matrix4;
+                    for (const {geometry, material, from, parts} of heavy) {
+                        const levels = Detail.levels(geometry);
+                        if (null == levels || drawn.has(geometry))
+                            continue;
+                        drawn.add(geometry),
+                        v.detailAt = null;
+                        null === geometry.boundingSphere && geometry.computeBoundingSphere(),
+                        null === geometry.boundingBox && geometry.computeBoundingBox();
+                        const size = geometry.boundingSphere.radius;
+                        // A part outside the picture can still throw its shadow into it, so with track shadows the parts
+                        // go in wide chunks that the camera and each shadow cascade skip as a whole.
+                        for (const some of h ? splitTrackParts(parts, 4 * maxPartsPerMesh(geometry), DETAIL_SHADOW_SPAN) : [parts]) {
+                            const spheres = new Float32Array(4 * some.length)
+                              , ranks = some.some(e => null != e.zfRanks) ? new Uint16Array(4 * some.length) : null;
+                            let all = null;
+                            some.forEach((e, t) => {
+                                ball.copy(geometry.boundingSphere).applyMatrix4(e.matrix),
+                                spheres.set([ball.center.x, ball.center.y, ball.center.z, ball.radius], 4 * t),
+                                null != e.zfRanks && ranks.set(e.zfRanks, 4 * t),
+                                null == all ? all = ball.clone() : all.union(ball)
+                            }
+                            ),
+                            add(levels, material, some.map(e => e.matrix), spheres, ranks, {culled: !h}, e => {
+                                e.castShadow = h,
+                                e.receiveShadow = !0,
+                                h && (e.frustumCulled = !0,
+                                e.boundingSphere = all)
+                            }
+                            )
+                        }
+                        if (from.every(e => null != e.flat) && w.elements[15] > 1e-6) {
+                            const spheres = new Float32Array(4 * parts.length)
+                              , matrices = parts.map(e => (new THREE.Matrix4).multiplyMatrices(w, e.matrix));
+                            let most = 1;
+                            matrices.forEach((e, t) => {
+                                box.makeEmpty();
+                                const {min: n, max: i} = geometry.boundingBox;
+                                for (let t = 0; t < 8; t++)
+                                    box.expandByPoint(corner.set(1 & t ? i.x : n.x, 2 & t ? i.y : n.y, 4 & t ? i.z : n.z).applyMatrix4(e));
+                                box.getBoundingSphere(ball),
+                                spheres.set([ball.center.x, ball.center.y, ball.center.z, ball.radius], 4 * t),
+                                most = Math.max(most, ball.radius / size)
+                            }
+                            ),
+                            add(levels, v.flatMaterial, matrices, spheres, null, {culled: !0, stretch: most}, e => e.renderOrder = -1),
+                            from.forEach(e => e.flat.layers.disableAll())
+                        }
+                        from.forEach(e => e.mesh.layers.disableAll())
+                    }
+                }
+                  , now = v.detail;
+                heavy.length > 0 && (draw(),
+                Detail.prepare(THREE, heavy.map(e => e.geometry), () => {
+                    // The next rebuild draws them if this one is gone by now.
+                    v.detail === now && list.length > 0 && draw()
+                }
+                ))
+            }
+            const DETAIL_SHADOW_SPAN = 60;
+            function updateDetail(v, render, camera) {
+                const fog = render.getFogHiddenDistance()
+                  , sky = render.scene.userData.fogSky;
+                self.NswsDetail.update(v, v.detailGroups, camera, {
+                    far: render.getTrackViewDistance(),
+                    fog,
+                    band: null != sky && sky.visible ? render.scene.fog?.skyBand ?? 0 : 0
+                }, render.isLowPerformance() ? 1.5 : 1, Math.min(window.innerHeight, 1440))
             }
             // Hides split meshes whose bounds lie wholly beyond the draw distance (fully fogged there when fog is on).
             function cullTrackByDistance(e, t, n) {
@@ -34372,7 +34481,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                             mesh: t,
                             shadow: i,
                             geometry: e
-                        })
+                        });
+                        return i
                     }
                       , addInstanced = (n, e, out) => {
                         for (const i of A ? splitTrackParts(e, maxPartsPerMesh(n.geometry), span) : [e]) {
@@ -34395,7 +34505,8 @@ window.__nswsAutoGhostNote = function(trackId) {
                                 for (const k of self.TM?.tufts?.beside(THREE, scene, t, n.userData.tufts.geometry, n.userData.tufts.material) ?? [])
                                     k.geometry = shareGeometry(k.geometry),
                                     v.geometries.push(k.geometry);
-                            addMesh(a, t, i.map(e => e.matrix), out)
+                            const flat = addMesh(a, t, i.map(e => e.matrix), out);
+                            A && n.geometry.userData.nswsDetail && !(n.userData?.tufts?.geometry?.attributes?.position?.count > 0) && v.detail.push({mesh: t, flat, geometry: n.geometry, material: n.material, parts: i})
                         }
                     }
                       , identity = [new THREE.Matrix4]
@@ -34643,7 +34754,12 @@ window.__nswsAutoGhostNote = function(trackId) {
                         return fullMesh(e.type, self.__nswsCp ? self.__nswsCp.cpSlot(t, n) : t)
                     }
                     , n),
-                    A && null != d.trackCullers && (v.cull ?? (v.cull = e => cullTrackByDistance(v, d, e)),
+                    v.detail.length > 0 && detailParts(this, v, d, {scene, list, h, w}),
+                    A && null != d.trackCullers && (v.cull ?? (v.cull = e => {
+                        cullTrackByDistance(v, d, e),
+                        v.detailGroups.length > 0 && updateDetail(v, d, e)
+                    }
+                    ),
                     v.warm = !1,
                     v.culledAfterWarmUp = A,
                     d.trackCullers.add(v.cull)),
@@ -34813,6 +34929,9 @@ window.__nswsAutoGhostNote = function(trackId) {
                 clearTimeout(e.bakeTimer),
                 e.bakeTimer = null,
                 e.meshes = [],
+                e.detail = [],
+                e.detailGroups = [],
+                e.detailAt = null,
                 e.distanceCulled = !1,
                 m.get(this, r, "f").trackCullers?.delete(e.cull))
             }
@@ -62377,6 +62496,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                         if (water)
                             for (const [s, c, k] of g)
                                 q.addGroup(s, c, k);
+                        else
+                            q.userData.nswsDetail = !0;
                         const mesh = new THREE.Mesh(q, water ? [this.__tmMaterial, water] : this.__tmMaterial);
                         if (null != tuftMaterial)
                             mesh.userData.tufts = {

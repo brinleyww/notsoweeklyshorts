@@ -1,5 +1,11 @@
 [
     {
+        "version": "v15.44",
+        "changes": [
+            "Much less lag on very heavy Better Editor tracks, like CM - Track 5 from Ali express in the Holiday Campaign: blocks far away are drawn with less detail than you can see, and blocks outside the picture aren't drawn. Driving is unchanged"
+        ]
+    },
+    {
         "version": "v15.43",
         "changes": [
             "2027 now begins at exactly 1:01 of the New Year song"
