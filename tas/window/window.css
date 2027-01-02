@@ -200,6 +200,12 @@ body:not(.wide) .tab[data-view=both] { display: none; }
 button.more { width: 100%; margin: 16px 0 0; }
 .when { display: grid; grid-template-columns: auto minmax(70px, 1fr) auto auto; gap: 8px 10px; align-items: center; }
 .when input { width: 100%; }
+.seg { margin-top: 12px; }
+.seg-on { margin-top: 8px; }
+.seg-on label { white-space: nowrap; }
+.along { align-items: center; }
+.along input { width: 64px; }
+.along label, .along span { color: var(--dim); }
 .when span { color: var(--dim); margin-left: -4px; }
 .slide { display: flex; align-items: center; gap: 12px; margin-top: 6px; font-size: 13px; color: var(--label); white-space: nowrap; }
 .adv:is(div) { display: flex; flex-direction: column; }

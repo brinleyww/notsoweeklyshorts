@@ -257,8 +257,10 @@ function __tasBruteMsg(m) {
   if ('brute-duty' === m.__tas) { if (S0.B) S0.B.duty = m.duty; return; }
   // tries the graphics card picked out (the AI tab's engine drives them in a close copy of the physics): driven here like any other
   if ('brute-picks' === m.__tas) { if (S0.B && S0.B.id === m.id) S0.B.picks.push(...m.list); return; }
-  if ('brute' !== m.__tas) return;
-  const c = e.find((x) => x.id === m.carId);
+  // the next part of a run done part by part (tas-parts.js): the same search at another time, from the memory as it is
+  const old = 'brute-next' === m.__tas ? S0.B : null;
+  if ('brute' !== m.__tas && !old) return;
+  const c = old ? old.car : e.find((x) => x.id === m.carId);
   if (null == c) throw new Error('no car ' + m.carId);
   const P = self.__tasPhys;
   if (!P) { postMessage({ __tas: 'brute-error', id: m.id, message: 'the bruteforce\'s physics did not load' + (self.__tasPhysError ? ' (' + self.__tasPhysError + ')' : '') }); return; }
@@ -273,46 +275,54 @@ function __tasBruteMsg(m) {
     id: m.id, car: c, S, E, C, base: m.base, stopped: !1, dv: null,
     win0: K.statesOf(m.base, S, E), tail: K.statesOf(m.base, E + 1, C - 1),
     ctx: K.mutationContext({ inputs: m.inputs, S, E, changes: m.base, weights: m.weights, insert: m.insert, shift: m.shift, per: m.per }),
-    tracker: new K.Tracker({ groups: m.groups, nogos: m.nogos, S, C, alpha: m.alpha, mode: m.scoreMode, vref: 0, speed: m.speed, near: m.near, cost: m.cost, cpBoxes: m.cpBoxes, finBoxes: m.finBoxes }),
-    search: m.search, rng: K.rng(m.seed >>> 0), seen: m.search === 'random' ? new Float64Array(1 << 19) : null, repeats: 0, idle: 0,
+    tracker: new K.Tracker({ groups: m.groups, nogos: m.nogos, S, C, alpha: m.alpha, mode: m.scoreMode, vref: 0, speed: m.speed, near: m.near, cost: m.cost, from: m.from, cpBoxes: m.cpBoxes, finBoxes: m.finBoxes }),
+    search: m.search, rng: K.rng(m.seed >>> 0), seen: old ? old.seen.fill(0) : m.search === 'random' ? new Float64Array(1 << 19) : null, repeats: 0, idle: 0,
     tries: 0, frames: 0, skipped: 0, keeps: 0, busy: 0, restore: 0, lastReport: 0, port: null, scratch: null,
     marks: new Uint8Array(P.tasmarks.buffer), marks32: new Uint32Array(P.tasmarks.buffer), sp: P.tassp, sp0: 0,
     state: null, gen: 0, cap: 0, tgt: null, slot: null, done: null, pool: [], fulls: 0, traps: 0, lastTrap: null, mismatches: 0,
     check: !!m.check, checked: 0, badPages: 0, lost: 0, spared: 0, fullAt: 0, carAt: null, gain: null,
-    duty: m.duty > 0 ? m.duty : 1, picks: [], picked: 0, tried: [],
+    duty: m.duty > 0 ? m.duty : 1, picks: [], picked: 0, tried: [], line: null, followed: 0, gained: 0,
   };
   B.scratch = new Uint8Array(B.win0.length);
+  const back = old ? __tasBruteBack(old, S, m.base) : null;
+  if (old) for (const k of CARRIED) B[k] = old[k];
   // the run's own inputs up to the start time (no-gos before it do not count)
   const tr = B.tracker;
   tr.reset();
-  tr.begin(m.start.p[0], m.start.p[1], m.start.p[2], m.start.q[0], m.start.q[1], m.start.q[2], m.start.q[3], 0);
-  B.fast = __tasFastOf(c);
-  B.plain = null != B.fast && (!I.active.has(c.id) && !I.royale.has(c.id) || null != B.fast.fx);
+  if (back) tr.load(Object.assign({}, back.tr, { g: 0, lastHitFrame: tr.lastHitFrame, hitT: [], hitV: [] }));
+  else {
+    tr.begin(m.start.p[0], m.start.p[1], m.start.p[2], m.start.q[0], m.start.q[1], m.start.q[2], m.start.q[3], 0);
+    B.fast = __tasFastOf(c);
+    B.plain = null != B.fast && (!I.active.has(c.id) && !I.royale.has(c.id) || null != B.fast.fx);
+  }
   B.spots = Float64Array.from(B.tracker.spots().flat());
   B.fast && __tasFastSpots(B.fast, B.tracker.spots());
   const ctl = __tasControls(m.channels);
-  for (let f = 0; f < S; f++) {
+  for (let f = back ? back.f : 0; f < S; f++) {
     const k = ctl.getControls(f);
     __tasDrive(c, (k.up ? 1 : 0) | (k.left ? 2 : 0) | (k.down ? 4 : 0) | (k.right ? 8 : 0) | (k.reset ? 16 : 0));
     __tasBruteRead(B, f + 1, !1);
   }
-  B.snap = t.HEAPU8.slice();
+  if (old) __tasBruteMove(B); else B.snap = t.HEAPU8.slice();
   B.basePages = B.snap.length >> 12;
   B.marks.fill(0);
   self.__tasJsTouched = !1;
   B.sp0 = B.sp.value;
   B.s0 = tr.save();
   B.own0 = __tasOwn(c);
+  if (!old) B.home = { S, own: B.own0, tr: B.s0, pages: new Map() };
+  else if (B.fast) { B.fast.k.wipe(!0); B.fast.k.forget(); }
   // saved states: up to 32 through the window, at least 16 ms apart (more populations on this thread: fewer)
   const per = Math.max(1, m.pops.length);
   B.every = Math.max(16, Math.ceil((E - S + 1) / Math.max(4, Math.floor(32 / Math.min(4, per)))));
   // the run itself, kept: its score, and the speed the distance is converted at (vref: where it reached the last objective, or at the check time)
+  if (m.line) __tasBruteLine(B, m.line);
   const own = __tasBruteKeep(B, B.win0, m.search !== 'exhaustive');
   const n = m.groups.length;
   tr.cfg.vref = Math.max(10, n > 0 && own.score.hits === n ? own.score.speeds[n - 1] : own.score.V);
   const base = tr.result();
   B.baseSnaps = own.snaps || [];
-  B.pops = m.pops.map((p) => ({ id: p.id, win: B.win0.slice(), score: base, snaps: B.baseSnaps, budget: p.budget, tries: 0 }));
+  B.pops = m.pops.map((p) => ({ id: p.id, win: B.win0.slice(), score: base, snaps: B.baseSnaps, budget: p.budget, tries: old ? (old.pops.find((x) => x.id === p.id) || p).tries || 0 : 0 }));
   if (B.search === 'exhaustive') {
     // this worker's patterns: one block of them [from, to), in order (neighbours share everything but their last ticks);
     // BigInts, so a block can be any size, and the next pattern comes from the last one's digits
@@ -328,11 +338,44 @@ function __tasBruteMsg(m) {
   S0.B = B;
   postMessage({ __tas: 'brute-ready', id: m.id, base, vref: tr.cfg.vref, before: B.s0.g, ms: performance.now() - t0, heap: t.HEAPU8.length,
     vars: B.vars ? B.vars.length : null, total: B.total || null, every: B.every, saved: B.baseSnaps.length });
-  const ch = new MessageChannel();
-  ch.port1.onmessage = __tasBruteSlice;
-  B.port = ch.port2;
+  if (!old) {
+    const ch = new MessageChannel();
+    ch.port1.onmessage = __tasBruteSlice;
+    B.port = ch.port2;
+  }
   const rest = B.duty < 1 ? (performance.now() - t0) * (1 / B.duty - 1) : 0;
-  if (rest >= 1) setTimeout(() => B.port.postMessage(0), rest); else B.port.postMessage(0);
+  if (rest >= 1) setTimeout(() => B.port.postMessage(B.id), rest); else B.port.postMessage(B.id);
+}
+
+// What goes on from one part to the next: the copies of the memory, the buffers, and the counts.
+const CARRIED = ['line', 'pool', 'snap', 'home', 'fast', 'plain', 'carAt', 'gain', 'port', 'tgt', 'slot', 'done', 'gen', 'cap', 'duty', 'sp0',
+  'tries', 'frames', 'skipped', 'keeps', 'busy', 'restore', 'repeats', 'fulls', 'traps', 'lastTrap', 'mismatches', 'checked', 'badPages', 'lost', 'spared', 'picked', 'gained'];
+/** The memory as it was where the last part began, or the first one when S is before that or the run was another up to there; which frame that is, and the score's state there. */
+function __tasBruteBack(B, S, base) {
+  const mine = new Set(B.baseSnaps);
+  for (const p of B.pops) for (const l of [p.snaps, p.was && p.was.snaps]) for (const s of l || []) mine.add(s);
+  for (const s of mine) if (B.pool.length < 64) B.pool.push(s.data);
+  __tasBruteRestore(B, null, !0);
+  const K = self.TASBruteCore, was = K.statesOf(B.base, B.home.S, B.S - 1), is = K.statesOf(base, B.home.S, B.S - 1);
+  if (S >= B.S && was.every((k, j) => k === is[j])) return { f: B.S, tr: B.s0 };
+  for (const [q, d] of B.home.pages) t.HEAPU8.set(d, q << 12);
+  __tasOwnBack(B.car, B.home.own);
+  return { f: B.home.S, tr: B.home.tr };
+}
+/** The full copy brought to where this part begins. The pages that changes keep what they held at the first part's start. */
+function __tasBruteMove(B) {
+  const h = t.HEAPU8, n = h.length >> 12, F = B.fast, first = B.home.pages;
+  if (h.length > B.snap.length) { const s = new Uint8Array(h.length); s.set(B.snap); B.snap = s; }
+  const a = new Int32Array(h.buffer, 0, h.length >> 2), b = new Int32Array(B.snap.buffer, 0, h.length >> 2);
+  for (let q = 0; q < n; q++) {
+    if (F && q >= F.p0 && q < F.p1) continue;
+    for (let j = q << 10, e = j + 1024; j < e; j++) if (a[j] !== b[j]) {
+      const o = q << 12;
+      if (!first.has(q)) first.set(q, B.snap.slice(o, o + 4096));
+      B.snap.set(h.subarray(o, o + 4096), o);
+      break;
+    }
+  }
 }
 
 /** Frame f's state, from where the physics wrote it, into the tracker (returns true when the try is over). */
@@ -610,6 +653,9 @@ function __tasBruteFrom(snaps, parent, win, S) {
   return at >= 0 ? snaps[at] : null;
 }
 
+/** The last saved state at or before frame f. */
+function __tasBruteBefore(snaps, f) { let s = null; for (const x of snaps || []) if (x.f <= f) s = x; return s; }
+
 /** A try that beat its population's best, run again from a full copy (with saved states of its own when `save`): the score that is reported. */
 function __tasBruteConfirm(B, win, fast, save, near, theirs) {
   // From a full copy once every ten seconds; the ones in between from the saved states, and again from a full copy when the
@@ -624,6 +670,72 @@ function __tasBruteConfirm(B, win, fast, save, near, theirs) {
   const c = __tasBruteKeep(B, win, save);
   if (JSON.stringify(c.score) !== JSON.stringify(fast)) B.mismatches++;
   return c;
+}
+
+/*
+ * Following the run's line. In a run done part by part, the keys after an early change no longer fit: the car is somewhere
+ * else. So some tries steer: after their change they press what the run pressed at that place, and turn back towards its
+ * line when they are off it. The keys they pressed are the try, so it replays like any other.
+ */
+function __tasBruteLine(B, keys) {
+  const n = keys.length, at = new Float32Array(10 * (n + 1)), tr = B.tracker;
+  __tasBruteRestore(B, null, !0);
+  tr.load(B.s0);
+  const put = (k) => {
+    const p = tr.prev, o = 10 * k, x = p[3], y = p[4], z = p[5], w = p[6];
+    at[o] = p[0]; at[o + 1] = p[1]; at[o + 2] = p[2]; at[o + 9] = p[7];
+    const fx = 2 * (x * z + w * y), fy = 2 * (y * z - w * x), fz = 1 - 2 * (x * x + y * y), ux = 2 * (x * y - w * z), uy = 1 - 2 * (x * x + z * z), uz = 2 * (y * z + w * x);
+    at[o + 3] = fx; at[o + 4] = fy; at[o + 5] = fz;
+    at[o + 6] = fy * uz - fz * uy; at[o + 7] = fz * ux - fx * uz; at[o + 8] = fx * uy - fy * ux;
+  };
+  put(0);
+  for (let k = 0; k < n; k++) { __tasDrive(B.car, keys[k]); __tasBruteRead(B, B.S + k + 1, !1); put(k + 1); }
+  B.frames += n;
+  B.line = { S: B.S, n, at, keys };
+}
+/** The place on the line nearest to the car, looking from a to b. */
+function __tasBruteNear(L, p, a, b, step) {
+  const at = L.at;
+  let best = Infinity, r = a;
+  for (let k = Math.max(0, a), e = Math.min(L.n, b); k <= e; k += step) {
+    const o = 10 * k, x = p[0] - at[o], y = p[1] - at[o + 1], z = p[2] - at[o + 2], d = x * x + y * y + z * z;
+    if (d < best) { best = d; r = k; }
+  }
+  return r;
+}
+/** One try that follows the line from frame `start` on; win gets the keys it pressed. */
+function __tasBruteFollow(B, win, from, start, best) {
+  __tasBruteRestore(B, from);
+  const tr = B.tracker, L = B.line, S = B.S, E = B.E, C = B.C, f0 = from ? from.f : S, r = B.rng;
+  tr.load(from ? from.tr : B.s0);
+  const hold = 4 << Math.floor(4 * r()), ahead = Math.floor(200 * r() * r()), slack = 0.03 + 1.5 * r() * r() * r(), turn = 2 + 14 * r(), side = (r() - 0.5) * 2 * r();
+  let f = f0, at = -1;
+  try {
+    while (f < C) {
+      const aim = f >= start && f <= E, to = aim ? Math.min(f + hold, E + 1) : f < start ? Math.min(start, C) : C;
+      if (aim) {
+        const p = tr.prev;
+        if (at < 0) at = __tasBruteNear(L, p, __tasBruteNear(L, p, f - L.S - 1500, f - L.S + 1500, 10) - 10, __tasBruteNear(L, p, f - L.S - 1500, f - L.S + 1500, 10) + 10, 1);
+        else at = __tasBruteNear(L, p, at, at + 3 * hold + 20, 1);
+        const a = L.at, o = 10 * at, q = 10 * Math.min(L.n, at + ahead), x = p[3], y = p[4], z = p[5], w = p[6];
+        const fx = 2 * (x * z + w * y), fy = 2 * (y * z - w * x), fz = 1 - 2 * (x * x + y * y);
+        const off = (p[0] - a[o]) * a[o + 6] + (p[1] - a[o + 1]) * a[o + 7] + (p[2] - a[o + 2]) * a[o + 8] - side;
+        const err = off + turn * (fx * a[q + 6] + fy * a[q + 7] + fz * a[q + 8]);
+        for (let k = f; k < to; k++) {
+          let b = L.keys[Math.min(L.n - 1, at + k - f)];
+          if (err > slack) b = b & ~8 | 2; else if (err < -slack) b = b & ~2 | 8;
+          win[k - S] = b;
+        }
+      }
+      const g = __tasBruteGo(B, win, f, to);
+      if (g < 0) { f = -g; break; }
+      f = g;
+      if (best && f < C && __tasBruteLost(B, win, f, best)) { B.frames += f - f0; B.skipped += f0 - S; return LOST; }
+    }
+  } catch (x) { B.frames += f - f0; return __tasBruteTrap(B, x); }
+  B.frames += f - f0; B.skipped += f0 - S;
+  __tasBruteCount(B, win);
+  return tr.result();
 }
 
 /** The next try: a change on a population's best (random), or the next pattern (exhaustive). False when this worker is done. */
@@ -654,22 +766,37 @@ function __tasBruteStep(B) {
     if (p.was) __tasBruteRelease(B, p.was.snaps), p.was = null;
     p.snaps = c.snaps || [];
   }
+  // a run done in parts: some of the tries follow its line after their change (the first ones from the start of the part)
+  if (B.line && !pick && (B.followed < 12 || B.rng() < 0.35)) {
+    let win = K.mutate(p.win, B.ctx, B.rng, B.scratch), at = 0;
+    if (!win || B.followed++ < 12) (win = B.scratch).set(p.win);
+    else { at = win.length; while (at > 0 && win[at - 1] === p.win[at - 1]) at--; }
+    at = Math.min(B.E, B.S + at + Math.floor(300 * B.rng() * B.rng()));
+    const from = __tasBruteFrom(p.snaps, p.win, win, B.S), s = __tasBruteFollow(B, win, from && from.f > at ? __tasBruteBefore(p.snaps, at) : from, at, p.score);
+    return __tasBruteScored(B, p, win, s, !0);
+  }
   const win = pick || K.mutate(p.win, B.ctx, B.rng, B.scratch);
   // the low input strategy has taken out all there was, or tried all that is left
   if ((B.idle >= 5000 || B.same > 20000) && B.ctx.types.some((x) => 'drop' === x.type)) return !1;
-  if (null == win) { if (++B.idle > 5000) throw new Error('no change fits the settings (check the keys, their times and the change types)'); return !0; }
+  if (null == win) { if (++B.idle > 5000) if (B.tracker.cfg.from >= 0) return !1; else throw new Error('no change fits the settings (check the keys, their times and the change types)'); return !0; }
   B.idle = 0;
   const hk = K.hashWindow(win) || 1, slot = hk % B.seen.length;
   if (B.seen[slot] === hk) { B.repeats++; B.same = (B.same || 0) + 1; if (pick) B.tried.push({ win: pick, score: null }); return !0; }
   B.seen[slot] = hk; B.same = 0;
   const s = __tasBruteTry(B, win, __tasBruteFrom(p.snaps, p.win, win, B.S), pick ? null : p.score);
-  B.tries++; p.tries++;
   if (pick) { B.picked++; B.tried.push({ win: pick, score: s }); }
+  return __tasBruteScored(B, p, win, s);
+}
+/** A try's score against its population's best, which it replaces when it is better (and is again when run from a full copy). */
+function __tasBruteScored(B, p, win, s, followed) {
+  const K = self.TASBruteCore;
+  B.tries++; p.tries++;
   if (K.better(s, p.score)) {
     const c = __tasBruteConfirm(B, win, s, !0, p);
     if (K.better(c.score, p.score)) {
       __tasBruteDrop(B, p);
       p.win = win.slice(); p.score = c.score; p.snaps = c.snaps || [];
+      if (followed) B.gained++;
       postMessage({ __tas: 'brute-found', id: B.id, pop: p.id, win: p.win, score: c.score, tries: p.tries });
     } else __tasBruteRelease(B, c.snaps);
   }
@@ -677,9 +804,9 @@ function __tasBruteStep(B) {
 }
 
 /** A slice of tries (~25 ms), a progress report now and then, and the next slice straight after (messages get in between). */
-function __tasBruteSlice() {
+function __tasBruteSlice(ev) {
   const B = __tasS().B;
-  if (null == B || B.stopped) return;
+  if (null == B || B.stopped || ev.data !== B.id) return;
   const t0 = performance.now();
   let more = !0;
   try {
@@ -700,10 +827,10 @@ function __tasBruteSlice() {
     if (B.at) for (const s of B.at) if (s) saved += s.data.length;
     postMessage({ __tas: 'brute-progress', id: B.id, tries: B.tries, frames: B.frames, skipped: B.skipped, keeps: B.keeps, busy: B.busy, restore: B.restore, repeats: B.repeats,
       pops: B.pops.map((p) => [p.id, p.tries]), k: B.k, heap: t.HEAPU8.length, saved, fulls: B.fulls, traps: B.traps, lastTrap: B.lastTrap, mismatches: B.mismatches,
-      checked: B.checked, badPages: B.badPages, lost: B.lost, spared: B.spared, js: self.__tasJsCalls || 0, picked: B.picked });
+      checked: B.checked, badPages: B.badPages, lost: B.lost, spared: B.spared, js: self.__tasJsCalls || 0, picked: B.picked, gained: B.gained });
   }
   if (!more) { B.stopped = !0; postMessage({ __tas: 'brute-done', id: B.id }); return; }
   const rest = B.duty < 1 ? (now - t0) * (1 / B.duty - 1) : 0;
-  if (rest >= 1) setTimeout(() => B.port.postMessage(0), rest); else B.port.postMessage(0);
+  if (rest >= 1) setTimeout(() => B.port.postMessage(B.id), rest); else B.port.postMessage(B.id);
 }
 })();

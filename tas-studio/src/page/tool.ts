@@ -9,6 +9,8 @@ export interface BruteRun {
   inputs: { bits: number; toggle: boolean; insert: boolean; shift: boolean; ranges: [number, number][] | null }[];
   best: { win: Uint8Array | null; score: OldScore } | null;
   threads: { worker: Worker; done: boolean }[];
+  // Done part by part (tas-parts.js).
+  parts?: object;
 }
 export interface Brute {
   api: unknown;

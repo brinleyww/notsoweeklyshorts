@@ -1,5 +1,13 @@
 [
     {
+        "version": "v15.58",
+        "changes": [
+            "TAS tool: Auto-segment, a new switch under Time. It speeds a run up part by part from the start and drives the rest again after each change, so the whole run gets faster and not only the end",
+            "TAS tool: a button that puts triggers all along your run, one every few seconds",
+            "TAS tool: the Beat my time preset uses Auto-segment"
+        ]
+    },
+    {
         "version": "v15.57",
         "changes": [
             "TAS tool: settings stay when you leave the tool or go to another track",

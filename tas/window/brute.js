@@ -94,6 +94,7 @@
       speed: (document.querySelector('input[name=speedKind]:checked') || {}).value || 'raw',
       search: (document.querySelector('input[name=search]:checked') || {}).value || 'random',
       populations: num('pops'), iterations: num('iters'), threads: num('threads'),
+      auto: $('autoSeg').checked, partLength: num('partLen'), partTime: num('partTime'),
       live: $('live').checked, showBoxes: $('showBoxes').checked,
     };
   }
@@ -142,6 +143,7 @@
     for (const r of document.querySelectorAll('input[name=speedKind]')) r.checked = r.value === (s.speed || 'raw');
     for (const r of document.querySelectorAll('input[name=search]')) r.checked = r.value === s.search;
     set('pops', s.populations); set('iters', s.iterations); set('threads', s.threads);
+    set('partLen', s.partLength); set('partTime', s.partTime); $('autoSeg').checked = !!s.auto;
     $('live').checked = !!s.live; $('showBoxes').checked = !!s.showBoxes;
     hints();
   }
@@ -168,6 +170,8 @@
   for (const id of ['objective', 'times']) $(id).addEventListener('change', pick);
   $('mode').addEventListener('change', settingsChanged);
   $('fullRun').addEventListener('click', () => { $('times').value = 'full'; pick(); });
+  // (from the start, unless a Start was typed in)
+  $('autoSeg').addEventListener('change', () => { if ($('autoSeg').checked && $('times').value !== 'hand') { $('times').value = 'full'; pick(); } else settingsChanged(); });
   const goals = [...$('goals').children];
   goals.forEach((b, i) => {
     b.addEventListener('click', () => { $('objective').value = b.dataset.goal; pick(); });
@@ -200,6 +204,11 @@
       const f = s.times !== 'hand' && state && state.fit;
       if (f && f.to) th.textContent = 'From ' + (f.from || 'the start') + ' to ' + f.to + '. ' + th.textContent + (f.missed ? ' The run does not reach ' + f.to + ' yet, so this goes to where it comes closest.' : '');
     }
+    const noSeg = s.search === 'exhaustive' ? 'For a random search only.' : s.mode === 'lis' ? 'Not with the low input strategy. This one is about time.' : s.objective === 'speed' || s.objective === 'dist' ? 'For objectives with a place to get to: a finish time, a checkpoint or all triggers.' : '', seg = s.auto && !noSeg;
+    $('autoSeg').disabled = !!noSeg;
+    $('segHint').textContent = noSeg || (seg ? 'Goes from ' + fmtTime(s.S) + ' s to the end of the objective, part by part, over and over until you stop it. After each change it drives the rest of the run again. Every faster run goes on the list. Uses the processor only.'
+      : 'In a long run a change near the start ruins everything after it, so only the end gets faster. This speeds up one part at a time and drives the rest again.');
+    for (const e of document.querySelectorAll('.seg-on')) e.classList.toggle('hidden', !seg);
     fillAims(s.objective);
     $('fullRun').classList.toggle('hidden', s.objective !== 'finish');
     for (const [cls, on] of [['m-lis', s.mode === 'lis'], ['m-new', s.mode === 'mixed' || s.mode === 'inputs'], ['m-time', s.mode !== 'inputs'],
@@ -252,6 +261,7 @@
     // Iterations is the random search's: the exhaustive one goes until every pattern is tried or you stop it
     const exh = s.search === 'exhaustive';
     for (const e of document.querySelectorAll('.r-only')) e.classList.toggle('hidden', exh);
+    $('iters').disabled = seg; $('iters').title = seg ? 'Auto-segment goes on until you stop it' : '';
     $('threads').title = '0 picks ' + ((state && state.threadsAuto) || 'a number') + ' for this computer';
     const sh = $('searchHint');
     sh.className = 'hint';
@@ -324,7 +334,7 @@
   const selectedObj = () => byId(state && state.selected);
   const labelOf = (o) => (o.kind === 'box' ? o.name || (o.nogo ? 'No-go' : 'Trigger') : o.label);
   function colorOf(o) { return !o.enabled ? COLORS.off : o.kind === 'cp' ? COLORS.cp : o.kind === 'fin' ? COLORS.fin : o.nogo ? COLORS.nogo : COLORS.trigger; }
-  function renderObjectives() { renderList(); syncEditor(); }
+  function renderObjectives() { renderList(); syncEditor(); $('dropAlong').classList.toggle('hidden', !state || !state.objectives.some((o) => o.along)); }
 
   let listKey = null;
   function renderList() {
@@ -476,6 +486,8 @@
 
   $('addTrigger').addEventListener('click', () => send({ type: 'add', nogo: false }));
   $('addNogo').addEventListener('click', () => send({ type: 'add', nogo: true }));
+  $('addAlong').addEventListener('click', () => send({ type: 'along', every: num('alongEvery') }));
+  $('dropAlong').addEventListener('click', () => send({ type: 'along', every: 0 }));
 
   // ================================================================ the run and its output
   function setRunning(on) {
@@ -520,6 +532,8 @@
     if (!r) { $('progress').textContent = $('fps').textContent = ''; return; }
     let t = fmtInt(r.tries) + ' tries, ' + fmtInt(r.rate) + ' a second';
     $('fps').textContent = r.frames ? 'Physics frames a second: ' + big(r.fps) : '';
+    const p = r.parts;
+    if (p) t += '. Pass ' + p.pass + ', part ' + p.at + ' of ' + p.count + (Math.abs(p.ahead) < 0.5 ? '' : ', ' + (Math.abs(p.ahead) / 1000).toFixed(3) + ' s ' + (p.ahead > 0 ? 'ahead of' : 'behind') + ' the best run there');
     if (r.total > 1e15) t += ', of ' + patterns(r.total, r.bits);
     else if (r.total) t += ', ' + (100 * r.tries / r.total).toFixed(r.tries / r.total < 0.1 ? 2 : 1) + ' % of ' + fmtInt(r.total);
     $('progress').textContent = t;
@@ -571,7 +585,7 @@
         break;
       case 'started':
         log.textContent = ''; lines.clear(); haveResults = false;
-        addInfo('Changing ' + (msg.carName === 'TAS' ? 'your TAS' : msg.carName) + ' from ' + fmtTime(msg.S) + ' to ' + fmtTime(msg.E) + ' s. Every new best shows here. Click one to put it on the car.');
+        addInfo('Changing ' + (msg.carName === 'TAS' ? 'your TAS' : msg.carName) + ' from ' + fmtTime(msg.S) + ' to ' + fmtTime(msg.E) + ' s' + (msg.parts ? ', in ' + msg.parts + (msg.parts === 1 ? ' part' : ' parts') + '. Every faster run' : '. Every new best') + ' shows here. Click one to put it on the car.');
         setRunning(true);
         break;
       case 'result': addResult(msg.line); break;

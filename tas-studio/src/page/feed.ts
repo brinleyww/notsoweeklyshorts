@@ -124,6 +124,13 @@ export class Feed {
       oops(String((x as Error)?.message ?? x));
     }
   }
+  /** Sits this search out. */
+  skip(why: string) {
+    this.stop();
+    this.tries = this.rate = 0;
+    this.note = why;
+    this.onChange();
+  }
   stop() {
     const s = this.#stop;
     this.#stop = null;

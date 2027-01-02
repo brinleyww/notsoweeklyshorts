@@ -281,7 +281,7 @@
     }
 
     reset() {
-      this.g = 0; this.lastHitFrame = 0; this.prevNci = 0; this.prevFin = false;
+      this.g = 0; this.lastHitFrame = this.cfg.from >= 0 ? this.cfg.from + 1 : 0; this.prevNci = 0; this.prevFin = false;
       this.cpFrame.fill(-1); this.finFrame = -1; this.finT = 0; this.finV = 0;
       this.nogoIn.fill(0); this.touch = -1; this.touchT = 0; this.endFrame = -1; this.frameNo = 0;
       this.prev.fill(0); this.cur.fill(0); this.prev[6] = this.cur[6] = 1;
@@ -356,8 +356,8 @@
         }
         this.nogoIn[j] = inside ? 1 : 0;
       }
-      // the next groups, as many as this frame reaches
-      while (!over && this.g < this.n) {
+      // the next groups, as many as this frame reaches (from: nothing before that frame counts)
+      while (!over && this.g < this.n && !(f <= cfg.from)) {
         const grp = cfg.groups[this.g];
         let T = Infinity, V = 0;
         for (const m of grp.members) {

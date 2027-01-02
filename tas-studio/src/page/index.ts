@@ -153,7 +153,9 @@ function begun() {
   const run = brute().run, d = desk;
   if (!run || run.finished || !d) return;
   for (const t of run.threads) t.worker.postMessage({ __tas: 'brute-duty', duty: prefs.brute.cpu / 100 });
-  if (d.feed && prefs.brute.gpu && run.search === 'random') void d.feed.start(run);
+  if (!d.feed || !prefs.brute.gpu || run.search !== 'random') return;
+  if (run.parts) d.feed.skip('Auto-segment runs on the processor only. A part is over before the graphics card has got ready for it.');
+  else void d.feed.start(run);
 }
 function caps() {
   const run = brute().run, d = desk;

@@ -45,12 +45,15 @@
     objective: 'finish', aims: {}, times: 'last', picked: false,
     alpha: 50, scoreMode: 'check', speed: 'raw',
     search: 'random', populations: 4, iterations: 0, threads: 0,
+    auto: false, partLength: 1.5, partTime: 0.6,
     live: true, showBoxes: true,
   });
   // mode: which changes a try makes (TASBruteCore.modeWeights); lis: how much fewer inputs count, 0 to 100.
   const MODES = ['mixed', 'inputs', 'timing', 'lis'];
   // objective: 'all' is every ticked trigger in order; the others are about one place (aims[objective]).
   const OBJECTIVES = ['all', 'cp', 'finish', 'speed', 'dist'];
+  // auto: the run is cut into parts, one after the other (tas-parts.js); these are about a place the car has to get to.
+  const IN_PARTS = ['all', 'cp', 'finish'];
   // times: S, E and C typed in, or worked out from the objective: the last stretch up to it, or everything from the start.
   const TIMES = ['hand', 'last', 'full'];
   // picked: false until you choose an objective or times yourself; until then they follow the run (choose()).
@@ -339,11 +342,17 @@
      * what it reaches later (checkpoints by their times, trigger boxes by the first frame its box overlaps them).
      */
     insertIndex(now) {
+      let at = 0;
+      this.reached().forEach((w, i) => { if (w != null && w <= now) at = i + 1; });
+      return at;
+    },
+    /** When the watched car's run first reaches each thing on the list (Infinity: never, null: a no-go). */
+    reached() {
       const entry = this.api.cars()[this.api.focus()];
       const cp = entry.checkpointTimes.map((t) => t.numberOfFrames);
       const fin = this.tas.finishOf(this.api.focus());
       const list = this.model.objectives;
-      const when = list.map((o) => {
+      return list.map((o) => {
         if (o.kind === 'cp') return cp[o.k] != null ? cp[o.k] : Infinity;
         if (o.kind === 'fin') return fin != null ? fin : Infinity;
         if (o.nogo) return null;
@@ -354,9 +363,24 @@
         }
         return Infinity;
       });
-      let at = 0;
-      when.forEach((w, i) => { if (w != null && w <= now) at = i + 1; });
-      return at;
+    },
+    /** Trigger boxes along the watched run, one every so many seconds, in place of the ones made like this before. */
+    addAlong(every) {
+      const m = this.model, entry = this.api.cars()[this.api.focus()], last = entry.replay.getLastFrame().numberOfFrames, end = this.tas.finishOf(this.api.focus()) ?? last;
+      m.objectives = m.objectives.filter((o) => !o.along);
+      if (every > 0) {
+        const step = Math.max(500, every * 1000, end / 60), when = this.reached(), made = [];
+        for (let f = step; f < end - 200; f += step) made.push({ f: Math.round(f), o: { id: 'b' + m.next++, kind: 'box', name: 'At ' + (f / 1000).toFixed(1) + ' s', enabled: true, nogo: false, same: false, along: true, ...window.TASParts.gateAt(entry.replay, Math.round(f), last, [12, 6, 1]) } });
+        for (const { f, o } of made.reverse()) {
+          let at = 0;
+          when.forEach((w, i) => { if (w != null && w <= f) at = i + 1; });
+          m.objectives.splice(at, 0, o); when.splice(at, 0, f);
+        }
+        if (!made.length) this.tas.toast('The run is too short for that', 2000);
+      }
+      if (m.objectives[0] && m.objectives[0].same) m.objectives[0].same = false;
+      if (!m.objectives.some((o) => o.id === this.selected)) this.selected = null;
+      this.changed();
     },
 
     addBox(nogo) {
@@ -445,6 +469,9 @@
         if (w.populations != null) s.populations = int(w.populations, s.populations, 1, 64);
         if (w.iterations != null) s.iterations = int(w.iterations, s.iterations, 0, 1e12);
         if (w.threads != null) s.threads = int(w.threads, s.threads, 0, MAX_THREADS);
+        if (w.auto != null) s.auto = !!w.auto;
+        if (w.partLength != null) s.partLength = Math.max(0.5, Math.min(20, num(Number(w.partLength), s.partLength)));
+        if (w.partTime != null) s.partTime = Math.max(0.1, Math.min(600, num(Number(w.partTime), s.partTime)));
         if (w.live != null) s.live = !!w.live;
         if (w.showBoxes != null) s.showBoxes = !!w.showBoxes;
       }
@@ -489,6 +516,7 @@
         fulls: sum('fulls'), traps: sum('traps'), lastTrap: (r.threads.find((t) => t.lastTrap) || {}).lastTrap || null, mismatches: sum('mismatches'),
         checked: sum('checked'), badPages: sum('badPages'),
         threads: r.threads.length, pops: r.pops.map((p) => ({ id: p.id, tries: r.threads.reduce((s, t) => s + (t.popTries[p.id] || 0), 0) })),
+        parts: r.parts && !r.finished ? { pass: r.parts.pass, at: r.parts.at + 1, count: r.parts.count, ahead: r.parts.ahead() } : null,
         total: r.total || null, bits: r.bits || 0, search: r.search, repeats: r.threads.reduce((s, t) => s + t.repeats, 0) };
     },
 
@@ -579,6 +607,7 @@
           if (this.model) this.setFromWindow(msg);
           break;
         case 'add': if (this.model) { const o = this.addBox(msg.nogo); this.send({ type: 'added', id: o.id }); } break;
+        case 'along': if (this.model) this.addAlong(Number(msg.every)); break;
         case 'place': if (this.model) this.placeAtCar(msg.id, !!msg.turnOnly); break;
         case 'remove': if (this.model) this.remove(msg.id); break;
         case 'move': if (this.model) this.move(msg.id, msg.dir < 0 ? -1 : 1); break;
@@ -712,10 +741,10 @@
       const text = this.tas.appliedText(k);
       const built = this.tas.build(text, 0);
       if (built.errors) { fail('The car\'s inputs have an error on line ' + built.errors[0].line); return; }
-      const S = s.S, E = Math.max(s.E, S), C = Math.max(s.C, E + 1);
+      let S = s.S, E = Math.max(s.E, S), C = Math.max(s.C, E + 1);
       if (C !== s.C) { s.C = C; this.saveModel(); }
-      const { groups, near, alpha, mode, cost } = this.scoring(), nogos = this.nogos();
-      const exhaustive = s.search === 'exhaustive', weights = K.modeWeights(exhaustive ? 'mixed' : s.mode, s.weights);
+      let { groups, near, alpha, mode, cost } = this.scoring(), base = built.changes, parts = null;
+      const nogos = this.nogos(), exhaustive = s.search === 'exhaustive', weights = K.modeWeights(exhaustive ? 'mixed' : s.mode, s.weights);
       // Only timings change, or inputs go: what the run holds already needs no place in the list to move.
       if (!exhaustive && (s.mode === 'timing' || s.mode === 'lis')) {
         for (const bits of new Set([K.stateAt(built.changes, S - 1), ...K.statesOf(built.changes, S, E)])) if (!inputs.some((r) => r.bits === bits)) inputs.push({ bits, toggle: false, insert: false, shift: true, ranges: null });
@@ -728,6 +757,11 @@
       if (exhaustive) {
         count = K.patternCount(K.exhaustiveVariables(ctx, K.statesOf(built.changes, S, E)));
         if (count.big <= 1n) { fail('Nothing to try: list an input that differs from the run, with times inside the window'); return; }
+      }
+      if (s.auto && !exhaustive && s.mode !== 'lis' && IN_PARTS.includes(s.objective)) {
+        parts = new window.TASParts.Parts(this, { groups, from: S, changes: built.changes, alpha });
+        if (parts.why) { fail(parts.why); return; }
+        ({ S, E, C, groups, base, alpha } = parts.part); mode = 'hit'; near = null;
       }
       const total = count ? count.total : null;
       const P = exhaustive ? 1 : s.populations;
@@ -743,14 +777,15 @@
       else for (let p = 0; p < P; p++) assign[p % T].push(p);
       const share = (p) => { const ths = assign.map((a, j) => (a.includes(p) ? j : -1)).filter((j) => j >= 0); return ths; };
       const run = {
-        id, k, car: this.carOf(k), S, E, C, base: built.changes, baseText: text, search: s.search, total, bits: count ? count.bits : 0, t0: performance.now(), finished: false,
+        id, k, car: this.carOf(k), S, E, C, base, baseText: text, search: s.search, total, bits: count ? count.bits : 0, t0: performance.now(), finished: false,
         groups, near, nogos, alpha, scoreMode: mode, cost, speed: s.speed, inputs, weights,
         pops: [], threads: [], best: null, baseScore: null, vref: null, n: 0, pendingLive: null,
       };
       for (let p = 0; p < P; p++) run.pops.push({ id: p, score: null, win: null });
-      const rec = new window.__tasRecording(I.toChannels(built.changes));
+      if (parts) this.beginParts(run, parts);
+      const rec = new window.__tasRecording(I.toChannels(base));
       const msgBase = {
-        __tas: 'brute', id, base: built.changes, channels: I.toChannels(built.changes), S, E, C,
+        __tas: 'brute', id, base, channels: I.toChannels(base), S, E, C, from: parts ? S : undefined, line: parts ? parts.part.line : undefined,
         groups: groups.map((g) => ({ name: g.name, members: g.members })), near: near && near.members, nogos, cpBoxes: this.track.cpBoxes, finBoxes: this.track.finBoxes,
         alpha, scoreMode: mode, cost, speed: s.speed, inputs, weights, insert: s.insert, shift: s.shift, per: s.per, search: s.search,
         check: !!this.testCheck,             // tests: every restore compared with the whole memory
@@ -762,12 +797,12 @@
         try { sim = new G.SimulationWorker(false, G.trackParts, G.loader); } finally { window.__tasWorkerName = null; }
         const worker = sim.__tasWorker();
         const th = { j, sim, worker, pops: assign[j], tries: 0, frames: 0, busy: 0, repeats: 0, popTries: {}, ready: false, done: false };
-        th.onMessage = (ev) => { const d = ev.data; if (d && d.__tas && d.id === id) this.threadMessage(run, th, d); };
+        th.onMessage = (ev) => { const d = ev.data; if (d && d.__tas && d.id === run.id) this.threadMessage(run, th, d); };
         worker.addEventListener('message', th.onMessage);
         const d = this.api.spawn(sim, rec, () => {});
         th.carId = d.id;
         const pops = assign[j].map((p) => {
-          const ths = share(p), idx = ths.indexOf(j), it = exhaustive ? 0 : s.iterations;      // (Iterations is the random search's)
+          const ths = share(p), idx = ths.indexOf(j), it = exhaustive || parts ? 0 : s.iterations;      // (Iterations is the random search's)
           return { id: p, budget: it > 0 ? Math.floor(it / ths.length) + (idx < it % ths.length ? 1 : 0) : 0 };
         });
         worker.postMessage(Object.assign({}, msgBase, {
@@ -777,11 +812,12 @@
         }));
         run.threads.push(th);
       }
+      run.msg = msgBase;
       this.run = run;
       this.results = [];
       this.verify = null;
       this.logRun = run;
-      this.send({ type: 'started', k, S, E, C, threads: T, pops: P, search: s.search, total, bits: run.bits, speed: s.speed, carName: this.tas.session.cars[k].name });
+      this.send({ type: 'started', k, S, E: parts ? parts.goal.t - 1 : E, C, parts: parts && parts.count, threads: T, pops: P, search: s.search, total, bits: run.bits, speed: s.speed, carName: this.tas.session.cars[k].name });
       this.sendState();
       log('started on', this.tas.session.cars[k].name, '| window', S, '-', E, 'check', C, '|', P, 'populations on', T, 'threads', exhaustive ? '| exhaustive, ' + (count.bits > 50 ? 'about 2^' + Math.round(count.bits) : String(count.big)) + ' patterns' : '', s.speed === 'signed' ? '| signed speed' : '');
     },
@@ -794,6 +830,7 @@
           if (!run.baseScore) {
             run.baseScore = d.base; run.vref = d.vref; run.before = d.before;
             for (const p of run.pops) { p.score = d.base; p.win = null; }
+            if (run.parts) { this.partReady(run); break; }
             this.addResult(run, { pop: null, score: d.base, win: null, tries: 0, start: true });
             log('ready: the run up to the start time in', Math.round(d.ms), 'ms; physics memory', (d.heap / 1048576).toFixed(1), 'MB; base', this.describe(d.base, run));
           } else if (JSON.stringify(d.base) !== JSON.stringify(run.baseScore)) {
@@ -808,6 +845,7 @@
           if (!p || !K.better(d.score, p.score)) break;
           p.score = d.score; p.win = d.win;
           for (const o of run.threads) if (o !== th && o.pops.includes(d.pop) && !o.done) o.worker.postMessage({ __tas: 'brute-best', id: run.id, pop: d.pop, win: d.win, score: d.score });
+          if (run.parts) break;
           // how far the whole run had got (every thread's last count, this one's now)
           th.popTries[d.pop] = Math.max(th.popTries[d.pop] || 0, d.tries);
           const tries = run.threads.reduce((s, o) => s + Math.max(o.tries, Object.values(o.popTries).reduce((a, b) => a + b, 0)), 0);
@@ -816,13 +854,15 @@
         }
         case 'brute-progress':
           th.tries = d.tries; th.frames = d.frames; th.busy = d.busy; th.repeats = d.repeats; th.restore = d.restore;
-          for (const k of ['skipped', 'keeps', 'saved', 'heap', 'fulls', 'traps', 'lastTrap', 'mismatches', 'checked', 'badPages']) th[k] = d[k];
+          for (const k of ['skipped', 'keeps', 'saved', 'heap', 'fulls', 'traps', 'lastTrap', 'mismatches', 'checked', 'badPages', 'gained', 'picked']) th[k] = d[k];
           for (const [pid, n] of d.pops) th.popTries[pid] = n;
           this.progress(run);
+          if (run.parts) this.partTick(run);
           break;
         case 'brute-done':
         case 'brute-stopped':
           th.done = true;
+          if (run.parts && !run.stopping) { if (run.threads.every((o) => o.done)) this.partTick(run, true); break; }
           if (run.threads.every((o) => o.done)) this.finish(run, d.__tas === 'brute-done' && !run.stopping);
           break;
         case 'brute-error':
@@ -838,17 +878,52 @@
     addResult(run, r) {
       const n = run.n++;
       const overall = r.start || !run.best || K.better(r.score, run.best.score);
-      const res = { n, pop: r.pop, score: r.score, win: r.win, tries: r.tries, at: performance.now() - run.t0, overall: !!overall && !r.start, start: !!r.start };
+      const res = { n, pop: r.pop, score: r.score, win: r.win, text: r.text, as: run.whole, tries: r.tries, at: performance.now() - run.t0, overall: !!overall && !r.start, start: !!r.start };
       if (overall && !r.start) run.best = res;
       if (r.start) run.best = res;
       res.line = {
         n, pop: r.pop, overall: res.overall, start: res.start, clean: r.score.clean, tries: r.tries, at: res.at,
-        text: this.describe(r.score, run), hits: r.score.hits, of: r.score.n,
+        text: this.describe(r.score, run.whole || run), hits: r.score.hits, of: r.score.n,
       };
       this.results.push(res);
       this.send({ type: 'result', line: res.line });
       // (a best found just after you left the track, while the run stops, only goes on the list)
       if (res.overall && this.model && this.model.settings.live) this.scheduleLive(run, res);
+    },
+
+    // ---- in parts (tas-parts.js): the workers stay, and go from one part of the run to the next
+    beginParts(run, parts) {
+      const g = parts.goal.g, last = Math.max(run.C, parts.goal.t + 2000);
+      run.parts = parts;
+      // a whole run's score, for the list and the check in the Replay Editor
+      run.whole = { groups: [g], nogos: run.nogos, S: run.S, E: last - 1, C: last, alpha: parts.alpha, scoreMode: 'hit', speed: run.speed, vref: 100, near: null, cost: 0, base: run.base };
+      parts.best.score = this.scoreFrames(run.whole, this.api.cars()[run.k], null);
+      run.first = { text: run.baseText, score: parts.best.score };
+    },
+    partReady(run) {
+      run.partFrom = performance.now();
+      const off = run.parts.differs(run.baseScore);
+      if (off) { console.error('[tas] auto-segment: the run comes out different at the start of a part ' + JSON.stringify(off)); run.different = (run.different || 0) + 1; }
+      if (run.first) { this.addResult(run, { pop: null, score: run.first.score, win: null, tries: 0, start: true, text: run.first.text }); run.first = null; }
+    },
+    partTick(run, now) {
+      if (run !== this.run || run.stopping || !run.baseScore) return;
+      const P = run.parts, best = run.pops.reduce((a, b) => (K.better(b.score, a.score) ? b : a));
+      if (!now && performance.now() - run.partFrom < P.patience(best.score)) return;
+      P.next(run.pops.filter((q) => q.score && q.score.n === best.score.n).sort((a, b) => (K.better(a.score, b.score) ? -1 : 1)));
+      if (P.found) {
+        const f = P.found, tries = run.threads.reduce((s, o) => s + o.tries, 0);
+        P.found = null;
+        this.addResult(run, { pop: null, score: f.score, win: null, tries, text: I.toText(P.changesOf(f.keys, Math.ceil(f.score.T))) });
+      }
+      const tried = run.threads.reduce((s, o) => s + o.tries, 0);
+      if (P.part.first < 0) { if (run.passTried === tried) { this.stop(); return; } run.passTried = tried; }
+      const p = P.part;
+      Object.assign(run, { id: run.id + 1, S: p.S, E: p.E, C: p.C, base: p.base, groups: p.groups, alpha: p.alpha, baseScore: null });
+      for (const q of run.pops) { q.score = null; q.win = null; }
+      const msg = Object.assign({}, run.msg, { __tas: 'brute-next', id: run.id, base: p.base, channels: I.toChannels(p.base), S: p.S, E: p.E, C: p.C, from: p.S, groups: p.groups.map((g) => ({ name: g.name, members: g.members })), alpha: p.alpha, line: p.line });
+      for (const th of run.threads) { th.done = false; th.worker.postMessage(Object.assign({}, msg, { pops: th.pops.map((id) => ({ id, budget: 0 })), seed: (run.id * 7919 + th.j * 104729) >>> 0 })); }
+      if (run.onPart) run.onPart();
     },
 
     progress(run) {
@@ -884,6 +959,7 @@
 
     /** The inputs of a result, as text: the run's own with the window replaced. */
     resultText(run, res) {
+      if (res.text != null) return res.text;
       if (!res.win) return run.baseText;
       return I.toText(K.assemble(run.base, run.S, run.E, res.win));
     },
@@ -913,8 +989,8 @@
     /** Puts a result on the car it was found for (as Apply does), then checks it once the car has run it. */
     show(run, res) {
       if (!this.tas || !this.tas.session) return;
-      const text = this.resultText(run, res);
-      this.tas.apply(run.k, text, run.C + 1);
+      const text = this.resultText(run, res), as = res.as || run;
+      this.tas.apply(run.k, text, as.C + 1);
       if (this.api.focus() === run.k) this.tas.sendLoad();
       this.verify = { n: res.n, pending: true };
       this.send({ type: 'verify', n: res.n, pending: true });
@@ -923,10 +999,10 @@
         if (!this.tas || !this.tas.session || !this.verify || this.verify.n !== res.n) return;
         const entry = this.api.cars()[run.k];
         if (entry.__tasBusy || entry.carId != null) { setTimeout(check, 50); return; }
-        const got = this.scoreFrames(run, entry, res.win);
-        const ok = got && JSON.stringify(got) === JSON.stringify(want);
+        const got = this.scoreFrames(as, entry, res.win);
+        const ok = got && (res.as ? got.clean && got.T === want.T && got.V === want.V : JSON.stringify(got) === JSON.stringify(want));
         this.verify = { n: res.n, ok, pending: false };
-        this.send({ type: 'verify', n: res.n, ok, pending: false, detail: ok ? null : 'the Replay Editor gives ' + (got ? this.describe(got, run) : 'no run') });
+        this.send({ type: 'verify', n: res.n, ok, pending: false, detail: ok ? null : 'the Replay Editor gives ' + (got ? this.describe(got, as) : 'no run') });
         if (!ok) console.error('[tas] bruteforce: result', res.n, 'does not replay the same', want, got);
       };
       setTimeout(check, 30);
