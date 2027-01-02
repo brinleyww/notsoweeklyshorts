@@ -20,6 +20,7 @@
   'use strict';
 
   const K = window.TASBruteCore, I = window.TASInputs;
+  const P = window.TASPresets;
   const STORE = 'tas-v1-brute:';                   // + track id → objectives and settings
   const log = (...a) => console.log('[tas] bruteforce:', ...a);
   const store = {
@@ -41,7 +42,7 @@
     insert: [1, 40], shift: [1, 15], per: [1, 3],
     inputs: DEFAULT_INPUTS(),
     mode: 'mixed', lis: 50,
-    objective: 'all', aims: {},
+    objective: 'finish', aims: {}, times: 'last', picked: false,
     alpha: 50, scoreMode: 'check', speed: 'raw',
     search: 'random', populations: 4, iterations: 0, threads: 0,
     live: true, showBoxes: true,
@@ -50,6 +51,10 @@
   const MODES = ['mixed', 'inputs', 'timing', 'lis'];
   // objective: 'all' is every ticked trigger in order; the others are about one place (aims[objective]).
   const OBJECTIVES = ['all', 'cp', 'finish', 'speed', 'dist'];
+  // times: S, E and C typed in, or worked out from the objective: the last stretch up to it, or everything from the start.
+  const TIMES = ['hand', 'last', 'full'];
+  // picked: false until you choose an objective or times yourself; until then they follow the run (choose()).
+  const untouched = (s) => s.picked == null && (s.objective || 'all') === 'all' && (s.times || 'hand') === 'hand' && s.S === 0 && s.E === 500 && s.C === 501;
   const costOf = (v) => (v >= 100 ? 1e4 : v / (100 - v) + 1e-4);
   const MAX_THREADS = 32;
   const autoThreads = () => Math.max(1, Math.min(16, (navigator.hardwareConcurrency || 4) - 2));
@@ -179,12 +184,25 @@
         const items = want.map((id) => list.find((o) => o.id === id));
         slots.forEach((s, j) => { list[s] = items[j]; });
       }
-      const settings = Object.assign(DEFAULTS(), saved && saved.settings || {});
+      const old = saved && saved.settings || {}, settings = Object.assign(DEFAULTS(), { picked: !!saved }, old);
+      if (old.picked == null && saved && !old.times) settings.times = 'hand';
+      if (old.picked == null && saved && !old.objective) settings.objective = 'all';
+      // (settings saved before the objective followed the run, and never changed: they follow it now)
+      if (saved && untouched(old)) Object.assign(settings, { objective: 'finish', times: 'last', picked: false, aims: {} });
       // (settings saved before the input list had a row per key: those start from the default list)
       if (!Array.isArray(settings.inputs)) settings.inputs = DEFAULT_INPUTS();
       delete settings.keys;
       settings.aims = Object.assign({}, settings.aims || {});
       settings.weights = Object.assign({ toggle: 1, insert: 1, shift: 1 }, settings.weights || {});
+      // what you set last, on any track, goes for this one too
+      const all = P.last();
+      if (all) {
+        // (times typed in are this track's, and so is what they were typed in for)
+        const typed = saved && settings.times === 'hand' && { times: 'hand', objective: settings.objective, picked: true };
+        Object.assign(settings, P.join(Object.assign(DEFAULTS(), all), settings));
+        if (typed) Object.assign(settings, typed);
+        else if (settings.times === 'hand') settings.times = 'last';
+      }
       return { objectives: list, settings, next: (saved && saved.next) || 1 };
     },
     saveModel() { if (this.track) store.set(STORE + this.track.id, JSON.stringify(this.model)); },
@@ -209,11 +227,70 @@
       const s = this.model.settings, list = this.model.objectives.filter((o) => !(o.kind === 'box' && o.nogo)), has = (id) => list.some((o) => o.id === id);
       const times = this.api.cars()[this.api.focus()].checkpointTimes, first = list[0] && list[0].id;
       let k = 0;
-      while (k < times.length && times[k].numberOfFrames <= s.S) k++;
+      if (s.times === 'hand') while (k < times.length && times[k].numberOfFrames <= s.S) k++;
+      else if (this.tas.finishOf(this.api.focus()) == null) k = times.length;      // the first one not reached yet
       const next = has('cp' + k) ? 'cp' + k : has('fin') ? 'fin' : first, def = { cp: next, dist: next, finish: has('fin') ? 'fin' : list.length ? list[list.length - 1].id : undefined, speed: 'check' }, out = {};
       for (const o in def) { const a = s.aims[o]; out[o] = has(a) || (o === 'speed' && a === 'check') ? a : def[o] || null; }
       return out;
     },
+    /** The objective while you have not picked one: a faster finish once the run has one, until then the next checkpoint. */
+    choose() {
+      const s = this.model.settings, k = this.api.focus(), list = this.model.objectives;
+      if (s.picked || (this.run && !this.run.finished) || this.tas.lanes.get(k)?.busy()) return;
+      const own = list.some((o) => (o.kind === 'box' ? o.enabled && !o.nogo : !o.enabled));      // triggers of your own, or some left out
+      s.times = 'last';
+      s.objective = own ? 'all' : !list.some((o) => o.kind !== 'box') ? 'speed'
+        : this.tas.finishOf(k) == null && String(this.aims().cp).startsWith('cp') ? 'cp' : this.track.finBoxes.length ? 'finish' : 'all';
+    },
+    /** S, E and C from the objective and the watched car's run, when they are not typed in (never while a search runs on them). */
+    fitTimes() {
+      this.choose();
+      const s = this.model.settings, k = this.api.focus(), entry = this.api.cars()[k], last = entry.replay.getLastFrame().numberOfFrames;
+      if (s.times === 'hand') { this.fit = null; return; }
+      if (this.run && !this.run.finished) return;
+      const sc = this.scoring(), goals = s.objective === 'dist' && sc.aim ? this.groups(sc.aim) : sc.groups;
+      const cps = entry.checkpointTimes.map((t, i) => ({ t: t.numberOfFrames, name: 'Checkpoint ' + (i + 1) })), fin = this.tas.finishOf(k), spots = cps.slice();
+      const gap = (g, f) => {
+        const p = entry.replay.getFrame(f), q = p && p.quaternion, car = p && K.carBox(p.position.x, p.position.y, p.position.z, q.x, q.y, q.z, q.w);
+        return !p ? Infinity : Math.min(...g.members.flatMap((m) => (m.kind === 'box' ? [m.box] : m.boxes)).map((b) => K.boxDistance(car, b)));
+      };
+      const reach = (g, from) => Math.min(...g.members.map((m) => {
+        if (m.kind === 'cp') return cps[m.k] && cps[m.k].t >= from ? cps[m.k].t : Infinity;
+        if (m.kind === 'fin') return fin != null && fin >= from ? fin : Infinity;
+        for (let f = from; f <= last; f++) if (gap({ members: [m] }, f) <= 0) return f;
+        return Infinity;
+      }));
+      let end = Math.min(s.C, fin != null ? fin : last), after = 0, to = '', missed = false;
+      if (goals.length) {
+        end = 0;
+        for (const g of goals) {
+          const t = reach(g, end);
+          to = g.name;
+          if (t < Infinity) { end = t; spots.push({ t, name: g.name }); continue; }
+          // not reached: up to where it comes closest
+          // (the first time within half a metre of that: a car that stands still must not count as getting there later)
+          const far = [];
+          for (let f = end; f <= last; f += 5) far.push(gap(g, f));
+          const best = Math.min(...far), at = end + 5 * Math.max(0, far.findIndex((d) => d <= best + 0.5));
+          end = at; missed = true;
+          break;
+        }
+        after = s.objective === 'dist' ? 0 : missed || sc.cost ? 300 : 100;
+      }
+      const start = s.times === 'full' ? null : spots.filter((x) => x.t <= end - 300).sort((a, b) => b.t - a.t)[0];
+      s.S = start ? start.t : 0;
+      end = Math.max(end, s.S + 2);
+      if (missed) end = Math.max(end, s.S + 500);
+      s.E = end - 1;
+      if (goals.length) s.C = end + after;
+      this.fit = { from: start ? start.name : '', to, missed };
+    },
+    /** A car has driven its inputs: the times worked out from it may be others now. */
+    carDriven(k) {
+      if (!this.model || k !== this.api.focus() || this.model.settings.times === 'hand' || (this.run && !this.run.finished)) return;
+      this.changed();
+    },
+
     /** What a run is scored by, from the settings. */
     scoring() {
       const s = this.model.settings, aim = this.aims()[s.objective] || null, all = s.objective === 'all', at = aim !== 'check' ? aim : null;
@@ -344,17 +421,23 @@
       if (msg.settings) {
         const s = m.settings, w = msg.settings;
         const T = 5999999;
-        if (w.S != null) s.S = int(w.S, s.S, 0, T);
-        if (w.E != null) s.E = int(w.E, s.E, 0, T);
-        if (w.C != null) s.C = int(w.C, s.C, 0, T);
+        // the window says whether you picked these yourself; if not, they are ours to work out
+        if (w.picked === false) { if (s.picked) s.aims = {}; s.picked = false; }
+        else if (w.picked || ['S', 'E', 'C', 'times', 'objective', 'aims'].some((x) => w[x] != null)) s.picked = true;
+        if (s.picked) {
+          if (w.S != null) s.S = int(w.S, s.S, 0, T);
+          if (w.E != null) s.E = int(w.E, s.E, 0, T);
+          if (w.C != null) s.C = int(w.C, s.C, 0, T);
+          if (TIMES.includes(w.times)) s.times = w.times;
+          if (OBJECTIVES.includes(w.objective)) s.objective = w.objective;
+          if (w.aims) for (const o of OBJECTIVES) if (typeof w.aims[o] === 'string') s.aims[o] = w.aims[o].slice(0, 20);
+        }
         if (w.weights) for (const k of K.TYPES) if (w.weights[k] != null) s.weights[k] = Math.max(0, num(Number(w.weights[k]), s.weights[k]));
         for (const f of ['insert', 'shift', 'per']) if (Array.isArray(w[f])) s[f] = [int(w[f][0], s[f][0], 1, 100000), int(w[f][1], s[f][1], 1, 100000)];
         if (Array.isArray(w.inputs)) s.inputs = w.inputs.slice(0, MAX_INPUTS).map((r) => ({ keys: String((r && r.keys) || '').slice(0, 12), toggle: !!(r && r.toggle), insert: !!(r && r.insert), shift: !!(r && r.shift), ranges: String((r && r.ranges) || '').slice(0, 400) }));
         if (MODES.includes(w.mode)) s.mode = w.mode;
         if (w.lis != null) s.lis = int(w.lis, s.lis, 0, 100);
         if (w.weights && w.weights.drop != null) s.weights.drop = Math.max(0, num(Number(w.weights.drop), 1));
-        if (OBJECTIVES.includes(w.objective)) s.objective = w.objective;
-        if (w.aims) for (const o of OBJECTIVES) if (typeof w.aims[o] === 'string') s.aims[o] = w.aims[o].slice(0, 20);
         if (w.alpha != null) s.alpha = int(w.alpha, s.alpha, 0, 100);
         if (w.scoreMode === 'check' || w.scoreMode === 'hit') s.scoreMode = w.scoreMode;
         if (w.speed === 'raw' || w.speed === 'signed') s.speed = w.speed;
@@ -367,9 +450,11 @@
       }
       if (msg.selected !== undefined) this.selected = msg.selected;
       this.changed(msg.quiet);
+      if (msg.settings) P.keep(m.settings);
     },
 
     changed(quiet) {
+      this.fitTimes();
       this.saveModel();
       this.syncViews();
       if (!quiet) this.sendState();
@@ -417,12 +502,12 @@
         car: { index: k, name: this.tas.session.cars[k].name, length: this.api.cars()[k].settings.time.numberOfFrames },
         objectives: this.model.objectives.map((o) => Object.assign({ label: this.nameOf(o) }, o)),
         groups: groups.map((g) => ({ name: g.name, ids: g.ids })),
-        settings: this.model.settings, aims: this.aims(), selected: this.selected, decimals: this.decimals(), threadsAuto: autoThreads(),
+        fit: this.fit, settings: this.model.settings, aims: this.aims(), selected: this.selected, decimals: this.decimals(), threadsAuto: autoThreads(),
         // the car the run is on (-1: not in this Replay Editor)
         run: this.runInfo(), runCar: r ? (r.k == null ? -1 : r.k) : null, exhaustive: this.exhaustiveCount(), ack: this.ack,
       });
     },
-    sendBrief() { this.send({ type: 'brief', aims: this.aims(), groups: this.scoring().shown.map((g) => ({ name: g.name, ids: g.ids })), exhaustive: this.exhaustiveCount(), ack: this.ack }); },
+    sendBrief() { this.send({ type: 'brief', fit: this.fit, times: this.model.settings, aims: this.aims(), groups: this.scoring().shown.map((g) => ({ name: g.name, ids: g.ids })), exhaustive: this.exhaustiveCount(), ack: this.ack }); },
 
     /**
      * How many patterns the exhaustive search would try with these settings, on the watched car's inputs:
@@ -465,6 +550,18 @@
       try { const v = parseInt(this.api.settings().getSetting(this.api.settingEnum().TASSpeedometerDecimals), 10); return isFinite(v) ? Math.max(0, Math.min(6, v)) : 2; } catch { return 2; }
     },
 
+    preset(msg) {
+      let why = '';
+      if (msg.op === 'use') {
+        const set = P.use(msg.id);
+        if (set) {
+          const s = P.join(Object.assign(DEFAULTS(), set), this.model.settings);
+          if (s.times === 'hand' && this.model.settings.times !== 'hand') s.times = 'last';
+          this.setFromWindow({ settings: s });
+        }
+      } else if (msg.op !== 'list') why = P.change(msg, this.model.settings);
+      this.send({ type: 'presets', list: P.list(this.model.settings, DEFAULTS()), why });
+    },
     fromWindow(msg) {
       switch (msg.type) {
         case 'hello':
@@ -486,6 +583,7 @@
         case 'remove': if (this.model) this.remove(msg.id); break;
         case 'move': if (this.model) this.move(msg.id, msg.dir < 0 ? -1 : 1); break;
         case 'select': this.selected = msg.id || null; this.syncViews(); break;
+        case 'preset': if (this.model) this.preset(msg); break;
         case 'start': this.start(); break;
         case 'stop': this.stop(); break;
         case 'apply': this.applyResult(msg.n); break;
@@ -606,6 +704,7 @@
       if (!this.api || !this.model) return;
       if (this.run && !this.run.finished) return;
       if (this.tas.drive) { this.tas.toast('Stop driving first', 2000); return; }
+      if (!this.tas.lanes.get(this.api.focus())?.busy()) this.fitTimes();
       const s = this.model.settings, k = this.api.focus();
       const fail = (why) => { this.send({ type: 'log', text: why, cls: 'bad' }); this.tas.toast(why, 3000); };
       let inputs;
@@ -776,7 +875,7 @@
       if (run.liveTimer) { clearTimeout(run.liveTimer); run.liveTimer = null; const r = run.pendingLive; run.pendingLive = null; if (r) this.show(run, r); }
       for (const th of run.threads) { th.worker.removeEventListener('message', th.onMessage); try { th.sim.dispose(); } catch { } }
       const info = this.runInfo();
-      if (this.run === run) { this.lastRun = run; }
+      if (this.run === run) { this.lastRun = run; if (this.model) this.fitTimes(); }
       this.send({ type: 'finished', complete, run: info });
       log(complete ? 'done' : 'stopped', 'after', info.tries, 'tries in', (info.elapsed / 1000).toFixed(1), 's', '(' + Math.round(info.rate) + '/s, ' + info.msPerTry.toFixed(2) + ' ms a try)');
       this.sendState();

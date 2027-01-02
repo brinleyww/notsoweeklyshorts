@@ -96,7 +96,7 @@ export class Feed {
         this.tries += r.tries;
         this.rate = (this.tries / (performance.now() - t0)) * 1000;
         this.drift = r.drift;
-        if (r.drift > 3) return oops('The graphics card can’t follow the car closely enough here');
+        if (r.drift > 3) return oops('The graphics card’s copy of the physics is too far off here');
         const to = open(), lots: Uint8Array[][] = to.map(() => []);
         if (to.length) for (const k of r.picks) lots[next++ % to.length].push(k);
         lots.forEach((list, i) => list.length && to[i].worker.postMessage({ __tas: 'brute-picks', id, list }));

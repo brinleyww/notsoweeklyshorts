@@ -131,6 +131,7 @@
       const fin = this.finishOf(d.k);
       if (fin != null) {
         d.phase = 'finished'; d.finish = fin;
+        this.fitBar(d.k, fin);
         this.api.seek(fin / 1000);
         this.driveSay();
         return;

@@ -1,5 +1,18 @@
 [
     {
+        "version": "v15.57",
+        "changes": [
+            "TAS tool: settings stay when you leave the tool or go to another track",
+            "TAS tool: a Presets menu with six ready-made settings, and you can save your own",
+            "TAS tool: the objective is step 1 now, with every choice in sight. Until you pick one, it picks one that fits your run",
+            "TAS tool: Start, End and Check can be worked out for you from the objective, and Finish time has a button to use the full run",
+            "TAS tool: the replay bar ends where the run finishes",
+            "TAS tool: you can TAS a track you have no record on. Pick a run from the leaderboard and your TAS starts as a copy of it",
+            "Fixed the TAS tool's graphics card and AI driver not seeing Better Editor blocks",
+            "Fixed Cuppa's bots giving up on Better Editor tracks nobody has a run on"
+        ]
+    },
+    {
         "version": "v15.56",
         "changes": [
             "Chat, tags, clubs and the rest of the online features should stay up on busy days. The server was using up its free daily limit much faster than it needed to"

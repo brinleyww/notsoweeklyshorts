@@ -5,7 +5,7 @@ import type { Machine, Snap } from '../engine/machine.ts';
 import type { World } from '../engine/world.ts';
 import type { TrackRays } from '../../../competitions/src/bots/worker/rays.ts';
 import { FINISHED } from '../core/columns.ts';
-import { CAR_STATE_FLOATS, readCarState, readSense, SENSE } from '../gpu/layout.ts';
+import { CAR_STATE_FLOATS, CS, readCarState, readSense, SENSE } from '../gpu/layout.ts';
 import { ACTIONS, End, Env, SIGHT, type Rules, type Start } from './env.ts';
 import type { Lesson } from '../gpu/learner.ts';
 import { Mlp } from './net.ts';
@@ -94,6 +94,10 @@ export class Student {
   }
   get route() {
     return this.#job.route;
+  }
+  // x y z of where the run goes: its route, and every place to start from (a Royale track moves the car to other courses).
+  get places(): number[] {
+    return [...this.#job.route.at, ...this.#starts.flatMap((s) => [s.full[CS.POS], s.full[CS.POS + 1], s.full[CS.POS + 2]])];
   }
   #room(n: number) {
     if (n <= this.#size) return;

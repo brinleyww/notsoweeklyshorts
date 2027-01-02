@@ -61,7 +61,7 @@ export class Coach {
       this.card.serve(e);
       const r = await e.ask({ tas: 'aiGpu', cars: CARS, world: i === 0, load: this.#gpuLoad() }, 'aiGpu');
       if (r.why || r.drift > 0.3) {
-        this.gpuNote = r.why ? `${r.why}. Practising on the processor.` : 'The graphics card can’t follow the car closely enough on this track, so it practises on the processor.';
+        this.gpuNote = r.why ? `${r.why}. Practising on the processor.` : 'The graphics card’s copy of the physics is too far off on this track, so the AI practises on the processor instead. It learns the same, only slower.';
         for (const h of hands) delete h.practise;
         return;
       }

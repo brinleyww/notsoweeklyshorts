@@ -72,13 +72,22 @@
   const rows = $('inputRows');
   const field = (tr, t) => tr.querySelector('[data-t="' + t + '"]');
   // the place each objective is about, kept apart so that going from one to another and back loses nothing
-  let aims = {};
+  let aims = {}, aimPicks = {};      // aimPicks: the ones you chose since the last send
+  let picked = false;                // you chose an objective or times yourself (else they follow the run)
+  // Start, End and Check as the game worked them out: change one and they are set by hand from then on
+  // (but the check time is yours to say when the speed at it is the objective)
+  let given = [];
+  const timesNow = () => ['tS', 'tE', 'tC'].map((id) => $(id).value);
+  const ownTimes = () => timesNow().some((v, i) => v !== given[i] && !(i === 2 && $('objective').value === 'speed' && $('aim').value === 'check'));
+  const fillTimes = (s) => { for (const [id, v] of [['tS', s.S], ['tE', s.E], ['tC', s.C]]) { const e = $(id); if (e !== document.activeElement && String(e.value) !== String(v)) e.value = v; } given = timesNow(); };
   function readSettings() {
+    if (timesNow().some((v, i) => v !== given[i])) picked = true;
+    if ($('times').value !== 'hand' && ownTimes()) $('times').value = 'hand';
     const inputs = [...rows.children].map((tr) => ({ keys: field(tr, 'keys').value.trim(), toggle: field(tr, 'toggle').checked, insert: field(tr, 'insert').checked, shift: field(tr, 'shift').checked, ranges: field(tr, 'ranges').value.trim() }));
     return {
       S: num('tS'), E: num('tE'), C: num('tC'),
       weights: { toggle: num('wToggle'), insert: num('wInsert'), shift: num('wShift'), drop: num('wDrop') },
-      mode: $('mode').value, lis: num('lis'), objective: $('objective').value, aims,
+      times: $('times').value, mode: $('mode').value, lis: num('lis'), objective: $('objective').value, aims: aimPicks, picked,
       insert: [num('insMin'), num('insMax')], shift: [num('shMin'), num('shMax')], per: [num('perMin'), num('perMax')],
       inputs, alpha: num('alpha'),
       scoreMode: (document.querySelector('input[name=scoreMode]:checked') || {}).value || 'check',
@@ -116,7 +125,7 @@
   /** The fields from the game's settings (never the one you are typing in). */
   function fillSettings(s) {
     const set = (id, v) => { const e = $(id); if (e !== document.activeElement && String(e.value) !== String(v)) e.value = v; };
-    set('tS', s.S); set('tE', s.E); set('tC', s.C);
+    picked = !!s.picked; set('times', s.times || 'hand'); fillTimes(s);
     set('wToggle', s.weights.toggle); set('wInsert', s.weights.insert); set('wShift', s.weights.shift);
     set('wDrop', s.weights.drop == null ? 1 : s.weights.drop); set('mode', s.mode); set('lis', s.lis); set('objective', s.objective);
     set('insMin', s.insert[0]); set('insMax', s.insert[1]); set('shMin', s.shift[0]); set('shMax', s.shift[1]);
@@ -149,8 +158,28 @@
     list.forEach(([id, text], j) => { const o = sel.options[j] || sel.appendChild(el('option')); if (o.value !== id) o.value = id; if (o.textContent !== text) o.textContent = text; });
     if (aims[objective] && sel.value !== aims[objective]) sel.value = aims[objective];
   }
-  $('aim').addEventListener('change', () => { aims = Object.assign({}, aims, { [$('objective').value]: $('aim').value }); settingsChanged(); });
-  for (const id of ['mode', 'objective']) $(id).addEventListener('change', settingsChanged);
+  /** You chose an objective, a place or the times: what the objective is about stays as it shows now. */
+  function pick() {
+    const o = $('objective').value;
+    if (aims[o]) aimPicks = Object.assign({}, aimPicks, { [o]: aims[o] });
+    picked = true; given = timesNow(); settingsChanged();
+  }
+  $('aim').addEventListener('change', () => { aims = Object.assign({}, aims, { [$('objective').value]: $('aim').value }); pick(); });
+  for (const id of ['objective', 'times']) $(id).addEventListener('change', pick);
+  $('mode').addEventListener('change', settingsChanged);
+  $('fullRun').addEventListener('click', () => { $('times').value = 'full'; pick(); });
+  const goals = [...$('goals').children];
+  goals.forEach((b, i) => {
+    b.addEventListener('click', () => { $('objective').value = b.dataset.goal; pick(); });
+    b.addEventListener('keydown', (e) => {
+      const d = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+      if (!d) return;
+      e.preventDefault(); e.stopPropagation();
+      const to = goals[(i + d + goals.length) % goals.length];
+      to.focus(); to.click();
+    });
+  });
+  $('goalAuto').addEventListener('click', () => { picked = false; aimPicks = {}; given = timesNow(); settingsChanged(); });
 
   let settingsTimer = 0;
   function settingsChanged() {
@@ -158,7 +187,7 @@
     clearTimeout(settingsTimer);
     settingsTimer = setTimeout(sendSettings, 120);
   }
-  function sendSettings() { clearTimeout(settingsTimer); settingsTimer = 0; send({ type: 'set', settings: readSettings(), quiet: true }); }
+  function sendSettings() { clearTimeout(settingsTimer); settingsTimer = 0; send({ type: 'set', settings: readSettings(), quiet: true }); aimPicks = {}; }
 
   /** The lines under the fields: what the time window means, the slider, the search's size. */
   function hints() {
@@ -168,8 +197,11 @@
     else {
       th.className = 'hint';
       th.textContent = 'Changes inputs from ' + fmtTime(s.S) + ' to ' + fmtTime(s.E) + ' s, compares at ' + fmtTime(Math.max(s.C, s.E + 1)) + ' s. The replay is at ' + fmtTime(time) + ' s.';
+      const f = s.times !== 'hand' && state && state.fit;
+      if (f && f.to) th.textContent = 'From ' + (f.from || 'the start') + ' to ' + f.to + '. ' + th.textContent + (f.missed ? ' The run does not reach ' + f.to + ' yet, so this goes to where it comes closest.' : '');
     }
     fillAims(s.objective);
+    $('fullRun').classList.toggle('hidden', s.objective !== 'finish');
     for (const [cls, on] of [['m-lis', s.mode === 'lis'], ['m-new', s.mode === 'mixed' || s.mode === 'inputs'], ['m-time', s.mode !== 'inputs'],
       ['o-mix', ['all', 'cp', 'dist'].includes(s.objective)], ['o-when', s.objective === 'all' || s.objective === 'cp']]) for (const e of document.querySelectorAll('.' + cls)) e.classList.toggle('hidden', !on);
     $('modeHint').textContent = s.search === 'exhaustive' ? 'For a random search. An exhaustive one tries every pattern.' : {
@@ -180,9 +212,16 @@
       : 'One input less counts as much as ' + (share < 1 ? two(cost / (1 - share)) + ' m' : '') + (share > 0 && share < 1 ? ' or ' : '') + (share > 0 ? two(cost / share) + ' km/h' : '') + '.';
     const at = $('aim').selectedOptions[0], where = at ? at.textContent : 'it';
     $('objectiveHint').textContent = {
-      all: 'Every ticked trigger at the top, one after the other.', cp: 'Reaches ' + where + ', as early and as fast as the slider says. Ticked triggers before it still count.',
+      all: 'Every ticked trigger below, one after the other.', cp: 'Reaches ' + where + ', as early and as fast as the slider says. Ticked triggers before it still count.',
       finish: 'The earliest time at ' + where + '.', speed: $('aim').value === 'check' ? 'The highest speed at the check time, wherever the car is.' : 'The highest speed where it reaches ' + where + '.',
       dist: 'How close it is to ' + where + ' at the check time, and how fast. Put a trigger anywhere to aim at that spot.' }[s.objective];
+    for (const b of goals) { const on = b.dataset.goal === s.objective; b.setAttribute('aria-checked', on); b.tabIndex = on ? 0 : -1; }
+    const fit = state && state.fit;
+    $('goalWhy').textContent = s.picked || !state ? '' : 'Picked for you: ' + { all: 'you changed the triggers.', speed: 'this track has no checkpoints or finish.',
+      cp: 'the run has not reached it yet.', finish: fit && fit.missed ? 'the run does not finish yet.' : 'the run finishes, so now make it faster.' }[s.objective];
+    $('goalAuto').classList.toggle('hidden', !s.picked);
+    const name = $('objective').selectedOptions[0].textContent;
+    $('goalNow').textContent = !state || running ? '' : 'Objective: ' + name + (s.objective === 'all' || (s.objective === 'finish' && where === 'Finish') ? '' : ' (' + where + ')');
     const a = s.alpha, ah = $('alphaHint');
     ah.textContent = a <= 0 ? 'Only how far it gets counts.'
       : a >= 100 ? (s.objective === 'dist' ? 'Only speed counts.' : 'Only speed counts, once the triggers are reached.')
@@ -247,7 +286,7 @@
     e.addEventListener('input', settingsChanged);
     e.addEventListener('change', settingsChanged);
   }
-  const more = (on) => { $('paneBrute').classList.toggle('more', on); $('advanced').textContent = on ? 'Show fewer options' : 'Show all options'; document.querySelector('.n5').textContent = on ? 5 : 4; };
+  const more = (on) => { $('paneBrute').classList.toggle('more', on); $('advanced').textContent = on ? 'Show fewer options' : 'Show all options'; };
   let advanced = true;
   try { advanced = localStorage.getItem('tas-brute-less') !== '1'; } catch { }
   more(advanced);
@@ -522,7 +561,7 @@
   if (bridge) bridge.onMessage((msg) => {
     switch (msg.type) {
       case 'state': onState(msg); break;
-      case 'brief': acked(msg.ack || 0); if (state) { if (!settingsTimer && (msg.ack || 0) >= settingsSeq) aims = msg.aims; state.groups = msg.groups; state.exhaustive = msg.exhaustive; renderObjectives(); hints(); } break;
+      case 'brief': acked(msg.ack || 0); if (state) { if (!settingsTimer && (msg.ack || 0) >= settingsSeq) { aims = msg.aims; picked = !!msg.times.picked; if (!picked) { $('objective').value = msg.times.objective; $('times').value = msg.times.times; } if (msg.times.times !== 'hand') fillTimes(msg.times); } state.fit = msg.fit; state.groups = msg.groups; state.exhaustive = msg.exhaustive; renderObjectives(); hints(); } break;
       case 'time': time = msg.t; hints(); break;
       case 'added': if (state) state.selected = msg.id; break;
       case 'results':

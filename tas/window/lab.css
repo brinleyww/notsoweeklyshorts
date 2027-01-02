@@ -14,3 +14,24 @@
 #aiChart { display: block; width: 100%; height: 130px; margin-top: 12px; border-radius: 3px; background: var(--field); }
 #aiLog { max-height: 190px; margin-top: 12px; }
 .fresh :is(#aiChart, #aiLog) { display: none; }
+
+/* the Presets list */
+#head .top { position: relative; }
+#presets { position: static; }
+#presets > div { right: 12px; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 70px); overflow-y: auto; }
+#presets h3 { margin: 6px 10px 4px; font: 16px/1.2 var(--head); }
+#presets h3 small { margin-left: 4px; font: 13px system-ui, "Segoe UI", sans-serif; color: var(--label); }
+#presets .none { margin: 4px 10px 8px; font-size: 13px; color: var(--label); }
+.preset { display: flex; align-items: center; border-radius: 3px; }
+.preset:hover { background: var(--button-over); }
+#head .top .preset button { min-height: 36px; padding: 6px 10px; background: none; font: 14px/1.3 system-ui, "Segoe UI", sans-serif; text-align: left; white-space: normal; }
+#head .top .preset .use { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#head .top .preset.on .use > span { color: var(--accent); }
+.preset small { display: block; font-size: 12.5px; color: var(--label); }
+#head .top .preset .side { color: var(--label); white-space: nowrap; }
+#head .top .preset .side:hover { color: #fff; text-decoration: underline; }
+.preset input { flex: 1; margin: 2px; }
+#presets .row { padding: 4px 6px 6px 10px; }
+#presets .row input { flex: 1; min-width: 0; }
+#presets .row button { padding: 6px 14px; }
+#presets p.hint { margin: 0 10px 6px; }

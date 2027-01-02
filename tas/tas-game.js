@@ -199,19 +199,22 @@
           if (!got || got.some((g) => g == null)) throw new Error('a selected run could not be downloaded');
           runs = got.map((g, i) => ({ recording: g.recording, carStyle: g.carStyle, nickname: selected[i].nickname, time: g.time, isSelf: !!selected[i].isSelf }));
         }
-        const profile = ctx.profiles.getCurrentUserProfile();
+        const profile = ctx.profiles.getCurrentUserProfile(), longest = Math.max(0, ...runs.map((r) => r.time.numberOfFrames));
         let applied = store.get(STORE + ctx.trackId) || '';
         let draft = store.get(DRAFT + ctx.trackId);
-        let built = this.build(applied, 0);
+        // no TAS here yet: it starts as the first run picked (saved once it is changed)
+        const from = !applied && draft == null && runs[0];
+        if (from) applied = this.textOf(from.recording);
+        let built = this.build(applied, longest);
         if (built.errors) {
           // never lose a TAS: one that no longer reads is kept as unapplied text, with its problems marked
           log('the saved TAS for this track does not parse; it is kept as unapplied text');
           if (draft == null) draft = applied;
           applied = '';
-          built = this.build('', 0);
+          built = this.build('', longest);
         }
         const tas = { recording: built.rec, carStyle: profile.carStyle, nickname: 'TAS', time: new window.__tasTime(built.len), isSelf: false };
-        this.pending = { trackId: ctx.trackId, trackName: (ctx.metadata && ctx.metadata.name) || 'Track', applied, draft: draft != null && draft !== applied ? draft : null, built };
+        this.pending = { trackId: ctx.trackId, trackName: (ctx.metadata && ctx.metadata.name) || 'Track', applied, draft: draft != null && draft !== applied ? draft : null, built, from: from ? from.nickname || 'the run you picked' : '' };
         window.__tasOpenEditor(ctx.metadata, trackData, ctx.type, [tas].concat(runs), { trackId: ctx.trackId });
       } catch (e) {
         console.error('[tas] open', e);
@@ -264,6 +267,7 @@
       this.sendState(true);
       this.sendLoad();
       if (window.__tasHost) window.__tasHost.panel.enter();
+      if (p.from) this.toast('Your TAS starts as a copy of ' + p.from + '. Change anything you like', 4000);
       log('Replay Editor on', p.trackName, 'with', cars.length, 'cars');
     },
 
@@ -285,6 +289,8 @@
       this.driveReady(lane);
       const s = this.session.cars[lane.k];
       s.lastApply = st;
+      if (!this.drive) this.fitBar(lane.k, lane.target);
+      if (window.TASBrute) window.TASBrute.carDriven(lane.k);
       if (s.pendingReply) {
         s.pendingReply = false;
         this.reply({ type: 'applied', index: lane.k, ok: true, ms: Math.round(st.wall), from: st.from, simulated: st.simulated, finish: this.finishOf(lane.k), length: st.frames });
@@ -341,7 +347,7 @@
       this.paintHud();
       this.sendLoad();
       this.sendState();
-      if (window.TASBrute) window.TASBrute.sendState();
+      if (window.TASBrute) { window.TASBrute.carDriven(this.api.focus()); window.TASBrute.sendState(); }
     },
 
     // ---------------------------------------------------------------- the ghost offset
@@ -433,13 +439,14 @@
       if (!this.api || !this.session || k < 0 || k >= this.session.cars.length) return;
       if (this.drive && this.drive.k === k) this.stopDrive(false);
       const s = this.session.cars[k];
-      const built = this.build(text, Math.max(minLen || 0, s.kind === 'tas' ? 0 : s.origLen));
+      const built = this.build(text, Math.max(minLen || 0, ...(s.kind === 'tas' ? this.session.cars.filter((c) => c.kind === 'run') : [s]).map((c) => c.origLen)));
       if (built.errors) {
         this.reply({ type: 'applied', index: k, ok: false, error: built.errors.map((e) => 'line ' + e.line + ': ' + e.message).join('\n') });
         return;
       }
       // the car drives the new inputs from the first millisecond they change (its lane resumes there)
-      this.api.setRun(k, built.rec, new window.__tasTime(built.len));
+      // (the bar stays as it is until the new run's end is known)
+      this.api.setRun(k, built.rec, new window.__tasTime(s.fit != null ? s.fit : built.len));
       this.layout();
       this.laneFor(k).run(built.rec, I.toChannels(built.changes), built.changes, built.len);
       s.applied = text;
@@ -448,6 +455,16 @@
       if (s.kind === 'tas') { store.set(STORE + this.session.trackId, text); store.set(DRAFT + this.session.trackId, null); }
       this.paintHud();
       this.sendState();
+    },
+
+    /** The time bar ends where car k finishes, or else where its simulation does. */
+    fitBar(k, len) {
+      const s = this.session.cars[k], q = this.api.cars()[k];
+      s.fit = this.finishOf(k);
+      const end = s.fit != null ? s.fit : len;
+      if (q.settings.time.numberOfFrames === end) return;
+      this.api.setRun(k, q.settings.recording, new window.__tasTime(end));
+      this.layout();
     },
 
     revert(k) {

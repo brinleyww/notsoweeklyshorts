@@ -172,6 +172,24 @@ body:not(.wide) .tab[data-view=both] { display: none; }
 #paneBrute .adv.two { flex-flow: row wrap; }
 .picks { display: grid; grid-template-columns: auto minmax(0, 240px); justify-content: space-between; gap: 8px 12px; align-items: center; }
 .picks select { width: 100%; }
+/* the objective: first, on its own ground, every choice in sight */
+.scroll section.goal { margin: 14px calc(0px - var(--side)) 0; padding: 16px var(--side) 18px; border: none; background: var(--raise); }
+.goal h2 { font-size: 24px; }
+.goal h2 i { background: var(--accent); color: var(--ink); }
+.goals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
+.goals button { display: flex; flex-direction: column; justify-content: center; gap: 3px; min-height: 58px; padding: 9px 12px; background: var(--bg); text-align: left; white-space: normal; }
+.goals button:first-child { grid-column: 1 / -1; }
+.goals button:hover { background: var(--button); }
+.goals b { font: 17px/1.15 var(--head); }
+.goals small { font: 12.5px/1.3 system-ui, "Segoe UI", sans-serif; color: var(--label); }
+.goals [aria-checked=true] { background: var(--button); box-shadow: inset 0 0 0 2px var(--accent); }
+.goals [aria-checked=true] b { color: var(--accent); }
+.goal-says { display: flex; flex-flow: row wrap; align-items: center; gap: 4px 12px; font-size: 14px; }
+.goal-says span { flex: 1 1 100%; }
+.goal-says small { font-size: 13px; color: var(--label); }
+.goal-says small:empty { display: none; }
+.goal-says button { min-height: 28px; padding: 3px 10px; font-size: 13px; }
+#goalNow { color: var(--text); }
 #fps { color: var(--text); }
 .pairs small { color: var(--dim); }
 .tbl.kinds td:first-child { font-size: 12px; line-height: 1.3; color: var(--dim); }

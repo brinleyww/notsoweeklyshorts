@@ -70,7 +70,7 @@
   const menus = [...document.querySelectorAll('details.menu')];
   document.addEventListener('pointerdown', (e) => { for (const m of menus) if (!m.contains(e.target)) m.open = false; }, true);
   window.addEventListener('blur', () => { for (const m of menus) m.open = false; });
-  for (const m of menus) m.addEventListener('click', (e) => { if (e.target.closest('div > button')) m.open = false; });
+  for (const m of menus) m.addEventListener('click', (e) => { if (e.target.closest('.menu > div > button')) m.open = false; });
   $('hide').addEventListener('click', () => host.hide && host.hide());
 
   // after a click the game's keys work again: nothing but a text field keeps the keyboard, and other keys go to the game

@@ -182,9 +182,9 @@ const handlers: { [K in ToEngine['tas']]: (m: Extract<ToEngine, { tas: K }>) => 
     gpuLoad = m.load;
     let why = '', drift = -1;
     try {
-      const route = learner().route;
+      const path = learner().places;
       drift = await learner().onGpu(async (starts, group) => {
-        await cars(group, starts, m.world && !group ? packTrack(machine, world, worlds!.parts, route.at, 90) : null, new Uint32Array(m.cars), 0, [], null);
+        await cars(group, starts, m.world && !group ? packTrack(machine, world, worlds!.parts, path, 90) : null, new Uint32Array(m.cars), 0, [], null);
         return {
           step: async (keys, ticks, at, states) => {
             const t0 = performance.now(), got = await cars(group, null, null, keys, ticks, at, states);

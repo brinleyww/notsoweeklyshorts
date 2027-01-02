@@ -236,7 +236,8 @@ function editorTriangles(s: Sim, load: TrackLoad): Float32Array | null {
   let all: Float32Array | null = null;
   TM.prepareCar = (...args) => {
     const r = prepareCar.apply(TM, args);
-    all ??= r.vertices;
+    // Empty cars are made too, to find and free its tables.
+    if (r.vertices.length > (all?.length ?? 0)) all = r.vertices;
     return r;
   };
   try {

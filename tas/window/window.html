@@ -13,6 +13,18 @@
   <div class="top">
     <h1>TAS</h1>
     <span class="grow"></span>
+    <details class="menu" id="presets">
+      <summary title="Settings to use again, on any track">Presets</summary>
+      <div>
+        <h3>Ready-made <small>for the bruteforce</small></h3>
+        <div id="presetsReady"></div>
+        <hr>
+        <h3>Your own <small>with the AI driver and computer use</small></h3>
+        <div id="presetsOwn"></div>
+        <div class="row"><input id="presetName" type="text" maxlength="30" placeholder="Name these settings" autocomplete="off"><button id="presetSave">Save</button></div>
+        <p id="presetWhy" class="hint bad"></p>
+      </div>
+    </details>
     <details class="menu" id="viewMenu">
       <summary title="What the game shows">View</summary>
       <div>
@@ -107,8 +119,35 @@
     <div class="scroll">
       <div class="section-settings">
         <p class="intro">The computer drives a part of your run again and again with small changes, and keeps what gets faster.</p>
+        <section class="goal">
+          <h2><i>1</i>Objective</h2>
+          <p class="say">What the search improves. Every try is scored by this.</p>
+          <div class="goals" id="goals" role="radiogroup" aria-label="Objective">
+            <button type="button" role="radio" data-goal="finish"><b>Finish time</b><small>Reach the finish sooner</small></button>
+            <button type="button" role="radio" data-goal="cp"><b>Checkpoint + speed</b><small>Reach one early and fast</small></button>
+            <button type="button" role="radio" data-goal="speed"><b>Max speed</b><small>Fastest at one place</small></button>
+            <button type="button" role="radio" data-goal="dist"><b>Distance + speed</b><small>Get close to a spot, and fast</small></button>
+            <button type="button" role="radio" data-goal="all"><b>All triggers, in order</b><small>Every ticked one counts</small></button>
+          </div>
+          <select id="objective" class="hidden" aria-hidden="true" tabindex="-1"><option value="finish">Finish time</option><option value="cp">Checkpoint + speed</option><option value="speed">Max speed</option><option value="dist">Distance + speed</option><option value="all">All triggers, in order</option></select>
+          <div class="picks"><label for="aim" id="aimName">Which one</label><select id="aim"></select></div>
+          <div class="goal-says"><span id="objectiveHint"></span><small id="goalWhy"></small><button id="goalAuto" title="The objective and the times follow your run again">Choose for me</button></div>
+          <div class="slide o-mix"><span>Distance</span><input id="alpha" type="range" min="0" max="100" step="1" aria-label="Distance or speed"><span>Speed</span></div>
+          <div class="hint o-mix" id="alphaHint"></div>
+          <div class="adv two">
+            <div class="o-when">
+              <label class="check" title="Every try is measured at the same moment, so one that gets there early is not counted slower for it"><input type="radio" name="scoreMode" value="check"> Speed at the check time</label>
+              <label class="check" title="A try stops where it reaches the last trigger, which is quicker"><input type="radio" name="scoreMode" value="hit"> Speed at the last trigger</label>
+            </div>
+            <div>
+              <label class="check" title="As the speedometer shows it"><input type="radio" name="speedKind" value="raw"> Raw speed</label>
+              <label class="check" title="Negative while the car moves backwards"><input type="radio" name="speedKind" value="signed"> Signed, backwards is negative</label>
+            </div>
+          </div>
+        </section>
+
         <section>
-          <h2><i>1</i>Triggers</h2>
+          <h2><i>2</i>Triggers</h2>
           <p class="say">Where the car has to go. Move the replay to a spot and add a box there.</p>
           <div class="row wrap">
             <button id="addTrigger" title="A trigger box where the car is now, facing the way it drives">+ Trigger</button>
@@ -120,9 +159,17 @@
         </section>
 
         <section>
-          <h2><i>2</i>Time</h2>
+          <h2><i>3</i>Time</h2>
           <p class="say">Which part of the run to change, and when to compare the tries.</p>
+          <div class="picks"><label for="times">Times</label><select id="times">
+            <option value="hand">Set by hand</option>
+            <option value="last">Automatic, last stretch</option>
+            <option value="full">Automatic, from the start</option>
+          </select></div>
+          <div class="row wrap">
+          <button id="fullRun" title="From the start of the run to its finish, and it stays that way when the finish moves">Use the full run</button>
           <button id="around" title="Start half a second before the replay's time, End half a second after it, Check a second later">Use the replay's time</button>
+          </div>
           <div class="when">
             <label for="tS">Start</label><input id="tS" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tS" title="Use the replay's time">Now</button>
             <label for="tE">End</label><input id="tE" type="number" min="0" step="1"><span>ms</span><button class="now" data-for="tE" title="Use the replay's time">Now</button>
@@ -132,7 +179,7 @@
         </section>
 
         <section>
-          <h2><i>3</i>Inputs</h2>
+          <h2><i>4</i>Inputs</h2>
           <p class="say">The keys it may hold together<span class="adv-in">, which changes may use them, and when</span>.</p>
           <table class="tbl keys">
             <thead class="adv"><tr><th>Keys</th><th>Toggle</th><th>Insert</th><th>Shift</th><th class="wide">Only between (ms)</th><th></th></tr></thead>
@@ -143,7 +190,7 @@
         </section>
 
         <section class="adv">
-          <h2><i>4</i>Changes</h2>
+          <h2><i>5</i>Changes</h2>
           <p class="say">What one try does to the run. A higher weight makes that change more common.</p>
           <div class="picks"><label for="mode">Mutation mode</label><select id="mode">
             <option value="mixed">New inputs + timing</option>
@@ -164,34 +211,6 @@
             <tr class="m-time"><td><b>Shift</b>a press moves in time</td><td><input id="wShift" type="number" min="0" step="0.5"></td><td><input id="shMin" type="number" min="1" step="1"></td><td><input id="shMax" type="number" min="1" step="1"></td></tr>
           </table>
           <div class="row"><label for="perMin">Changes per try</label><input id="perMin" type="number" min="1" step="1"><label for="perMax">to</label><input id="perMax" type="number" min="1" step="1"></div>
-        </section>
-
-        <section>
-          <h2><i class="n5">5</i>Scoring</h2>
-          <p class="say">What makes one try better than another.</p>
-          <div class="picks">
-            <label for="objective">Objective</label><select id="objective">
-              <option value="all">All triggers, in order</option>
-              <option value="cp">Checkpoint + speed</option>
-              <option value="finish">Finish time</option>
-              <option value="speed">Max speed</option>
-              <option value="dist">Distance + speed</option>
-            </select>
-            <label for="aim" id="aimName">Which one</label><select id="aim"></select>
-          </div>
-          <div class="hint" id="objectiveHint"></div>
-          <div class="slide o-mix"><span>Distance</span><input id="alpha" type="range" min="0" max="100" step="1" aria-label="Distance or speed"><span>Speed</span></div>
-          <div class="hint o-mix" id="alphaHint"></div>
-          <div class="adv two">
-            <div class="o-when">
-              <label class="check" title="Every try is measured at the same moment, so one that gets there early is not counted slower for it"><input type="radio" name="scoreMode" value="check"> Speed at the check time</label>
-              <label class="check" title="A try stops where it reaches the last trigger, which is quicker"><input type="radio" name="scoreMode" value="hit"> Speed at the last trigger</label>
-            </div>
-            <div>
-              <label class="check" title="As the speedometer shows it"><input type="radio" name="speedKind" value="raw"> Raw speed</label>
-              <label class="check" title="Negative while the car moves backwards"><input type="radio" name="speedKind" value="signed"> Signed, backwards is negative</label>
-            </div>
-          </div>
         </section>
 
         <section class="adv">
@@ -219,7 +238,7 @@
     </div>
     <div class="section-output"><div id="log" class="log"></div></div>
     <footer class="foot">
-      <div class="says"><span id="runNote"></span><span id="fps" title="How many steps of 1 ms the physics makes for all threads together, in real time"></span><span id="progress"></span><span id="feedHint"></span><span id="searchHint" class="hint"></span></div>
+      <div class="says"><span id="goalNow"></span><span id="runNote"></span><span id="fps" title="How many steps of 1 ms the physics makes for all threads together, in real time"></span><span id="progress"></span><span id="feedHint"></span><span id="searchHint" class="hint"></span></div>
       <div class="row">
         <button id="start" class="primary" title="Ctrl+Enter">Start search</button>
         <button id="stop" class="halt" title="Escape">Stop search</button>
