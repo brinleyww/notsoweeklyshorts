@@ -370,7 +370,8 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
 .tas-top{flex-shrink:0;}
 #ui .button.tas-open{font-size:32px;line-height:1.2;white-space:nowrap;}
 #ui .button.tas-open>img{width:30px;height:30px;margin:0 10px -4px 0;}
-#ui .button.tas-open.busy{opacity:.6;pointer-events:none;}`;
+#ui .button.tas-open.busy{opacity:.6;pointer-events:none;}
+.tas-closed{margin:8px 16px;font-size:22px;text-align:center;color:#ffdd33;}`;
 
     // What the tool does on this site that it didn't do in its own app.
     function adapt() {
@@ -390,6 +391,12 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
             if (b && window.__nswsRocketTrack?.(ctx.trackId)) {
                 b.disabled = true;
                 b.title = "The TAS tool can't do Rocket League tracks yet";
+            }
+            const closed = b && window.__nswsTasClosed(ctx.trackId);
+            if (closed) {
+                b.disabled = true;
+                b.title = closed;
+                b.before(make("p", "tas-closed", closed));
             }
         };
         // Closing the Replay Editor goes back to the track it was on.
@@ -465,6 +472,7 @@ body{position:absolute;left:0;top:0;width:calc(100% - var(--tas-dock,0px))!impor
         window.__nswsLoadedVersion = Promise.resolve("");
         document.head.appendChild(Object.assign(document.createElement("style"), { textContent: "#nsws-subtitle,.menu-ui>.logo,.menu-ui>.info,.menu-ui>.discord-link,.menu-ui .main-buttons-container,.menu-ui .button-bar{display:none!important;}" }));
         self.TAS = {};
+        self.__tasClock = s.clock;
         for (const src of BEFORE) load(src).catch((e) => console.warn(e.message));
         for (const src of TOOL.slice(0, -1)) load(src).catch(failed);
         load(TOOL.at(-1)).then(adapt).catch(failed);

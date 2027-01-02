@@ -62029,8 +62029,10 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         {
             week: 1225,
             label: "Holiday Campaign",
-            // Its tracks have a screen of their own (mod/nsws_campaign.js), so the Play menu and cup pools leave them out.
+            // While the event runs its tracks have a screen of their own (mod/nsws_campaign.js), so the Play menu and cup
+            // pools leave them out. After it they are in both, as a week that came after week 15.
             hidden: !0,
+            after: 15,
             event: { from: Date.UTC(2027, 0, 1), until: Date.UTC(2027, 0, 31) },
             chunks: ["da5669a78015a0da", "b8da8589d5b604f5", "def4bd7e8d16534d", "803db23756477084"],
             masks: ["12aad698600d7f7b", "167dad294ae68f86", "61a370a9553a2af8", "7c59d3b2c6721148"],
@@ -62095,6 +62097,16 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         window.__nswsIsCurrentWeek = function(trackId) {
             const wk = window.__nswsTrackWeekMap[trackId];
             return wk === window.__nswsCurrentWeek;
+        };
+        // The event's own clock where there is one: it corrects a device clock that is off. The TAS tool's frame is told the difference.
+        const __nswsNow = () => window.__nswsCampaign?.now() ?? Date.now() + (self.__tasClock || 0);
+        const __nswsEventOver = w => __nswsNow() >= w.event.until;
+        // Why a track can't be TASed yet, else null: the current week's, and an event's until it ends.
+        window.__nswsTasClosed = function(trackId) {
+            const w = __nswsWeeks.find(w => __nswsPartsOf(w).some(p => (p.tracks || []).some(t => t.id === trackId || t.contentId === trackId)));
+            if (!w) return null;
+            if (w.event) return __nswsEventOver(w) ? null : "The " + w.label + " is still on. You can TAS its tracks when it ends.";
+            return w.week >= __nswsMaxWeek ? "Week " + w.week + " is still on. You can TAS its tracks when the next week starts." : null;
         };
         window.__nswsFreecamBlocked = function(trackId, quiet) {
             const blocked = __nswsWeeks.some(w => __nswsPartsOf(w).some(p => (p.tracks || []).some(t => t.id === trackId && t.noFreecam)));
@@ -62169,7 +62181,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         };
         // An event week sits on top while its event runs and leaves the menu (and cup pools) when it ends.
         const __nswsEventLive = (w) => Date.now() >= w.event.from && Date.now() < w.event.until;
-        [...__nswsWeeks].sort((a, b) => (b.event ? Infinity : b.week) - (a.event ? Infinity : a.week)).forEach((w) => {
+        const __nswsPlace = (w) => w.after ? w.after + 0.5 : w.event ? 1e6 : w.week;
+        [...__nswsWeeks].sort((a, b) => __nswsPlace(b) - __nswsPlace(a)).forEach((w) => {
             const parts = [...__nswsPartsOf(w)].reverse();
             parts.forEach((p, pIdx) => {
                 const groupLabel = p.label || w.label || ("Week " + w.week);
@@ -62191,7 +62204,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                     if (w.event && !w.hidden && !__nswsEventLive(w)) return;
                     entries.push({
                         id: t.id,
-                        hidden: !!w.hidden,
+                        hidden: () => !!w.hidden && !__nswsEventOver(w),
                         group: groupLabel,
                         trackMetadata: { name: t.name, author: t.author, lastModified: t.modified ? new Date(t.modified) : null },
                         environment: TrackEnvironment[t.env],
@@ -62205,7 +62218,9 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
         return entries;
     } )().map((e => ({
                     id: e.id,
-                    hidden: e.hidden,
+                    get hidden() {
+                        return !!e.hidden?.()
+                    },
                     group: e.group,
                     trackMetadata: e.trackMetadata,
                     environment: e.environment,
@@ -62348,7 +62363,7 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
                 for (const t of C.get(this, Xh, "f"))
                     t.hidden || e(t.id, t.group, t.trackMetadata, t.environment, t.trackData, t.thumbnail)
             }
-            // The Holiday Campaign's tracks (mod/nsws_campaign.js): they have a screen of their own instead of the Play menu.
+            // The Holiday Campaign's tracks while it runs: they have a screen of their own (mod/nsws_campaign.js) instead of the Play menu.
             forEachHiddenTrack(e) {
                 for (const t of C.get(this, Xh, "f"))
                     t.hidden && e(t.id, t.group, t.trackMetadata, t.environment, t.trackData, t.thumbnail)
@@ -68006,6 +68021,8 @@ body.nsws-touch .time-bar-ui > .button.nsws-freecam-button, body.nsws-touch .tim
             }
               // The Replay Editor of the TAS tool (tas/): the replay viewer with its cars. Closing it goes back to the track.
               , tasOpen = self.TAS && (self.__tasOpenEditor = (meta, data, type, runs, ed) => {
+                const closed = window.__nswsTasClosed(data.getId());
+                if (closed) throw new Error(closed);
                 // Physics workers of the tool's own, on a Better Editor week's own version.
                 self.__tasGame.SimulationWorker = function() {
                     const own = simsFor(data)?.f;

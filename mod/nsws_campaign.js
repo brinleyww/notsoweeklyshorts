@@ -2016,6 +2016,7 @@ body.nsws-camp-on #nsws-hol-count,body.nsws-camp-on #nsws-disclaimer{display:non
 
     window.__nswsCampaign = {
         week: WEEK,
+        now,
         open,
         menuBar,
         uploaded,

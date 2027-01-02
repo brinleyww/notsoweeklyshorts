@@ -205,6 +205,7 @@
         }
         if (!n) return "empty";
         if (!Number.isSafeInteger(m.frames) || m.frames < 1 || m.frames > max || !/^[0-9a-f]{64}$/.test(m.trackId)) return "bad";
+        if (window.__nswsTasClosed?.(m.trackId)) return "bad";
         if (typeof m.carStyle !== "string" || !/^[\w-]{0,200}$/.test(m.carStyle)) return "bad";
         const code = c.code;
         if (code) window.__nswsTracks?.keepClipTrack?.(m.trackId, () => code).catch(() => {});
@@ -362,7 +363,7 @@ body:has(#nsws-tas) .device-preset-ui,body:has(#nsws-tas) #nsws-cuppa,body:has(#
             c.port = ch.port1;
             c.port.onmessage = (m) => {
                 if (m.data?.type !== "ready") return take(c, m.data);
-                start.then((storage) => c === current && c.port.postMessage({ type: "start", storage }), (x) => take(c, { type: "failed", text: x?.message }));
+                start.then((storage) => c === current && c.port.postMessage({ type: "start", storage, clock: (window.__nswsCampaign?.now() ?? Date.now()) - Date.now() }), (x) => take(c, { type: "failed", text: x?.message }));
             };
             inner(frame).postMessage({ nswsTas: "port" }, "*", [ch.port2]);
         };

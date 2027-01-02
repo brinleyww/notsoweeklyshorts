@@ -1,5 +1,12 @@
 [
     {
+        "version": "v15.59",
+        "changes": [
+            "TAS tool: the current week's tracks are closed until the next week starts, and the Holiday Campaign's until it ends",
+            "When the Holiday Campaign ends, its tracks move to the Play menu as a week of their own"
+        ]
+    },
+    {
         "version": "v15.58",
         "changes": [
             "TAS tool: Auto-segment, a new switch under Time. It speeds a run up part by part from the start and drives the rest again after each change, so the whole run gets faster and not only the end",

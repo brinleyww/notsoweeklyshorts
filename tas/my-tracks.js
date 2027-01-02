@@ -205,6 +205,8 @@ window.__tasMyTracks = (ask) => {
         const d = window.__nswsTrackHooks.parse(t.code);
         if (!d) throw new Error("That track's code can't be read.");
         const data = d.trackData ?? d, id = data.getId();
+        const closed = window.__nswsTasClosed(id);
+        if (closed) throw new Error(closed);
         if (t.mode && t.mode !== "normal") window.__nswsTracks.registerModes([{ trackId: id, mode: t.mode }]);
         opened.set(id, t);
         try {
